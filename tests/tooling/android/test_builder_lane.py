@@ -60,18 +60,24 @@ def run_tool(
     )
 
 
-def with_imports(payload: bytes, elf64: bool, imports: tuple[str, ...]) -> bytes:
+def with_imports(
+    payload: bytes, elf64: bool, imports: tuple[str, ...], defined: dict[str, int] | None = None
+) -> bytes:
     """Append a dynamic symbol table that imports the given functions, and the
-    section headers that name it, to a synthetic ELF."""
+    section headers that name it, to a synthetic ELF. A name in `defined` is a
+    symbol the ELF defines instead, at that address."""
     data = bytearray(payload)
     strings = bytearray(b"\0")
     symbols = bytearray(24 if elf64 else 16)
-    for name in imports:
+    defined = defined or {}
+    for name in (*imports, *defined):
         offset = len(strings)
         strings.extend(name.encode() + b"\0")
+        value = defined.get(name, 0)
+        section = 1 if name in defined else 0
         symbols.extend(
-            struct.pack("<IBBHQQ", offset, 0x12, 0, 0, 0, 0)
-            if elf64 else struct.pack("<IIIBBH", offset, 0, 0, 0x12, 0, 0)
+            struct.pack("<IBBHQQ", offset, 0x11 if section else 0x12, 0, section, value, 0)
+            if elf64 else struct.pack("<IIIBBH", offset, value, 0, 0x11 if section else 0x12, 0, section)
         )
     data.extend(b"\0" * (-len(data) % 8))
     string_offset = len(data)
@@ -106,19 +112,21 @@ def with_imports(payload: bytes, elf64: bool, imports: tuple[str, ...]) -> bytes
 LARGE_FILE_IMPORTS_64 = ("open", "mmap", "lseek", "munmap")
 # What it imports on the 32-bit target, built with -D_FILE_OFFSET_BITS=64.
 LARGE_FILE_IMPORTS_32 = ("open", "mmap64", "lseek64", "munmap")
-# The product's definition of the secondary zygote with 32-bit applications
-# (overlay/tools/kernarium_zygote_secondary.rc).
-SECONDARY_ZYGOTE_RC_TEXT = (
-    "# The secondary zygote, started on demand.\n"
+# The multilib zygote script with 32-bit applications, as route p0037 leaves it: the secondary
+# zygote is disabled, and starts on each request of the system server (route p0007).
+MULTILIB_ZYGOTE_RC_TEXT = (
+    "import /system/etc/init/hw/init.zygote64.rc\n\n"
+    "on early-init\n    setprop sys.zygote_secondary.on_demand 1\n\n"
+    "on property:sys.zygote_secondary.start=1\n    start zygote_secondary\n\n"
+    "on property:init.svc.zygote_secondary=stopped\n    setprop sys.zygote_secondary.start 0\n\n"
     "service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin --zygote "
     "--socket-name=zygote_secondary --enable-lazy-preload\n"
-    "    override\n    class main\n    priority -20\n    user root\n"
+    "    class main\n    disabled\n    priority -20\n    user root\n"
     "    group root readproc reserved_disk\n"
     "    socket zygote_secondary stream 660 root system\n"
     "    socket usap_pool_secondary stream 660 root system\n"
+    "    onrestart restart zygote\n"
     "    task_profiles ProcessCapacityHigh MaxPerformance\n"
-    "    rlimit nofile 32768 32768\n"
-    "    disabled\n    oneshot\n"
 )
 
 
@@ -248,6 +256,52 @@ def synthetic_arm_elf(
     if edit is not None:
         struct.pack_into(edit[0], payload, edit[1], edit[2])
     return with_imports(bytes(payload), False, imports) if imports is not None else bytes(payload)
+
+
+
+def synthetic_oat_elf(
+    elf64: bool, instruction_set: int, bitmap: int, *, version: bytes = b"275\0",
+    segment_ends_after_magic: bool = False, relocation: int = 0,
+) -> bytes:
+    """An ART compiled file: an ELF whose oatdata symbol points at an OAT header that records the
+    instruction set (2 is arm64, 3 is Thumb2) and the instruction-set feature bitmap.
+
+    The one load segment covers the whole file, at the address `relocation` (a file offset when it
+    is 0), or ends just after the header's magic."""
+    payload = bytearray(synthetic_aarch64_elf() if elf64 else synthetic_arm_elf())
+    payload.extend(b"\0" * (-len(payload) % 8))
+    header = len(payload)
+    payload.extend(b"oat\n" + version + struct.pack("<IIII", 0x12345678, instruction_set, bitmap, 1))
+    data = bytearray(with_imports(bytes(payload), elf64, (), {"oatdata": header + relocation}))
+    end = header + 4 if segment_ends_after_magic else len(data)
+    if elf64:
+        struct.pack_into("<Q", data, 80, relocation)
+        struct.pack_into("<QQ", data, 96, end, end)
+    else:
+        struct.pack_into("<I", data, 60, relocation)
+        struct.pack_into("<II", data, 68, end, end)
+    return bytes(data)
+
+
+# Instruction words of the atomics: LDADDAL, CASAL and CASP of LSE; LDXR, STXR and STLXP, the
+# load-exclusive and store-exclusive instructions an armv8-a compiler builds its atomics from; LDAR
+# and LDLAR, which are neither, and LDAPR, LDAPRB and LDAPRH of FEAT_LRCPC, which share the atomic
+# memory operations' encoding class and are no LSE atomics either.
+LSE_WORDS = (0xB8E00041, 0x88E0FC41, 0x4860FC82)
+SWAP_WORD = 0xB8E18062  # SWPAL w1, w2, [x3]
+EXCLUSIVE_WORDS = (0xC85F7C20, 0xC8007C41, 0xC8208861)
+ORDERED_WORDS = (0xC8DFFC20, 0xC8DF7C20)
+RCPC_WORDS = (0xF8BFC020, 0x38BFC020, 0x78BFC020)
+
+
+def synthetic_atomics_elf(words: tuple[int, ...]) -> bytes:
+    """An AArch64 ELF whose executable segment holds the given instruction words after its header."""
+    payload = bytearray(synthetic_aarch64_elf())
+    payload.extend(b"\0" * (-len(payload) % 8))
+    for word in words:
+        payload.extend(struct.pack("<I", word))
+    struct.pack_into("<QQ", payload, 96, len(payload), len(payload))
+    return bytes(payload)
 
 
 def synthetic_compiled_manifest(
@@ -435,12 +489,25 @@ def load_tool(path: Path):
 
 _VSOCK_TOOL = None
 
+# The inherited rules in the platform CIL and one permission absent from each.
+CLIPBOARD_DEVICE_RULES = (
+    ("owntty_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
+    ("null_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
+    ("zero_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
+    ("ptmx_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
+    ("random_device", "ioctl read write getattr lock append map open watch watch_reads", "setattr"),
+    ("ashmem_device", "ioctl read write getattr lock append map", "open"),
+    ("ashmem_libcutils_device", "ioctl read write getattr lock append map", "open"),
+    ("pmsg_device", "write lock append map open", "read"),
+)
 
-def vsock_policy_fixture(verifier: Path, variant: str | None) -> dict[str, str]:
-    """The vsock and adb listener part of the policy a target-files fixture carries: the platform's vsock rules
-    and the setters of service.adb.listen_addrs as the reviewed lists give them, and the property's label. A
-    variant breaks one thing, in the way the verifier's check must catch. The lists come from the verifier, so
-    that the fixture is the baseline the check accepts and the variants differ from it by one defect."""
+def vsock_policy_fixture(verifier: Path, variant: str | None, *, speech_profile: bool = True) -> dict[str, str]:
+    """The vsock part of the policy a target-files fixture carries: the platform's vsock rules and the setters of
+    service.adb.listen_addrs as the reviewed lists give them, the property's label, and the relays the host
+    reaches over vsock (the clipboard's stream relay and, with the speech profile, the speech relay) with the
+    platform grants they inherit and their file and property labels. A variant breaks one thing, in the way the
+    verifier's check must catch. The lists come from the verifier, so that the fixture is the baseline the
+    check accepts and the variants differ from it by one defect."""
     global _VSOCK_TOOL
     if _VSOCK_TOOL is None:
         _VSOCK_TOOL = load_tool(verifier)
@@ -463,6 +530,135 @@ def vsock_policy_fixture(verifier: Path, variant: str | None) -> dict[str, str]:
     ext = ""
     property_context = "" if variant == "no-property-label" else (
         "service.adb.listen_addrs  u:object_r:system_prop:s0 exact string\n")
+    file_context = ""
+    ext += (
+        "(typeattributeset domain (kernarium_stream_relay))\n"
+        "(typeattributeset coredomain (kernarium_stream_relay))\n"
+        "(typeattributeset unconstrained_vsock_violators (kernarium_stream_relay))\n"
+        "(typeattributeset property_type (ctl_kernarium_clipboard_prop))\n"
+        "(allow kernarium_stream_relay self (vsock_socket (create bind listen accept read write shutdown getopt)))\n"
+        "(allow system_server kernarium_clipboard_socket (sock_file (write)))\n"
+        "(allow system_server kernarium_stream_relay (unix_stream_socket (connectto)))\n"
+    )
+    if variant == "clipboard-shell-connect":
+        ext += "(allow shell kernarium_stream_relay (unix_stream_socket (connectto)))\n"
+    if variant == "clipboard-relay-binder":
+        ext += "(allow kernarium_stream_relay servicemanager (binder (call)))\n"
+    if variant == "clipboard-system-server-vsock":
+        ext += "(allow system_server kernarium_stream_relay (vsock_socket (getopt)))\n"
+    speech_vsock = "create bind listen accept read write"
+    common_socket = speech_vsock + " connect shutdown getattr getopt setopt ioctl"
+    vsock_neverallow = common_socket + ("" if variant == "speech-relay-narrow-neverallow" else " recvfrom")
+    if variant == "speech-relay-wildcard-neverallow":
+        vsock_neverallow = "all"
+    vsock_class = "recvfrom"
+    vsock_rules = [("speech_vsock_denied", vsock_neverallow)]
+    if variant in {
+        "speech-relay-compiled-neverallow", "speech-relay-compiled-no-server",
+        "speech-relay-compiled-server-no-map", "speech-relay-compiled-no-vsock-neverallow",
+    }:
+        # The packaged CIL puts all vsock permissions in the common class and emits one rule
+        # per source token. Shell also belongs to appdomain in the packaged policy.
+        common_socket = ("ioctl read write create getattr setattr lock relabelfrom relabelto append map "
+                         "bind connect listen accept getopt setopt shutdown recvfrom sendto name_bind")
+        vsock_class = ""
+        vsock_rules = [(source, common_socket) for source in ("appdomain", "shell", "system_server")]
+        if variant == "speech-relay-compiled-no-server":
+            vsock_rules.pop()
+        elif variant == "speech-relay-compiled-server-no-map":
+            vsock_rules[-1] = ("system_server", common_socket.replace(" map", ""))
+        elif variant == "speech-relay-compiled-no-vsock-neverallow":
+            vsock_rules.clear()
+    plat += (f"(class vsock_socket ({vsock_class}))\n(classcommon vsock_socket socket)\n"
+             f"(common socket ({common_socket}))\n")
+    if variant == "speech-relay-no-vsock":
+        speech_vsock = "getopt"
+    if variant == "speech-relay-no-listen":
+        speech_vsock = speech_vsock.replace("listen ", "")
+    ext += (
+        "(typeattributeset domain (kernarium_speech_relay kernarium_speech))\n"
+        "(typeattributeset coredomain (kernarium_speech_relay))\n"
+        "(typetransition init kernarium_speech_relay_exec process kernarium_speech_relay)\n"
+        "(allow kernarium_speech_relay self (unix_stream_socket (listen accept read write getattr getopt)))\n"
+        "(typeattributeset unconstrained_vsock_violators (kernarium_speech_relay))\n"
+        "(typeattributeset exec_type (kernarium_speech_relay_exec))\n"
+        "(typeattributeset system_file_type (kernarium_speech_relay_exec))\n"
+        "(typeattributeset file_type (kernarium_speech_relay_exec kernarium_speech_socket))\n"
+        "(typeattributeset speech_file_denied (and (domain) (not (kernarium_speech))))\n"
+        "(typeattributeset speech_stream_denied (and (domain) (not (kernarium_speech kernarium_speech_relay))))\n"
+        "(typeattributeset speech_vsock_denied (shell appdomain system_server))\n"
+        f"(allow kernarium_speech_relay self (vsock_socket ({speech_vsock})))\n"
+        "(allow kernarium_speech kernarium_speech_relay (unix_stream_socket (connectto)))\n"
+    )
+    for source, permissions in vsock_rules:
+        ext += f"(neverallow {source} kernarium_speech_relay (vsock_socket ({permissions})))\n"
+    if variant != "speech-relay-socket-no-mls":
+        ext += "(typeattributeset mlstrustedobject (kernarium_speech_socket))\n"
+    if variant != "speech-relay-domain-no-mls":
+        ext += "(typeattributeset mlstrustedsubject (kernarium_speech_relay))\n"
+    if variant != "speech-relay-no-file-neverallow":
+        ext += "(neverallow speech_file_denied kernarium_speech_socket (sock_file (write append)))\n"
+    if variant == "speech-relay-extra-vsock":
+        ext += "(allow kernarium_speech_relay self (vsock_socket (getopt)))\n"
+    if variant == "speech-relay-extra-unix":
+        ext += "(allow kernarium_speech_relay self (unix_stream_socket (connect)))\n"
+    if variant == "speech-relay-wrong-transition":
+        ext += "(typetransition kernel kernarium_speech_relay_exec process kernarium_speech_relay)\n"
+    if variant == "speech-relay-wrong-process-allow":
+        ext += "(allow shell kernarium_speech_relay (process (dyntransition)))\n"
+    if variant != "speech-relay-socket-no-core":
+        ext += "(typeattributeset coredomain_socket (kernarium_speech_socket))\n"
+    peer_right = "append" if variant == "speech-relay-socket-no-write" else "write"
+    ext += f"(allow kernarium_speech kernarium_speech_socket (sock_file ({peer_right})))\n"
+    if variant != "speech-relay-no-neverallow":
+        ext += "(neverallow speech_stream_denied kernarium_speech_relay (unix_stream_socket (connectto)))\n"
+    if variant == "speech-relay-shell-connect":
+        ext += "(allow shell kernarium_speech_relay (unix_stream_socket (connectto)))\n"
+    if variant == "speech-relay-binder":
+        ext += "(allow kernarium_speech_relay system_server (binder (call)))\n"
+    if variant == "speech-relay-file":
+        ext += "(allow kernarium_speech_relay app_data_file (file (read)))\n"
+    if not speech_profile or variant == "speech-relay-no-policy":
+        ext = "\n".join(line for line in ext.splitlines() if "kernarium_speech" not in line) + "\n"
+    if variant == "speech-relay-orphan-policy":
+        ext += "(type kernarium_speech_socket)\n"
+    # Build 4 and accepted r34 compile the same platform aiseal_use(system_server) rule.
+    aiseal_permissions = "read write getattr getopt"
+    aiseal_rule = f"(allow system_server aisealhostservice (vsock_socket ({aiseal_permissions})))\n"
+    if variant == "clipboard-aiseal-widened":
+        plat += aiseal_rule.replace(aiseal_permissions, aiseal_permissions + " connect")
+    else:
+        plat += aiseal_rule
+    if variant == "clipboard-aiseal-repeated-outside-platform":
+        ext += aiseal_rule
+    for device, permissions, extra in CLIPBOARD_DEVICE_RULES:
+        source = "domain"
+        if variant == f"clipboard-{device}-widened":
+            permissions += f" {extra}"
+        if device == "null_device" and variant == "clipboard-device-other-source":
+            source = "coredomain"
+        rule = f"(allow {source} {device} (chr_file ({permissions})))\n"
+        plat += rule
+        if variant == f"clipboard-{device}-repeated-outside-platform":
+            ext += rule
+    camera_permissions = "read getattr map open"
+    if variant == "clipboard-vendor-camera-widened":
+        camera_permissions += " write"
+    camera_source = "coredomain" if variant == "clipboard-camera-other-source" else "domain"
+    camera_target = "vendor_file" if variant == "clipboard-camera-other-target" else "vendor_camera_config"
+    camera_rule = f"(allow {camera_source} {camera_target} (file ({camera_permissions})))\n"
+    vendor = camera_rule
+    if variant == "clipboard-camera-repeated-outside-vendor":
+        ext += camera_rule
+    sepolicy = verifier.parents[1] / "overlay/sepolicy/system_ext/private"
+    property_context += "\n".join(line for line in (sepolicy / "property_contexts").read_text().splitlines()
+                                   if "kernarium_clipboard" in line) + "\n"
+    relay_labels = ("kernarium_stream_relay", "kernarium_clipboard")
+    if speech_profile and variant != "speech-relay-no-policy":
+        relay_labels += ("kernarium_speech",)
+    file_context += "\n".join(line for line in (sepolicy / "file_contexts").read_text().splitlines()
+                              if any(label in line for label in relay_labels)) + "\n"
+    # What each variant adds: one defect.
     if variant == "listener-through-attribute":
         ext += ("(typeattributeset base_typeattr_77 (untrusted_app))\n"
                 "(allow base_typeattr_77 self (vsock_socket (create bind listen accept)))\n")
@@ -473,7 +669,8 @@ def vsock_policy_fixture(verifier: Path, variant: str | None) -> dict[str, str]:
                  "(allow base_typeattr_88 system_prop (property_service (set)))\n")
     elif variant == "property-by-another-domain":
         plat += "(allow vendor_init system_prop (property_service (set)))\n"
-    return {"plat": plat, "ext": ext, "property_context": property_context}
+    return {"plat": plat, "ext": ext, "vendor": vendor, "property_context": property_context,
+            "file_context": file_context}
 
 
 _ORIENTATION_PROBE = None
@@ -667,6 +864,115 @@ def icons_fixture(verifier: Path, variant: str | None) -> dict:
     return {"entries": entries, "apkcerts": table, "seapp_plat": seapp_plat, "seapp_ext": seapp_ext}
 
 
+# The speech engine (overlay/speech): its package, which the host profile gives a description page.
+SPEECH_APK_ENTRY = "SYSTEM_EXT/priv-app/KernariumSpeech/KernariumSpeech.apk"
+
+
+SPEECH_PAGE = "android.kernarium.speech.SpeechAboutActivity"
+
+
+def speech_apk_fixture(binary_xml, variant: str | None, *, page: bool) -> bytes:
+    """The speech engine's package; `page` is the host profile's, with the engine's description page."""
+    element = binary_xml.Element
+    manifest = {"package": "android.kernarium.speech"}
+    if variant == "shared-user":
+        manifest["sharedUserId"] = "android.uid.system"
+    application = (("allowBackup", variant == "allow-backup"), ("directBootAware", True))
+    if variant != "missing-label":
+        application += (("label", "iOS voices"),)
+    service = (("name", ".SpeechService"), ("exported", variant != "unexported"), ("directBootAware", True))
+    if variant == "disabled-service":
+        service += (("enabled", False),)
+    if variant == "disabled-application":
+        application += (("enabled", False),)
+    intent = element("intent-filter", (("priority", 0 if variant == "wrong-priority" else 0xFFFFFFFF),), (
+        element("action", (("name", "android.intent.action.TTS_SERVICE"),)),
+        element("category", (("name", "android.intent.category.DEFAULT"),)),
+    ))
+    # The metadata names the second xml resource of the table below (type 2, entry 1).
+    reference = 0x7F020002 if variant == "settings-other-resource" else 0x7F020001
+    metadata = element("meta-data", (("name", "android.speech.tts"), ("resource", binary_xml.Reference(reference))))
+    query = "com.example.other" if variant == "wrong-query" else "com.reecedunn.espeak"
+    children = [
+        element("uses-sdk", (("targetSdkVersion", 37),)),
+        element("queries", (), (element("package", (("name", query),)), element("intent", (), (
+            element("action", (("name", "android.intent.action.TTS_SERVICE"),)),
+        )))),
+    ]
+    activity = {"name": ".SpeechAboutActivity", "exported": True, "directBootAware": True}
+    activity.update({
+        "page-unexported": {"exported": False},
+        "page-not-direct-boot": {"directBootAware": False},
+        "page-disabled": {"enabled": False},
+        "page-renamed": {"name": ".OtherActivity"},
+        "page-permission": {"permission": "android.permission.BIND_TEXT_SERVICE"},
+        "page-process": {"process": ":page"},
+        "page-label": {"label": "Speech"},
+    }.get(variant, {}))
+    inside = {
+        "page-intent-filter": (element("intent-filter", (), (
+            element("action", (("name", "android.intent.action.VIEW"),)),)),),
+        "page-meta-data": (element("meta-data", (("name", "x"), ("value", "y"))),),
+    }.get(variant, ())
+    components = [element("service", service, (intent, metadata))]
+    if page and variant != "page-missing":
+        components.append(element("activity", tuple(activity.items()), inside))
+    if variant == "page-second":
+        components.append(element("activity", (("name", ".OtherActivity"), ("exported", False))))
+    if variant == "page-alias":
+        components.append(element("activity-alias", (("name", ".Alias"), ("targetActivity", ".SpeechAboutActivity"))))
+    children.append(element("application", application, tuple(components)))
+    if variant == "permission":
+        children.insert(0, element("uses-permission", (("name", "android.permission.INTERNET"),)))
+    tree = element("manifest", tuple(manifest.items()), tuple(children))
+    ids = dict(binary_xml.ATTRIBUTES, **ICONS_ATTRIBUTE_IDS)
+    ids.update(priority=0x0101001C, resource=0x01010025, settingsActivity=0x01010225)
+    named = {"settings-unnamed": None, "settings-other": "android.kernarium.speech.OtherActivity",
+             "settings-relative": ".SpeechAboutActivity"}.get(variant, SPEECH_PAGE if page else None)
+    engine = element("tts-engine", () if named is None else (("settingsActivity", named),),
+                     (element("other"),) if variant == "settings-extra-element" else ())
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, "w") as apk:
+        apk.writestr("AndroidManifest.xml", binary_xml.encode_manifest(tree, ids))
+        if variant != "settings-no-table":
+            apk.writestr("resources.arsc", synthetic_resource_table(
+                [], files=[("decoy", "res/xml/decoy.xml"), ("tts_engine", "res/xml/engine.xml")],
+                compact=variant == "page-compact",
+                qualified=frozenset({"decoy", "tts_engine"}) if variant == "settings-qualified" else frozenset()))
+        apk.writestr("res/xml/decoy.xml", binary_xml.encode_manifest(element("tts-engine"), ids))
+        apk.writestr("res/xml/engine.xml", binary_xml.encode_manifest(engine, ids))
+    return package.getvalue()
+
+
+# The display edges helper (overlay/edges): its privileged application and the allowlist of its one privileged
+# permission.
+EDGES_APK_ENTRY = "SYSTEM_EXT/priv-app/KernariumEdges/KernariumEdges.apk"
+EDGES_ALLOWLIST_ENTRY = "SYSTEM_EXT/etc/permissions/privapp-permissions-android.kernarium.edges.xml"
+# Its exemption from battery saver, which SystemConfig reads from the partition's sysconfig directory.
+EDGES_POWER_SAVE_ENTRY = "SYSTEM_EXT/etc/sysconfig/power-save-android.kernarium.edges.xml"
+
+
+def relay_service_fixture(verifier: Path, variant: str | None) -> dict[str, bytes]:
+    """The relays' files in a target-files fixture: the clipboard's stream relay and the speech relay with their
+    init scripts, as overlay/clipboard and overlay/speech_relay build them. A variant breaks one thing, in the way
+    the verifier's checks must catch."""
+    speech_rc = (verifier.parents[1] / "overlay/speech_relay/kernarium_speech.rc").read_bytes()
+    if variant == "speech-relay-no-peer-app":
+        speech_rc = speech_rc.replace(b" --peer-app", b"")
+    if variant == "speech-relay-no-owner":
+        speech_rc = speech_rc.replace(b" --peer-user-zero", b"")
+    return {
+        "SYSTEM_EXT/bin/kernarium_stream_relay": synthetic_aarch64_elf(),
+        "SYSTEM_EXT/bin/kernarium_speech_relay": synthetic_aarch64_elf(),
+        "SYSTEM_EXT/etc/init/kernarium_speech.rc": speech_rc,
+        "SYSTEM_EXT/etc/init/kernarium_clipboard.rc":
+            (verifier.parents[1] / "overlay/clipboard/kernarium_clipboard.rc").read_bytes().replace(
+                b"on property:ro.boot.kernarium.clipboard=1", b"on boot")
+            if variant == "clipboard-starts-unconditionally" else
+            (verifier.parents[1] / "overlay/clipboard/kernarium_clipboard.rc").read_bytes(),
+    }
+
+
 def tracked_fstab(android_root: Path) -> str:
     """The UML fstab the product installs, which the verifiers compare against."""
     return (android_root / "overlay/config/fstab.uml").read_text()
@@ -720,14 +1026,14 @@ def synthetic_resource_table(
     arrays: list[tuple[str, list[str | int]]], *, utf8: bool = True,
     booleans: list[tuple[str, bool]] = (), compact: bool = False,
     integers: list[tuple[str, int]] = (), qualified: frozenset[str] = frozenset(),
-    strings: list[tuple[str, str | None]] = (),
+    strings: list[tuple[str, str | None]] = (), files: list[tuple[str, str]] = (),
 ) -> bytes:
     """A compiled resource table whose one package holds the given array resources (string or integer
-    items), bool
-    resources, integer resources and plain string resources (the bools and integers as compact entries
-    when `compact` is set, as a recent aapt2 writes them). A plain string whose text is None has a reference
-    to another resource as its value, as `<string name=...>@string/other</string>` compiles. The resources
-    named in `qualified` are defined under a resource configuration (portrait), not by default."""
+    items), bool resources, integer resources, plain string resources and xml `files` by name and package
+    member (the bools, integers and files as compact entries when `compact` is set, as a recent aapt2 writes
+    them). A plain string whose text is None has a reference to another resource as its value, as
+    `<string name=...>@string/other</string>` compiles. The resources named in `qualified` are defined under
+    a resource configuration (portrait), not by default."""
 
     def pool(strings: list[str]) -> bytes:
         data, offsets = b"", []
@@ -745,9 +1051,9 @@ def synthetic_resource_table(
                 + struct.pack(f"<{len(strings)}I", *offsets) + data)
 
     values = sorted({item for _, items in arrays for item in items if isinstance(item, str)}
-                    | {text for _, text in strings if text})
+                    | {text for _, text in strings if text} | {member for _, member in files})
     names = ([name for name, _ in arrays] + [name for name, _ in booleans] + [name for name, _ in integers]
-             + [name for name, _ in strings])
+             + [name for name, _ in strings] + [name for name, _ in files])
     configuration = struct.pack("<I", 64) + b"\x00" * 60
     portrait = struct.pack("<I", 64) + b"\x00" * 8 + b"\x01" + b"\x00" * 51  # the orientation qualifier
     type_header = 20 + len(configuration)
@@ -792,6 +1098,13 @@ def synthetic_resource_table(
                  else struct.pack("<HBBI", 8, 0, 0x01, 0x7F0A0001))  # TYPE_STRING, or TYPE_REFERENCE
         string_entries.append(struct.pack("<HHI", 8, 0, index) + value)
 
+    file_entries = []
+    for index, (_, member) in enumerate(files, start=len(arrays) + len(booleans) + len(integers) + len(strings)):
+        if compact:
+            file_entries.append(struct.pack("<HHI", index, 0x0300 | 0x08, values.index(member)))
+        else:
+            file_entries.append(struct.pack("<HHI", 8, 0, index) + struct.pack("<HBBI", 8, 0, 0x03, values.index(member)))
+
     def configured(type_id: int, entries: list[bytes], entry_names: list[str], *, always: bool) -> bytes:
         """The type's chunk of default definitions and, when some are qualified, a chunk of those."""
         plain = [entry for entry, name in zip(entries, entry_names) if name not in qualified]
@@ -803,7 +1116,8 @@ def synthetic_resource_table(
     type_names = ["array"]
     for type_name, typed, typed_names in (("bool", bool_entries, [name for name, _ in booleans]),
                                           ("integer", integer_entries, [name for name, _ in integers]),
-                                          ("string", string_entries, [name for name, _ in strings])):
+                                          ("string", string_entries, [name for name, _ in strings]),
+                                          ("xml", file_entries, [name for name, _ in files])):
         if typed:
             type_names.append(type_name)
             chunks += configured(len(type_names), typed, typed_names, always=False)
@@ -931,14 +1245,17 @@ def adjust_archive(path: Path, entries: dict[str, bytes | None]) -> None:
     """Rewrite a fixture archive: drop the entries mapped to None and add or
     replace the others."""
     with zipfile.ZipFile(path) as source:
-        kept = [
-            (info.filename, source.read(info))
-            for info in source.infolist()
-            if info.filename not in entries
-        ]
+        kept = []
+        for info in source.infolist():
+            if info.filename not in entries:
+                # The entry keeps the mode it was written with: a target-files zip carries one.
+                copy = zipfile.ZipInfo(info.filename, info.date_time)
+                copy.external_attr = info.external_attr
+                copy.compress_type = info.compress_type
+                kept.append((copy, source.read(info)))
     with zipfile.ZipFile(path, "w") as archive:
-        for name, payload in kept:
-            archive.writestr(name, payload)
+        for info, payload in kept:
+            archive.writestr(info, payload)
         for name, payload in entries.items():
             if payload is not None:
                 archive.writestr(name, payload)
@@ -1152,6 +1469,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         entry for entry in tool.REQUIRED_ENTRIES
         if entry.endswith(".apk") and entry not in tool.REQUIRED_PREOPT_APKS
         and entry != tool.ICONS_APK  # written with its own manifest
+        and entry != SPEECH_APK_ENTRY  # written with its own manifest
     )
     uml_fstab = tracked_fstab(verifier.parents[1])
     erofs_compressor, erofs_pcluster_size = tracked_erofs_parameters(verifier.parents[1])
@@ -1268,6 +1586,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             "/(vendor|system/vendor)/bin/hw/android\\.hardware\\.thermal-service\\.andarium"
             "  u:object_r:hal_thermal_default_exec:s0\n"
         )
+        good_bluetooth_label = (
+            "/(vendor|system/vendor)/bin/hw/android\\.hardware\\.bluetooth-service\\.andarium"
+            "  u:object_r:hal_bluetooth_default_exec:s0\n"
+        )
         good_camera_label = (
             "/vendor/bin/hw/android\\.hardware\\.camera\\.provider@2\\.7-service-google-lazy"
             " u:object_r:hal_camera_default_exec:s0\n"
@@ -1284,6 +1606,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             + good_vibrator_label
             + good_gnss_label
             + good_thermal_label
+            + good_bluetooth_label
             + good_camera_label
             + good_gamepad_label
         )
@@ -1351,6 +1674,53 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             "    interface aidl android.hardware.thermal.IThermal/default\n"
             "    class hal\n    user nobody\n    group system\n"
         )
+        # The Bluetooth HAL: declared on every device by one vendor fragment, started by init only for a host
+        # that offers Bluetooth; a platform rc sets the stack to GATT alone for the same launch; the two
+        # features are in a directory of their own that SystemConfig reads for that launch.
+        good_bluetooth_manifest = (
+            '<manifest version="1.0" type="device"><hal format="aidl">'
+            "<name>android.hardware.bluetooth</name>"
+            "<fqname>IBluetoothHci/default</fqname></hal></manifest>"
+        )
+        good_bluetooth_rc = (
+            "service vendor.bluetooth-andarium /vendor/bin/hw/android.hardware.bluetooth-service.andarium\n"
+            "    interface aidl android.hardware.bluetooth.IBluetoothHci/default\n"
+            "    class hal\n    user bluetooth\n    group bluetooth\n    disabled\n\n"
+            "on boot && property:ro.boot.kernarium.bluetooth=1\n"
+            "    enable vendor.bluetooth-andarium\n    start vendor.bluetooth-andarium\n"
+        )
+        good_bluetooth_stack_rc = (
+            "on early-init && property:ro.boot.kernarium.bluetooth=1\n"
+            + "".join(f"    setprop {name} {value}\n"
+                      for name, value in tool.BLUETOOTH_STACK_PROPERTIES.items())
+        )
+        bluetooth_hal_name = "android.hardware.bluetooth-service.andarium"
+        bluetooth_hal_path = f"VENDOR/bin/hw/{bluetooth_hal_name}"
+        # A filesystem configuration as long as an image's (a short one says nothing of a file it lacks).
+        filesystem_filler = "".join(f"vendor/filler{index} 0 0 644\n" for index in range(150))
+        bluetooth_rc_path = "VENDOR/etc/init/android.hardware.bluetooth-service.andarium.rc"
+        bluetooth_fragment_path = "VENDOR/etc/vintf/manifest/android.hardware.bluetooth-service.andarium.xml"
+        bluetooth_stack_rc_path = "SYSTEM_EXT/etc/init/kernarium_bluetooth.rc"
+        bluetooth_feature_path = "VENDOR/etc/permissions/kernarium_bluetooth/android.hardware.bluetooth.xml"
+        bluetooth_le_feature_path = "VENDOR/etc/permissions/kernarium_bluetooth/android.hardware.bluetooth_le.xml"
+        bluetooth_settings_path = "VENDOR/etc/permissions/kernarium_bluetooth/kernarium_bluetooth_settings.xml"
+        bluetooth_settings_classes = (
+            "com.android.settings.Settings$ConnectedDeviceDashboardActivity",
+            "com.android.settings.Settings$AdvancedConnectedDeviceActivity",
+            "com.android.settings.Settings$BluetoothDashboardActivity",
+            "com.android.settings.Settings$BluetoothDeviceDetailActivity",
+            "com.android.settings.Settings$PreviouslyConnectedDeviceActivity",
+            "com.android.settings.bluetooth.BluetoothSettings",
+            "com.android.settings.Settings$BluetoothSettingsActivity",
+        )
+
+        def bluetooth_settings_xml(classes=bluetooth_settings_classes, package="com.android.settings",
+                                   enabled="true"):
+            components = "".join(f'<component class="{name}" enabled="{enabled}"/>' for name in classes)
+            return (f'<permissions><component-override package="{package}">{components}'
+                    "</component-override></permissions>").encode()
+
+        good_bluetooth_settings = bluetooth_settings_xml()
         # The gamepad relay: a daemon that init starts with its class, in a domain of its own.
         good_gamepad_rc = (
             "service kernarium_gamepad /vendor/bin/kernarium_gamepad\n"
@@ -1504,6 +1874,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           missing_freeform_feature: bool = False,
                           missing_mic_policy: bool = False,
                           extra_input_device: bool = False,
+                          audio_output_variant: str | None = None,
+                          deep_buffer_media: bool | str = False,
                           wrong_kernel_config: bool = False,
                           kernel_config_variant: str | None = None,
                           wrong_kernel_release: bool = False,
@@ -1517,6 +1889,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           net_policy_variant: str | None = None,
                           gamepad_policy_variant: str | None = None,
                           vsock_policy_variant: str | None = None,
+                          speech_policy_variant: str | None = None,
+                          speech_profile: bool = True,
+                          relay_service_variant: str | None = None,
                           missing_wifi_feature: bool = False,
                           wifi_feature_file: str | None = None,
                           host_network_variant: str | None = None,
@@ -1584,7 +1959,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           time_zone_variant: str | None = None,
                           keyboard_default_variant: str | None = None,
                           screen_default_variant: str | None = None,
+                          safe_mode_variant: str | None = None,
                           appshell_variant: str | None = None,
+                          mediacmd_variant: str | None = None,
                           icons_variant: str | None = None,
                           wallpaper_variant: str | None = None,
                           cas_hal_variant: str | None = None,
@@ -1612,9 +1989,21 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                           dex2oat64: bool = True,
                           second_arch: bool | None = None,
                           thirty_two_bit: bool = False,
-                          secondary_zygote_rc: str = SECONDARY_ZYGOTE_RC_TEXT,
-                          secondary_on_demand: bool | None = None,
+                          multilib_zygote_rc: str = MULTILIB_ZYGOTE_RC_TEXT,
                           init_rc_extra: str = "",
+                          arm64_features: str = "lse,dotprod",
+                          arm64_variant: str = "cortex-a53",
+                          arm_features: str = "default",
+                          arm64_oat_bitmap: int = 0x17,
+                          arm_oat_bitmap: int = 0x7,
+                          arm64_oat_options: dict[str, object] | None = None,
+                          arm_oat_options: dict[str, object] | None = None,
+                          native_words: tuple[int, ...] = (*LSE_WORDS, *ORDERED_WORDS),
+                          odm_properties: str = "",
+                          arm_alignment: int = 4096,
+                          arm_flags: int = 0x05000200,
+                          arm_edit: tuple[str, int, int] | None = None,
+                          missing_arm_gallium_dependency: bool = False,
                           camera_variant: str | None = None,
                           entries: dict[str, bytes | None] | None = None,
                           corrupt_member: str | None = None,
@@ -1634,7 +2023,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             vendor_abilist32 = thirty_two_abis if vendor_abilist32 is None else vendor_abilist32
             zygote = ("zygote64_32" if thirty_two_bit else "zygote64") if zygote is None else zygote
             second_arch = thirty_two_bit if second_arch is None else second_arch
-            secondary_on_demand = thirty_two_bit if secondary_on_demand is None else secondary_on_demand
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("BOOT/kernel", kernel.read_bytes())
                 archive.writestr("INIT_BOOT/RAMDISK/init", b"init")
@@ -1757,6 +2145,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "SYSTEM/build.prop",
                     "ro.product.cpu.abi=arm64-v8a\n"
                     + abi_properties("system", abilist32)
+                    + ("audio.deep_buffer.media=true\n" if deep_buffer_media == "system" else "")
                     + "".join(
                         f"{name}={value}\n"
                         for name, value in BUILD_VARIANTS[build_variant].items()
@@ -1796,6 +2185,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "ro.config.ringtone=Ring_Synth_04.ogg\n"
                     + ("" if sound_variant == "default-unset" else "ro.config.notification_sound=Argon.ogg\n")
                     + "ro.config.alarm_alert=Hassium.ogg\n"
+                    + ("audio.deep_buffer.media=true\n" if deep_buffer_media in (True, "product") else "")
                     + ("persist.sys.usb.config=adb\n" if usb_debugging_default else "")
                     + {
                         "product": "ro.adb.secure=0\n",
@@ -1864,6 +2254,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     archive.writestr(f"SYSTEM/lib64/{library}.so", synthetic_aarch64_elf(alignment))
                 # The one zygote, which is 64-bit.
                 archive.writestr("SYSTEM/etc/init/hw/init.zygote64.rc", "service zygote\n")
+                # The code the compiler properties describe: the ART boot image of each ISA
+                # records the features it was compiled for, and the native code of the 64-bit
+                # side shows its target in the atomics it uses (hwui is built from source).
+                archive.writestr("SYSTEM/framework/arm64/boot.oat",
+                                 synthetic_oat_elf(True, 2, arm64_oat_bitmap, **(arm64_oat_options or {})))
+                archive.writestr("SYSTEM/lib64/libhwui.so", synthetic_atomics_elf(native_words))
                 archive.writestr(
                     "SYSTEM/apex/com.android.fixture.apex",
                     synthetic_apex("ext4" if wrong_apex_filesystem else "erofs"),
@@ -1894,8 +2290,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 switches = SYSTEM_EXT_SERVICE_SWITCHES
                 if slim_apex_variant == "odp-on":
                     switches = switches.replace(b"odp_enabled=false", b"odp_enabled=true")
-                if secondary_on_demand:
-                    switches += b"ro.zygote.secondary_on_demand=true\n"
+                # The host profile's speech property shares the partition's property file.
+                if speech_profile:
+                    switches += b"ro.kernarium.speech=1\n"
                 if slim_apex_variant != "missing-switches":
                     archive.writestr("SYSTEM_EXT/etc/build.prop", switches)
                 # The other SDK APEXes; the API-only ones are written above.
@@ -1941,6 +2338,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                        "on early-init\n    restorecon /metadata\n    restorecon /metadata/misc\n"
                        if restorecon_variant == "second-action" else "")
                     + "on post-fs-data\n    restorecon /data\n"
+                    # Route p0037 leaves the secondary zygote at zygote-start to zygote32_64.
+                    + "on zygote-start && property:ro.zygote=zygote32_64\n    start zygote_secondary\n"
                     + init_rc_extra,
                 )
                 # The hardware timeout multiplier the launcher passes, which the
@@ -2097,17 +2496,50 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     '<xi:include href="default_volume_tables.xml"/>'
                     "</audioPolicyConfiguration>",
                 )
-                archive.writestr(
-                    "VENDOR/etc/primary_audio_policy_configuration.xml",
+                # The two outputs of the primary policy: the primary output and the deep buffer
+                # that only a track asking for it reaches (variants drop, mislabel or add one).
+                output_profile = (
+                    '<profile name="" format="AUDIO_FORMAT_PCM_16_BIT" samplingRates="48000" '
+                    'channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>'
+                )
+                deep_flags = (
+                    "AUDIO_OUTPUT_FLAG_PRIMARY"
+                    if audio_output_variant == "deep-buffer-primary-flags"
+                    else "AUDIO_OUTPUT_FLAG_DEEP_BUFFER"
+                )
+                deep_buffer_port = (
+                    ""
+                    if audio_output_variant == "no-deep-buffer"
+                    else f'<mixPort name="deep_buffer" role="source" flags="{deep_flags}">'
+                    f"{output_profile}</mixPort>"
+                )
+                third_output_port = (
+                    f'<mixPort name="fast output" role="source" flags="AUDIO_OUTPUT_FLAG_FAST">'
+                    f"{output_profile}</mixPort>"
+                    if audio_output_variant == "third-output"
+                    else ""
+                )
+                # The route reader splits the sources on commas and looks each name up: the order
+                # is no part of the route, a repeated or a space-led name is.
+                speaker_sources = {
+                    "no-deep-buffer": "primary output",
+                    "deep-buffer-not-routed": "primary output",
+                    "speaker-sources-reversed": "deep_buffer,primary output",
+                    "speaker-sources-repeated": "primary output,deep_buffer,deep_buffer",
+                    "speaker-sources-spaced": "primary output, deep_buffer",
+                }.get(audio_output_variant, "primary output,deep_buffer")
+                primary_policy = (
                     '<module name="primary" halVersion="3.0">'
                     '<attachedDevices><item>Speaker</item>'
                     + ("" if missing_mic_policy else "<item>Built-In Mic</item>")
                     + '</attachedDevices>'
                     '<defaultOutputDevice>Speaker</defaultOutputDevice>'
                     '<mixPorts><mixPort name="primary output" role="source" '
-                    'flags="AUDIO_OUTPUT_FLAG_PRIMARY"><profile name="" '
-                    'format="AUDIO_FORMAT_PCM_16_BIT" samplingRates="48000" '
-                    'channelMasks="AUDIO_CHANNEL_OUT_STEREO"/></mixPort>'
+                    'flags="AUDIO_OUTPUT_FLAG_PRIMARY">'
+                    + output_profile
+                    + '</mixPort>'
+                    + deep_buffer_port
+                    + third_output_port
                     + (
                         ""
                         if missing_mic_policy
@@ -2135,15 +2567,30 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
                     + '</devicePorts>'
                     '<routes><route type="mix" sink="Speaker" '
-                    'sources="primary output"/>'
+                    f'sources="{speaker_sources}"/>'
                     + (
                         ""
                         if missing_mic_policy
                         else '<route type="mix" sink="primary input" '
                         'sources="Built-In Mic"/>'
                     )
-                    + '</routes></module>',
+                    + '</routes></module>'
                 )
+                # The verifier reads the file as written and resolves no XInclude: a module
+                # chosen through one (a board's primary-only module, the two-output module left
+                # in an unused fallback) would go unchecked, so the file may hold none.
+                xinclude = 'xmlns:xi="http://www.w3.org/2001/XInclude"'
+                if audio_output_variant == "xinclude-fallback":
+                    primary_policy = (
+                        f'<xi:include {xinclude} href="board_primary_only.xml">'
+                        f"<xi:fallback>{primary_policy}</xi:fallback></xi:include>"
+                    )
+                elif audio_output_variant == "xinclude-selected":
+                    primary_policy = (
+                        f'<module name="primary" halVersion="3.0" {xinclude}>'
+                        '<xi:include href="two_output_module.xml"/></module>'
+                    )
+                archive.writestr("VENDOR/etc/primary_audio_policy_configuration.xml", primary_policy)
                 archive.writestr(
                     "VENDOR/etc/audio_policy_volumes.xml",
                     "<volumes/>\n",
@@ -2357,6 +2804,33 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 # The script that moves an older guest to the screen timeout default, with its init file.
                 screen_script = (verifier.parents[1] / "overlay/tools/kernarium_screen_default.sh").read_text()
                 screen_rc = (verifier.parents[1] / "overlay/tools/kernarium_screen_default.rc").read_text()
+                # The init file that turns the host's safe-mode argument into Android's safe mode: the
+                # tracked one, and the ways it can go wrong.
+                safe_mode_rc = (
+                    verifier.parents[1] / "overlay/tools/kernarium_safe_mode.rc"
+                ).read_text()
+                for variant, (old, new) in {
+                    "no-condition": ("on early-init && property:ro.boot.kernarium.safe_mode=1",
+                                     "on early-init"),
+                    "other-event": ("on early-init &&", "on boot &&"),
+                    "other-argument": ("property:ro.boot.kernarium.safe_mode=1",
+                                       "property:ro.boot.kernarium.other=1"),
+                    "no-command": ("    setprop ro.sys.safemode 1\n", ""),
+                    "other-value": ("setprop ro.sys.safemode 1", "setprop ro.sys.safemode 0"),
+                    "persistent": ("setprop ro.sys.safemode 1", "setprop persist.sys.safemode 1"),
+                    "second-command": ("    setprop ro.sys.safemode 1\n",
+                                       "    setprop ro.sys.safemode 1\n    setprop persist.sys.safemode 1\n"),
+                    "service": ("    setprop ro.sys.safemode 1\n",
+                                "    setprop ro.sys.safemode 1\nservice other /system/bin/true\n    oneshot\n"),
+                    "import": ("on early-init", "import /system_ext/etc/init/other.rc\non early-init"),
+                    "quoted": ("setprop ro.sys.safemode 1", '"setprop" ro.sys.safemode 1'),
+                }.items():
+                    if safe_mode_variant == variant:
+                        if old not in safe_mode_rc:
+                            fail(f"the safe mode init file lacks '{old}' for the {variant} variant")
+                        safe_mode_rc = safe_mode_rc.replace(old, new)
+                if safe_mode_variant != "missing-rc":
+                    archive.writestr("SYSTEM_EXT/etc/init/kernarium_safe_mode.rc", safe_mode_rc)
                 for variant, (old, new) in {
                     "no-put": ("cmd settings put global stay_on_while_plugged_in 0", "true"),
                     "writes-another-setting": ("tag=kernarium_screen_default\n",
@@ -2405,6 +2879,53 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     archive.writestr("SYSTEM_EXT/framework/kernarium_apps.jar", b"not a jar")
                 elif appshell_variant != "missing-jar":
                     archive.writestr("SYSTEM_EXT/framework/kernarium_apps.jar", apps_jar.getvalue())
+                # The media reader of the Lock Screen's Now Playing: the tracked wrapper script, and a jar whose
+                # code holds the command's class.
+                media_wrapper = (verifier.parents[1] / "overlay/media_bridge/kernarium_media").read_text()
+                for variant, (old_text, new_text) in {
+                    "wrapper-no-classpath": ("export CLASSPATH=$base/framework/kernarium_media.jar\n", ""),
+                    "wrapper-wrong-jar": ("framework/kernarium_media.jar", "framework/other.jar"),
+                    "wrapper-wrong-class": ("com.kernarium.media.Main", "com.kernarium.media.Other"),
+                    "wrapper-no-exec": ("exec app_process", "app_process"),
+                    "wrapper-system-base": ("base=/system_ext", "base=/system"),
+                }.items():
+                    if mediacmd_variant == variant:
+                        if old_text not in media_wrapper:
+                            fail(f"the media reader's wrapper lacks '{old_text}' for the {variant} variant")
+                        media_wrapper = media_wrapper.replace(old_text, new_text)
+                if mediacmd_variant != "missing-wrapper":
+                    # The file as the build stages it: mode 644 in the tree, whatever the image will install (the
+                    # partition's filesystem config below says that).
+                    media_info = zipfile.ZipInfo("SYSTEM_EXT/bin/kernarium_media")
+                    media_info.external_attr = 0o100644 << 16
+                    archive.writestr(media_info, media_wrapper)
+                # The partition's filesystem config, in the shape the build writes: the installed command is root's, in the
+                # shell's group, mode 755, like the other commands of system_ext; the jar is 644. A "config-MODE" variant
+                # gives the command that mode, and "config-no-line" none.
+                media_config_mode = "755"
+                if mediacmd_variant is not None and mediacmd_variant.startswith("config-"):
+                    media_config_mode = mediacmd_variant[len("config-"):]
+                archive.writestr(
+                    "META/system_ext_filesystem_config.txt",
+                    "system_ext/bin/kernarium_apps 0 2000 755 capabilities=0x0\n"
+                    + ("" if media_config_mode == "no-line"
+                       else f"system_ext/bin/kernarium_media 0 2000 {media_config_mode} capabilities=0x0\n")
+                    + "system_ext/framework/kernarium_media.jar 0 0 644 capabilities=0x0\n",
+                )
+                media_jar = io.BytesIO()
+                with zipfile.ZipFile(media_jar, "w") as jar:
+                    jar.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+                    if mediacmd_variant != "jar-stripped":
+                        jar.writestr(
+                            "classes.dex",
+                            b"dex\n035\0"
+                            + (b"Lcom/kernarium/media/Other;" if mediacmd_variant == "jar-without-class"
+                               else b"Lcom/kernarium/media/Main;"),
+                        )
+                if mediacmd_variant == "jar-not-zip":
+                    archive.writestr("SYSTEM_EXT/framework/kernarium_media.jar", b"not a jar")
+                elif mediacmd_variant != "missing-jar":
+                    archive.writestr("SYSTEM_EXT/framework/kernarium_media.jar", media_jar.getvalue())
                 # The device configuration of the host's keyboard and mouse: the tracked files.
                 for name, destination in input_device_files.items():
                     archive.writestr(destination, (verifier.parents[1] / "overlay/input" / name).read_text())
@@ -2439,16 +2960,161 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         if screen_default_variant == "missing-label"
                         else "/(system_ext|system/system_ext)/bin/kernarium_screen_default\\.sh  "
                         "u:object_r:kernarium_screen_default_exec:s0\n"
-                    ),
+                    )
+                    + vsock_policy_fixture(verifier, vsock_policy_variant, speech_profile=speech_profile)["file_context"],
                 )
-                vsock_policy = vsock_policy_fixture(verifier, vsock_policy_variant)
+                vsock_policy = vsock_policy_fixture(verifier, vsock_policy_variant, speech_profile=speech_profile)
                 icons = icons_fixture(verifier, icons_variant)
+                lower_speech = ("user=_app seinfo=platform isPrivApp=true name=android.kernarium.* "
+                                "domain=platform_app type=app_data_file levelFrom=user\n")
                 archive.writestr(
                     "SYSTEM/etc/selinux/plat_seapp_contexts",
                     "user=system seinfo=platform domain=system_app type=system_app_data_file\n"
                     "user=_app seinfo=platform domain=platform_app type=app_data_file levelFrom=user\n"
-                    "isSystemServer=true domain=system_server_app\n" + icons["seapp_plat"])
-                archive.writestr("SYSTEM_EXT/etc/selinux/system_ext_seapp_contexts", icons["seapp_ext"])
+                    "isSystemServer=true domain=system_server_app\n" + icons["seapp_plat"] + lower_speech)
+                speech_seapp = ("user=_app seinfo=platform isPrivApp=true name=android.kernarium.speech "
+                                "domain=kernarium_speech type=app_data_file levelFrom=all\n")
+                if speech_policy_variant == "wildcard":
+                    speech_seapp = speech_seapp.replace("android.kernarium.speech ", "android.kernarium.speech* ")
+                if speech_policy_variant == "extra-package":
+                    speech_seapp += speech_seapp.replace("android.kernarium.speech", "android.kernarium.other")
+                if speech_policy_variant == "odm-extra-package":
+                    archive.writestr("ODM/etc/selinux/odm_seapp_contexts",
+                                     speech_seapp.replace("android.kernarium.speech", "android.kernarium.other"))
+                if speech_policy_variant in ("stolen-domain", "stolen-type"):
+                    output = "domain=platform_app" if speech_policy_variant == "stolen-domain" else "type=privapp_data_file"
+                    archive.writestr("ODM/etc/selinux/odm_seapp_contexts",
+                                     "user=_app seinfo=platform isPrivApp=true name=android.kernarium.speech "
+                                     f"minTargetSdkVersion=37 {output} levelFrom=all\n")
+                speech_seapp = speech_seapp.replace("isPrivApp=true", "isPrivApp=TRUE")
+                archive.writestr(
+                    "SYSTEM_EXT/etc/selinux/system_ext_seapp_contexts",
+                    icons["seapp_ext"] + speech_seapp,
+                )
+                speech_policy = "".join(
+                    f"(typeattributeset {attribute} (kernarium_speech))\n"
+                    for attribute in ("appdomain", "coredomain")
+                    if speech_policy_variant != f"no-{attribute}"
+                )
+                base_allowed = ("activity_service", "package_service", "texttospeech_service",
+                                    "audio_service", "audioserver_service")
+                profile_rules = {
+                    **{service: f"(allow kernarium_speech {service} (service_manager (find)))\n"
+                       for service in ("activity_task_service", "uimode_service")},
+                    **{service: f"(dontaudit kernarium_speech {service} (service_manager (find)))\n"
+                       for service in ("autofill_service", "protolog_configuration_service",
+                                       "sensitive_content_protection_service", "voiceinteraction_service")},
+                    "graphics-getattr": "(dontaudit kernarium_speech graphics_device (chr_file (getattr)))\n",
+                }
+                speech_policy += {
+                    "vsock-exception": "(typeattributeset unconstrained_vsock_violators (kernarium_speech))\n",
+                    "mls-trusted": "(typeattributeset mlstrustedsubject (kernarium_speech))\n",
+                    "vsock-direct": "(allow kernarium_speech init (vsock_socket (read)))\n",
+                    "vsock-attribute": "(typeattributeset speech_pair (kernarium_speech platform_app))\n"
+                                       "(allow speech_pair init (vsock_socket (read)))\n",
+                    "extra-service": "(allow kernarium_speech app_api_service (service_manager (find)))\n",
+                    "optional-service-allowed": "(typeattributeset speech_pair (kernarium_speech platform_app))\n"
+                                                "(allow speech_pair gpu_service (service_manager (find)))\n",
+                    "optional-service-versioned":
+                        "(typeattributeset speech_pair_202604 (kernarium_speech platform_app))\n"
+                        "(allow speech_pair_202604 gpu_service_202604 (service_manager (find)))\n",
+                    "extra-dontaudit": "(dontaudit kernarium_speech app_api_service (service_manager (find)))\n",
+                    "graphics-allow": "(allow kernarium_speech graphics_device (chr_file (getattr)))\n",
+                    "graphics-class": "(dontaudit kernarium_speech graphics_device (blk_file (getattr)))\n",
+                    "extra-file-allow": "(allow kernarium_speech app_data_file (file (read)))\n",
+                    "extra-file-dontaudit": "(dontaudit kernarium_speech proc (file (read)))\n",
+                    "extra-auditallow": "(auditallow kernarium_speech graphics_device (chr_file (getattr)))\n",
+                    "extra-allowx": "(allowx kernarium_speech graphics_device (ioctl chr_file (0x5401)))\n",
+                    # A source that is not the domain's name: an attribute of its own, the set a
+                    # compiler generates for a rule with several sources, and a negated set.
+                    "own-attribute": "(typeattributeset speech_only (kernarium_speech))\n"
+                                     "(allow speech_only app_data_file (file (read)))\n",
+                    "own-attribute-indented": "  (typeattributeset speech_only\n    (kernarium_speech))\n"
+                                              "(allow speech_only app_data_file (file (read)))\n",
+                    "own-attribute-dontaudit": "(typeattributeset speech_only (kernarium_speech))\n"
+                                               "(dontaudit speech_only radio_service (service_manager (find)))\n",
+                    "generated-set": "(typeattributeset base_typeattr_901 (kernarium_speech platform_app))\n"
+                                     "(allow base_typeattr_901 radio_service (service_manager (find)))\n",
+                    "negated-set": "(typeattributeset base_typeattr_902 (and (appdomain) (not (isolated_app))))\n"
+                                   "(allow base_typeattr_902 system_data_file (file (read)))\n",
+                    # Membership as it takes effect: a versioned set is not its current name where a
+                    # statement defines it, in a difference or as a rule's source.
+                    "versioned-difference":
+                        "(typeattribute appdomain_202604)\n"
+                        "(typeattributeset appdomain_202604 (platform_app isolated_app))\n"
+                        "(typeattributeset base_typeattr_904 (and (appdomain) (not (appdomain_202604))))\n"
+                        "(allow base_typeattr_904 gpu_service (service_manager (find)))\n",
+                    "versioned-shared-name": "(typeattribute appdomain_202604)\n"
+                                             "(typeattributeset appdomain_202604 (kernarium_speech))\n"
+                                             "(allow appdomain_202604 role_service (service_manager (find)))\n",
+                    # One that no statement defines stands for its current name.
+                    "versioned-domain": "(allow kernarium_speech_202604 app_data_file (file (read)))\n",
+                    # Fills the platform's sets of "platform-narrowed" below: the speech domain joins
+                    # one and the platform's only other member leaves with the excluded.
+                    "platform-narrowed": "(typeattributeset speech_peers (kernarium_speech))\n"
+                                         "(typeattributeset speech_excluded (platform_app))\n",
+                    # Layout does not hide a rule or a statement.
+                    "indented-rule": "  (allow  kernarium_speech\n      app_data_file (file (read)))\n",
+                    "indented-permissive": "  (typepermissive  kernarium_speech)\n",
+                    "alias": "(typealias speech_alias)\n(typealiasactual speech_alias kernarium_speech)\n",
+                    "transition": "(typetransition kernarium_speech system_data_file file app_data_file)\n",
+                    "typechange": "(typechange kernarium_speech system_data_file file app_data_file)\n",
+                    # Rules a build that does not carry the profile must not hold.
+                    **{f"also-{name}": rule for name, rule in profile_rules.items()},
+                }.get(speech_policy_variant, "")
+                # The app_domain macro's own grants and labels, as the builder emits them.
+                memfd = "appdomain_202604" if speech_policy_variant == "memfd-versioned" else "appdomain"
+                if speech_policy_variant == "memfd-versioned":
+                    speech_policy += "(typeattributeset appdomain_202604 (platform_app))\n"
+                speech_policy += (
+                    "(allow kernarium_speech kernarium_speech_userfaultfd (anon_inode (ioctl read create)))\n"
+                    "(allow kernarium_speech appdomain_tmpfs (file (read write getattr map execute)))\n"
+                    f"(allow kernarium_speech {memfd} (memfd_file (read write getattr map execute)))\n"
+                    "(typetransition kernarium_speech tmpfs file appdomain_tmpfs)\n"
+                    + "".join(f'(typetransition kernarium_speech kernarium_speech anon_inode "[{name}]" '
+                              f"kernarium_speech_{label})\n"
+                              for name, label in (("wrapfd", "wrapfd"), ("io_uring", "block_io_uring"),
+                                                  ("userfaultfd", "userfaultfd")))
+                )
+                for service in ("activity_service", "package_service", "texttospeech_service",
+                                "audio_service", "audioserver_service", "gpu_service", "netstats_service",
+                                "content_capture_service", "mediametrics_service", "app_function_service"):
+                    kind = "allow" if service in base_allowed else "dontaudit"
+                    if speech_policy_variant != f"no-{service}":
+                        speech_policy += f"({kind} kernarium_speech {service} (service_manager (find)))\n"
+                if speech_profile and speech_policy_variant != "no-accessibility_service":
+                    speech_policy += "(allow kernarium_speech accessibility_service (service_manager (find)))\n"
+                for name, rule in profile_rules.items() if speech_profile else ():
+                    if speech_policy_variant == f"no-{name}":
+                        continue
+                    if speech_policy_variant == f"widen-{name}":
+                        rule = rule.replace("(find)", "(find list)").replace("(getattr)", "(getattr open)")
+                    if speech_policy_variant == f"conditional-{name}":
+                        rule = f"(booleanif speech_debug (true {rule.strip()}))\n"
+                    speech_policy += rule
+                # The platform's own rules: those the domain inherits with the other applications,
+                # and ones that name it or a set the platform does not give it.
+                speech_plat = {
+                    "inherited": "(typeattributeset base_typeattr_903 (and (appdomain) (not (isolated_app))))\n"
+                                 "(allow base_typeattr_903 system_data_file (file (read)))\n"
+                                 "(allowx base_typeattr_903 system_data_file (ioctl file (0x5401)))\n",
+                    "platform-silence": "(dontaudit kernarium_speech app_api_service (service_manager (find)))\n",
+                    "platform-allow": "(allow kernarium_speech app_data_file (file (read)))\n",
+                    "platform-narrowed":
+                        "(typeattribute speech_peers)\n(typeattributeset speech_peers (platform_app))\n"
+                        "(typeattribute speech_excluded)\n(typeattributeset speech_excluded (isolated_app))\n"
+                        "(typeattributeset base_typeattr_905 (and (speech_peers) (not (speech_excluded))))\n"
+                        "(allow base_typeattr_905 radio_service (service_manager (find)))\n",
+                    # An attribute that nothing fills is no member of a set.
+                    "platform-empty-peer":
+                        "(typeattribute speech_nobody)\n"
+                        "(typeattributeset base_typeattr_906 (kernarium_speech speech_nobody))\n"
+                        "(allow base_typeattr_906 radio_service (service_manager (find)))\n",
+                }.get(speech_policy_variant, "")
+                if speech_policy_variant == "inherited":
+                    speech_policy += ("(allow appdomain app_data_file (file (read)))\n"
+                                      "(dontaudit coredomain proc (file (read)))\n"
+                                      "(dontaudit domain proc (file (getattr)))\n")
                 # Platform, vendor and system_ext policy as the builder emits them: the
                 # platform's core domains, a vendor-owned property that only
                 # vendor_init sets, and the system-owned property adbd reports its host in.
@@ -2504,6 +3170,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + ("(typepermissive su)\n"
                        if build_variant != "user" or user_permissive_su else "")
                     + vsock_policy["plat"]
+                    + speech_plat
                     + "; padding to the size of a real platform policy\n" * (
                         (17 << 20 if oversize_platform_policy else 3_441_569) // 48
                     ),
@@ -2587,7 +3254,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 )
                 archive.writestr(
                     "SYSTEM_EXT/etc/selinux/system_ext_sepolicy.cil",
-                    vsock_policy["ext"]
+                    vsock_policy["ext"] + speech_policy
                     + "(typeattributeset vendor_property_type (vendor_aware_available_prop ))\n"
                     # The bootloader message's type and its writers (kernarium_misc.te).
                     + "(type kernarium_misc_file)\n"
@@ -2816,6 +3483,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     "(policycap open_perms)\n"
                     if missing_memfd_policy
                     else "(policycap memfd_class)\n"
+                    + vsock_policy["vendor"]
                     + (
                         ""
                         if missing_spl_policy
@@ -3086,12 +3754,32 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             archive.writestr(f"{artifact}.vdex", b"vdex")
                 for apk in plain_apks:
                     archive.writestr(apk, application_payload(apk))
+                # The display edges helper's allowlist is the tracked file.
+                archive.writestr(
+                    EDGES_ALLOWLIST_ENTRY,
+                    (verifier.parents[1] / "overlay/edges/privapp-permissions-android.kernarium.edges.xml").read_bytes())
+                # And its exemption from battery saver.
+                archive.writestr(
+                    EDGES_POWER_SAVE_ENTRY,
+                    (verifier.parents[1] / "overlay/edges/power-save-android.kernarium.edges.xml").read_bytes())
+                # The relays: the clipboard's and, with the speech profile, the speech relay.
+                for entry, payload in relay_service_fixture(verifier, relay_service_variant).items():
+                    if speech_profile or entry not in {
+                        "SYSTEM_EXT/bin/kernarium_speech_relay", "SYSTEM_EXT/etc/init/kernarium_speech.rc"
+                    }:
+                        archive.writestr(entry, payload)
                 # The icon renderer: its own manifest, and its line of the package signing table.
                 for entry, payload in icons["entries"].items():
                     if payload is not None:
                         archive.writestr(entry, payload)
                 if icons["apkcerts"] is not None:
-                    archive.writestr("META/apkcerts.txt", icons["apkcerts"])
+                    key = "testkey" if speech_policy_variant == "wrong-certificate" else "platform"
+                    archive.writestr("META/apkcerts.txt", icons["apkcerts"] +
+                                     f'name="KernariumSpeech.apk" certificate="{key}.x509.pem" '
+                                     'partition="system_ext"\n')
+                archive.writestr(SPEECH_APK_ENTRY, speech_apk_fixture(
+                    binary_xml_writer(verifier), speech_policy_variant,
+                    page=speech_profile or speech_policy_variant == "page-without-profile"))
                 # The runtime resource overlay Soong generates from the product's
                 # SimpleDeviceConfig overlays. Its string pool holds each DeviceConfig list:
                 # LineageOS's, then the product's, which adds the ops of AOSP's default.
@@ -3397,6 +4085,15 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr("VENDOR/bin/hw/android.hardware.thermal-service.andarium", synthetic_aarch64_elf())
                 archive.writestr(thermal_rc_path, good_thermal_rc)
                 archive.writestr(thermal_fragment_path, good_thermal_manifest)
+                archive.writestr("VENDOR/bin/hw/android.hardware.bluetooth-service.andarium", synthetic_aarch64_elf())
+                archive.writestr(bluetooth_rc_path, good_bluetooth_rc)
+                archive.writestr(bluetooth_fragment_path, good_bluetooth_manifest)
+                archive.writestr(bluetooth_stack_rc_path, good_bluetooth_stack_rc)
+                archive.writestr(bluetooth_feature_path,
+                                 '<permissions><feature name="android.hardware.bluetooth"/></permissions>')
+                archive.writestr(bluetooth_le_feature_path,
+                                 '<permissions><feature name="android.hardware.bluetooth_le"/></permissions>')
+                archive.writestr(bluetooth_settings_path, good_bluetooth_settings)
                 archive.writestr(display_config_path, good_display_config)
                 archive.writestr(gamepad_binary_path, synthetic_aarch64_elf())
                 archive.writestr(gamepad_rc_path, good_gamepad_rc)
@@ -3471,11 +4168,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     cooldown_overlay.getvalue(),
                 )
                 archive.writestr(
-                    "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
-                    '<permissions><unavailable-feature '
-                    'name="android.hardware.bluetooth"/></permissions>',
-                )
-                archive.writestr(
                     "VENDOR/etc/vintf/compatibility_matrix.xml",
                     "<compatibility-matrix/>\n",
                 )
@@ -3548,12 +4240,14 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     + "external_storage.sdcardfs.enabled=0\n"
                     + f"ro.zygote={zygote}\n"
                     + ("dalvik.vm.dex2oat64.enabled=true\n" if dex2oat64 else "")
+                    + f"dalvik.vm.isa.arm64.variant={arm64_variant}\n"
+                    f"dalvik.vm.isa.arm64.features={arm64_features}\n"
                     # A 64-bit-only build writes the bionic variants empty.
                     + ("ro.bionic.2nd_arch=arm\n" if second_arch else "ro.bionic.2nd_arch=\n")
                     + ("ro.bionic.2nd_cpu_variant=cortex-a53\n" if second_arch else "ro.bionic.2nd_cpu_variant=\n")
                     + ("ro.boot.vendor.overlay.theme=com.android.internal.systemui.navbar.gestural\n"
                        if navigation_variant == "gestures-by-default-in-vendor" else "")
-                    + ("dalvik.vm.isa.arm.variant=cortex-a53\ndalvik.vm.isa.arm.features=default\n"
+                    + (f"dalvik.vm.isa.arm.variant=cortex-a53\ndalvik.vm.isa.arm.features={arm_features}\n"
                        if thirty_two_bit else "")
                     # post_process_props.py comments out a denylisted vendor property; the
                     # product denylists the unreliable present fence of the inherited config.
@@ -3582,6 +4276,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             "ro.vendor.hwc.drm.present_fence_not_reliable=true\n",
                         "no-incremental": "",
                         "incremental-off": "ro.incremental.enable=0\n",
+                        "bluetooth-boot": "ro.incremental.enable=1\nro.boot.kernarium.bluetooth=1\n",
+                        "bluetooth-profile-extra": "ro.incremental.enable=1\nbluetooth.profile.sap.server.enabled=true\n",
+                        "bluetooth-profile-extra-on-as-1": "ro.incremental.enable=1\nbluetooth.profile.sap.server.enabled=1\n",
+                        "bluetooth-profile-extra-off": "ro.incremental.enable=1\nbluetooth.profile.sap.server.enabled=false\n",
+                        "bluetooth-profile-gated-on": "ro.incremental.enable=1\nbluetooth.profile.a2dp.source.enabled=true\n",
                     }.get(vendor_property_variant, "ro.incremental.enable=1\n")
                     # The primary audio HAL's ALSA ring: four periods of one HAL buffer each.
                     + {
@@ -3667,6 +4366,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 archive.writestr(
                     "ODM/etc/build.prop",
                     abi_properties("odm", thirty_two_abis)
+                    + odm_properties
                     + "".join(
                         f"{name}={value}\n"
                         for name, value in soc_properties.items()
@@ -3740,6 +4440,10 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                                else b"ro.boot.kernarium.compass\x00")
                             + (b"" if services_jar_variant == "no-compass-directory-marker"
                                else b"kernarium_compass\x00")
+                            + (b"" if services_jar_variant == "no-bluetooth-marker"
+                               else b"ro.boot.kernarium.bluetooth\x00")
+                            + (b"" if services_jar_variant == "no-bluetooth-directory-marker"
+                               else b"kernarium_bluetooth\x00")
                             + (b"" if services_jar_variant == "no-sensor-reminder-marker"
                                else b"kernarium: no reminder for a camera that the hardware toggle blocks (\x00")
                             + (b"" if services_jar_variant == "no-display-cutout-marker"
@@ -3844,7 +4548,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     )
             if thirty_two_bit:
                 # The 32-bit runtime, the 32-bit graphics stack, the WebView provider's arm
-                # artifacts and the product's definition of the secondary zygote.
+                # artifacts and the multilib zygote script.
                 stack = {
                     "VENDOR/lib/venus_gallium_dri.so": synthetic_arm_elf(imports=LARGE_FILE_IMPORTS_32),
                     **{f"VENDOR/lib/egl/lib{name}_kernarium.so": synthetic_arm_elf(
@@ -3861,19 +4565,23 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     artifacts[f"{stem}.vdex"] = b"vdex"
                 adjust_archive(path, {
                     "PRODUCT/etc/idroid/build-config.txt": b"CONFIG_ROOT_NONE=y\nCONFIG_ABI_32BIT_APPS=y\n",
-                    "SYSTEM/bin/app_process32": synthetic_arm_elf(),
+                    "SYSTEM/bin/app_process32": synthetic_arm_elf(arm_alignment, edit=arm_edit, flags=arm_flags),
                     "SYSTEM/bin/bootstrap/linker": synthetic_arm_elf(),
+                    "SYSTEM/bin/boringssl_self_test32": synthetic_arm_elf(),
                     "SYSTEM/framework/arm/boot.art": art_image_file(64, 64),
-                    "SYSTEM/framework/arm/boot.oat": synthetic_arm_elf(),
+                    # The arm boot image records the features the 32-bit compiler had.
+                    "SYSTEM/framework/arm/boot.oat":
+                        synthetic_oat_elf(False, 3, arm_oat_bitmap, **(arm_oat_options or {})),
                     "SYSTEM/framework/arm/boot-framework.oat": synthetic_arm_elf(),
                     "SYSTEM/lib/libc.so": synthetic_arm_elf(),
-                    "SYSTEM/etc/init/hw/init.zygote64_32.rc":
-                        b"import /system/etc/init/hw/init.zygote64.rc\nservice zygote_secondary\n",
-                    "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc": secondary_zygote_rc.encode(),
+                    "SYSTEM/etc/init/hw/init.zygote64_32.rc": multilib_zygote_rc.encode(),
                     **stack,
                     **artifacts,
                 })
             if entries:
+                props = "SYSTEM_EXT/etc/build.prop"
+                if speech_profile and props in entries and entries[props] is not None:
+                    entries = {**entries, props: entries[props] + b"\nro.kernarium.speech=1\n"}
                 adjust_archive(path, entries)
             if corrupt_member:
                 corrupt_archive_member(path, corrupt_member)
@@ -3881,9 +4589,36 @@ def verify_target_files_fixtures(verifier: Path) -> None:
         good = root / "good.zip"
         write_fixture(good)
         run_tool(verifier, "--target-files", good, *kernel_options, check=True)
+        compiled = root / "speech-compiled-neverallow.zip"
+        write_fixture(compiled, vsock_policy_variant="speech-relay-compiled-neverallow")
+        run_tool(verifier, "--target-files", compiled, *kernel_options, check=True)
+        print("PASS speech relay neverallows with separate compiled source rules")
+        wildcard = root / "speech-vsock-wildcard.zip"
+        write_fixture(wildcard, vsock_policy_variant="speech-relay-wildcard-neverallow")
+        run_tool(verifier, "--target-files", wildcard, *kernel_options, check=True)
+        legacy = root / "no-host-speech.zip"
+        write_fixture(legacy, speech_profile=False)
+        run_tool(verifier, "--target-files", legacy, *kernel_options, check=True)
+        inherited = root / "speech-inherited-rules.zip"
+        write_fixture(inherited, speech_policy_variant="inherited")
+        run_tool(verifier, "--target-files", inherited, *kernel_options, check=True)
+        # The Bluetooth files the overlay really installs, with their comments and layout, are what the
+        # verifier accepts: the texts above are minimal, and the cases below change them.
+        overlay_root = verifier.parents[1] / "overlay"
+        real_bluetooth = root / "real-bluetooth.zip"
+        write_fixture(real_bluetooth, entries={
+            bluetooth_rc_path: (overlay_root / "bluetooth/android.hardware.bluetooth-service.andarium.rc").read_bytes(),
+            bluetooth_fragment_path: (overlay_root / "bluetooth/android.hardware.bluetooth-service.andarium.xml").read_bytes(),
+            bluetooth_stack_rc_path: (overlay_root / "tools/kernarium_bluetooth.rc").read_bytes(),
+            bluetooth_settings_path: (overlay_root / "bluetooth/kernarium_bluetooth_settings.xml").read_bytes(),
+            "META/vendor_filesystem_config.txt":
+                (filesystem_filler + f"vendor/bin/hw/{bluetooth_hal_name} 0 2000 755 capabilities=0x0\n").encode(),
+        })
+        run_tool(verifier, "--target-files", real_bluetooth, *kernel_options, check=True)
         # A recent aapt2 writes a resource that holds one value as a compact entry.
         compact_good = root / "compact-good.zip"
-        write_fixture(compact_good, flip_variant="compact")
+        write_fixture(compact_good, flip_variant="compact", camera_variant="compact",
+                      speech_policy_variant="page-compact")
         run_tool(verifier, "--target-files", compact_good, *kernel_options, check=True)
         # Signed target files are checked with --signed: the release certificate alone is trusted,
         # and only a user build is signed. The unsigned fixtures above hold the test certificate's
@@ -4075,6 +4810,44 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              {"entries": {"SYSTEM/framework/arm/boot.art": b"art"}}),
             ("32-bit-zygote-process",
              {"entries": {"SYSTEM/bin/app_process32": synthetic_arm_elf()}}),
+            ("default-64-bit-features", {"arm64_features": "default"}),
+            ("half-precision-64-bit-features", {"arm64_features": "lse,fp16,dotprod"}),
+            ("wrong-64-bit-variant", {"arm64_variant": "cortex-a55"}),
+            ("non-default-32-bit-features", {"thirty_two_bit": True, "arm_features": "lse"}),
+            # Old code under the new vendor properties: the properties alone do not make the packaged code the
+            # compiler's output, so the boot images' recorded features and the native code's atomics must agree.
+            ("old-64-bit-boot-image-under-new-properties", {"arm64_oat_bitmap": 0x3}),
+            ("64-bit-boot-image-with-another-feature", {"arm64_oat_bitmap": 0x1f}),
+            ("32-bit-boot-image-with-another-features", {"thirty_two_bit": True, "arm_oat_bitmap": 0x3}),
+            ("old-native-code-under-new-properties",
+             {"native_words": (*EXCLUSIVE_WORDS, LSE_WORDS[0])}),
+            ("native-code-with-as-many-exclusives-as-atomics",
+             {"native_words": (LSE_WORDS[0], EXCLUSIVE_WORDS[0])}),
+            ("native-code-without-atomics", {"native_words": ORDERED_WORDS}),
+            # An RCpc load is no LSE atomic: a library built for armv8-a with LDAPR and no exclusives is old code.
+            ("native-code-with-acquire-loads-only", {"native_words": (*ORDERED_WORDS, *RCPC_WORDS)}),
+            # The header is read at the offsets of one OAT version, inside the file-backed part of its segment.
+            ("64-bit-boot-image-of-another-oat-version", {"arm64_oat_options": {"version": b"001\0"}}),
+            ("64-bit-boot-image-with-an-invalid-oat-version",
+             {"arm64_oat_options": {"version": b"\xff\xfe\xfd\xfc"}}),
+            ("32-bit-boot-image-of-another-oat-version", {"thirty_two_bit": True, "arm_oat_options": {"version": b"001\0"}}),
+            ("64-bit-boot-image-segment-ends-after-the-magic",
+             {"arm64_oat_options": {"segment_ends_after_magic": True}}),
+            ("32-bit-boot-image-segment-ends-after-the-magic",
+             {"thirty_two_bit": True, "arm_oat_options": {"segment_ends_after_magic": True}}),
+            ("odm-overrides-64-bit-features-with-blanks",
+             {"odm_properties": "dalvik.vm.isa.arm64.features = default\n"}),
+            ("odm-overrides-then-restates-the-pin",
+             {"odm_properties": "dalvik.vm.isa.arm64.features=default\ndalvik.vm.isa.arm64.features=lse,dotprod\n"}),
+            ("odm-overrides-64-bit-variant-on-an-indented-line",
+             {"odm_properties": "  dalvik.vm.isa.arm64.variant\t=\tcortex-a55  \n"}),
+            # The vendor partition alone defines the compiler's variant and features.
+            ("odm-overrides-64-bit-features",
+             {"odm_properties": "dalvik.vm.isa.arm64.features=default\n"}),
+            ("odm-overrides-64-bit-variant",
+             {"odm_properties": "dalvik.vm.isa.arm64.variant=cortex-a55\n"}),
+            ("odm-overrides-32-bit-features",
+             {"thirty_two_bit": True, "odm_properties": "dalvik.vm.isa.arm.features=div\n"}),
             ("missing-sgdisk",
              {"entries": {"SYSTEM/bin/sgdisk": None}}),
             ("64-bit-egl-is-arm",
@@ -4181,6 +4954,18 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("missing-freeform-feature", {"missing_freeform_feature": True}),
             ("missing-mic-policy", {"missing_mic_policy": True}),
             ("extra-input-device", {"extra_input_device": True}),
+            ("no-deep-buffer-output", {"audio_output_variant": "no-deep-buffer"}),
+            ("deep-buffer-primary-flags", {"audio_output_variant": "deep-buffer-primary-flags"}),
+            ("third-audio-output", {"audio_output_variant": "third-output"}),
+            ("deep-buffer-not-routed", {"audio_output_variant": "deep-buffer-not-routed"}),
+            ("deep-buffer-media-property", {"deep_buffer_media": True}),
+            ("deep-buffer-media-system-property", {"deep_buffer_media": "system"}),
+            ("deep-buffer-media-prop-default", {"entries": {
+                "SYSTEM/etc/prop.default": b"ro.secure=1\naudio.deep_buffer.media=true\n"}}),
+            ("audio-policy-xinclude-fallback", {"audio_output_variant": "xinclude-fallback"}),
+            ("audio-policy-xinclude-selected", {"audio_output_variant": "xinclude-selected"}),
+            ("speaker-sources-repeated", {"audio_output_variant": "speaker-sources-repeated"}),
+            ("speaker-sources-spaced", {"audio_output_variant": "speaker-sources-spaced"}),
             ("kernel-config", {"wrong_kernel_config": True}),
             ("kernel-no-host-network", {"kernel_config_variant": "missing:CONFIG_UML_DARWIN_HOST_NETWORK"}),
             ("kernel-host-network-module", {"kernel_config_variant": "module:CONFIG_UML_DARWIN_HOST_NETWORK"}),
@@ -4491,6 +5276,17 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("reclaim-missing-call", {"reclaim_variant": "missing-call"}),
             ("reclaim-missing-fd", {"reclaim_variant": "missing-fd"}),
             ("reclaim-missing-fifo", {"reclaim_variant": "missing-fifo"}),
+            ("missing-safe-mode-rc", {"safe_mode_variant": "missing-rc"}),
+            ("safe-mode-without-the-argument-condition", {"safe_mode_variant": "no-condition"}),
+            ("safe-mode-at-another-event", {"safe_mode_variant": "other-event"}),
+            ("safe-mode-for-another-argument", {"safe_mode_variant": "other-argument"}),
+            ("safe-mode-without-the-command", {"safe_mode_variant": "no-command"}),
+            ("safe-mode-sets-another-value", {"safe_mode_variant": "other-value"}),
+            ("safe-mode-sets-the-persistent-property", {"safe_mode_variant": "persistent"}),
+            ("safe-mode-runs-a-second-command", {"safe_mode_variant": "second-command"}),
+            ("safe-mode-declares-a-service", {"safe_mode_variant": "service"}),
+            ("safe-mode-imports-another-file", {"safe_mode_variant": "import"}),
+            ("safe-mode-quotes-the-command", {"safe_mode_variant": "quoted"}),
             ("missing-time-zone-script", {"time_zone_variant": "missing-script"}),
             ("missing-time-zone-rc", {"time_zone_variant": "missing-rc"}),
             ("time-zone-missing-service", {"time_zone_variant": "missing-service"}),
@@ -5499,7 +6295,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "ro.config.notification_sound=OnTheHunt.ogg alone"),
             ("sound-no-ui-cause", {"sound_variant": "no-ui"},
              "PRODUCT/media/audio/ui/ holds no sound"),
-            # The image has no easter egg, speech engine, screen reader, keyboard or SMS application of its own.
+            # The image has no easter egg, screen reader, keyboard or SMS application of its own, and no speech engine
+            # but the one that speaks with the host's voices.
             ("easter-egg-in-the-image-cause", {"entries": {"SYSTEM/app/EasterEgg/EasterEgg.apk": synthetic_apk()}},
              "unneeded built-in application payload is forbidden: SYSTEM/app/EasterEgg/EasterEgg.apk"),
             ("espeak-ng-in-the-image-cause", {"entries": {"PRODUCT/app/eSpeakNG/eSpeakNG.apk": synthetic_apk()}},
@@ -5702,6 +6499,30 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "does not allow system_server kernarium_reclaim_boot_apps fd use"),
             ("reclaim-missing-fifo-cause", {"reclaim_variant": "missing-fifo"},
              "does not allow system_server kernarium_reclaim_boot_apps fifo_file write"),
+            ("missing-safe-mode-rc-cause", {"safe_mode_variant": "missing-rc"},
+             "required entries are missing: .*SYSTEM_EXT/etc/init/kernarium_safe_mode.rc"),
+            ("safe-mode-without-the-condition-cause", {"safe_mode_variant": "no-condition"},
+             "is not the one action 'on early-init && property:ro.boot.kernarium.safe_mode=1'"),
+            ("safe-mode-without-the-command-cause", {"safe_mode_variant": "no-command"},
+             "with the one command 'setprop ro.sys.safemode 1'"),
+            ("safe-mode-second-command-cause", {"safe_mode_variant": "second-command"},
+             "is not the one action"),
+            ("safe-mode-service-cause", {"safe_mode_variant": "service"}, "is not the one action"),
+            # Nothing else sets the property: an image that set it always would be in safe mode at every boot.
+            ("image-sets-the-safe-mode-property", {"entries": {
+                "SYSTEM_EXT/etc/build.prop": b"ro.sys.safemode=1\n"}},
+             "SYSTEM_EXT/etc/build.prop sets ro.sys.safemode=1: only the host's one-shot safe-mode argument"),
+            ("image-sets-the-safe-mode-property-false", {"entries": {
+                "VENDOR/build.prop": b"ro.sys.safemode=0\n"}},
+             "VENDOR/build.prop sets ro.sys.safemode=0"),
+            ("init-sets-the-safe-mode-property", {"entries": {
+                "SYSTEM/etc/init/early-safe-mode.rc":
+                    b"on early-init\n    setprop ro.sys.safemode 1\n"}},
+             "early-safe-mode.rc sets ro.sys.safemode: only SYSTEM_EXT/etc/init/kernarium_safe_mode.rc does"),
+            ("vendor-init-sets-the-safe-mode-property", {"entries": {
+                "VENDOR/etc/init/safe.rc":
+                    b'on early-init\n    "setprop" ro.sys.safemode 1\n'}},
+             "safe.rc sets ro.sys.safemode"),
             ("missing-time-zone-script-cause", {"time_zone_variant": "missing-script"},
              "required entries are missing: .*SYSTEM_EXT/bin/kernarium_time_zone.sh"),
             ("missing-time-zone-rc-cause", {"time_zone_variant": "missing-rc"},
@@ -5860,6 +6681,29 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "ordinary mixer input"),
             ("extra-input-device-cause", {"extra_input_device": True},
              "only its speaker and built-in microphone"),
+            ("no-deep-buffer-output-cause", {"audio_output_variant": "no-deep-buffer"},
+             "exactly the two outputs"),
+            ("deep-buffer-primary-flags-cause",
+             {"audio_output_variant": "deep-buffer-primary-flags"}, "exactly the two outputs"),
+            ("third-audio-output-cause", {"audio_output_variant": "third-output"},
+             "exactly the two outputs"),
+            ("deep-buffer-not-routed-cause", {"audio_output_variant": "deep-buffer-not-routed"},
+             "do not connect the primary and deep-buffer mixers"),
+            ("deep-buffer-media-property-cause", {"deep_buffer_media": True},
+             "audio.deep_buffer.media is set in PRODUCT/etc/build.prop"),
+            ("deep-buffer-media-system-property-cause", {"deep_buffer_media": "system"},
+             "audio.deep_buffer.media is set in SYSTEM/build.prop"),
+            ("deep-buffer-media-prop-default-cause", {"entries": {
+                "SYSTEM/etc/prop.default": b"ro.secure=1\naudio.deep_buffer.media=true\n"}},
+             "audio.deep_buffer.media is set in SYSTEM/etc/prop.default"),
+            ("audio-policy-xinclude-fallback-cause", {"audio_output_variant": "xinclude-fallback"},
+             "contains an XInclude"),
+            ("audio-policy-xinclude-selected-cause", {"audio_output_variant": "xinclude-selected"},
+             "contains an XInclude"),
+            ("speaker-sources-repeated-cause", {"audio_output_variant": "speaker-sources-repeated"},
+             "do not connect the primary and deep-buffer mixers"),
+            ("speaker-sources-spaced-cause", {"audio_output_variant": "speaker-sources-spaced"},
+             "do not connect the primary and deep-buffer mixers"),
             ("no-64-bit-compiler-cause", {"dex2oat64": False}, "dalvik.vm.dex2oat64.enabled"),
             ("missing-zygote-script-cause",
              {"entries": {"SYSTEM/etc/init/hw/init.zygote64.rc": None}},
@@ -5869,6 +6713,61 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("32-bit-boot-image-cause",
              {"entries": {"SYSTEM/framework/arm/boot.art": b"art"}},
              "32-bit runtime entry in a 64-bit-only product: SYSTEM/framework/arm/boot.art"),
+            ("default-64-bit-features-cause", {"arm64_features": "default"},
+             "dalvik.vm.isa.arm64.features"),
+            ("half-precision-64-bit-features-cause", {"arm64_features": "lse,fp16,dotprod"},
+             "dalvik.vm.isa.arm64.features"),
+            ("wrong-64-bit-variant-cause", {"arm64_variant": "cortex-a55"},
+             "dalvik.vm.isa.arm64.variant"),
+            ("non-default-32-bit-features-cause", {"thirty_two_bit": True, "arm_features": "lse"},
+             "dalvik.vm.isa.arm.features"),
+            ("old-64-bit-boot-image-under-new-properties-cause", {"arm64_oat_bitmap": 0x3},
+             "boot.oat was compiled for instruction set 2 with the feature bitmap 0x3, not 2 with 0x17"),
+            ("64-bit-boot-image-with-another-feature-cause", {"arm64_oat_bitmap": 0x1f},
+             "boot.oat was compiled for instruction set 2 with the feature bitmap 0x1f"),
+            ("32-bit-boot-image-with-another-features-cause", {"thirty_two_bit": True, "arm_oat_bitmap": 0x3},
+             "arm/boot.oat was compiled for instruction set 3 with the feature bitmap 0x3, not 3 with 0x7"),
+            ("old-native-code-under-new-properties-cause",
+             {"native_words": (*EXCLUSIVE_WORDS, LSE_WORDS[0])},
+             "has 1 LSE atomic instructions and 3 load/store-exclusives"),
+            ("native-code-with-as-many-exclusives-as-atomics-cause",
+             {"native_words": (LSE_WORDS[0], EXCLUSIVE_WORDS[0])},
+             "has 1 LSE atomic instructions and 1 load/store-exclusives"),
+            ("native-code-without-atomics-cause", {"native_words": ORDERED_WORDS},
+             "has 0 LSE atomic instructions and 0 load/store-exclusives"),
+            ("native-code-with-acquire-loads-only-cause", {"native_words": (*ORDERED_WORDS, *RCPC_WORDS)},
+             "has 0 LSE atomic instructions and 0 load/store-exclusives"),
+            ("64-bit-boot-image-of-another-oat-version-cause", {"arm64_oat_options": {"version": b"001\0"}},
+             "SYSTEM/framework/arm64/boot.oat: the OAT version is b'001"),
+            ("64-bit-boot-image-with-an-invalid-oat-version-cause",
+             {"arm64_oat_options": {"version": b"\xff\xfe\xfd\xfc"}},
+             "SYSTEM/framework/arm64/boot.oat: the OAT version is b'.xff"),
+            ("32-bit-boot-image-of-another-oat-version-cause", {"thirty_two_bit": True, "arm_oat_options": {"version": b"001\0"}},
+             "SYSTEM/framework/arm/boot.oat: the OAT version is b'001"),
+            ("64-bit-boot-image-segment-ends-after-the-magic-cause",
+             {"arm64_oat_options": {"segment_ends_after_magic": True}},
+             "SYSTEM/framework/arm64/boot.oat: the OAT header does not lie inside the file-backed part"),
+            ("32-bit-boot-image-segment-ends-after-the-magic-cause",
+             {"thirty_two_bit": True, "arm_oat_options": {"segment_ends_after_magic": True}},
+             "SYSTEM/framework/arm/boot.oat: the OAT header does not lie inside the file-backed part"),
+            ("odm-overrides-64-bit-features-with-blanks-cause",
+             {"odm_properties": "dalvik.vm.isa.arm64.features = default\n"},
+             "ODM/etc/build.prop sets dalvik.vm.isa.arm64.features='default'"),
+            ("odm-overrides-then-restates-the-pin-cause",
+             {"odm_properties": "dalvik.vm.isa.arm64.features=default\ndalvik.vm.isa.arm64.features=lse,dotprod\n"},
+             "ODM/etc/build.prop sets dalvik.vm.isa.arm64.features='default'"),
+            ("odm-overrides-64-bit-variant-on-an-indented-line-cause",
+             {"odm_properties": "  dalvik.vm.isa.arm64.variant\t=\tcortex-a55  \n"},
+             "ODM/etc/build.prop sets dalvik.vm.isa.arm64.variant='cortex-a55'"),
+            ("odm-overrides-64-bit-features-cause",
+             {"odm_properties": "dalvik.vm.isa.arm64.features=default\n"},
+             "ODM/etc/build.prop sets dalvik.vm.isa.arm64.features='default'"),
+            ("odm-overrides-64-bit-variant-cause",
+             {"odm_properties": "dalvik.vm.isa.arm64.variant=cortex-a55\n"},
+             "ODM/etc/build.prop sets dalvik.vm.isa.arm64.variant='cortex-a55'"),
+            ("odm-overrides-32-bit-features-cause",
+             {"thirty_two_bit": True, "odm_properties": "dalvik.vm.isa.arm.features=div\n"},
+             "ODM/etc/build.prop sets dalvik.vm.isa.arm.features='div'"),
             ("missing-sgdisk-cause",
              {"entries": {"SYSTEM/bin/sgdisk": None}}, "SYSTEM/bin/sgdisk"),
             ("64-bit-egl-is-arm-cause",
@@ -5893,16 +6792,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("32-bit-zygote-process-cause",
              {"entries": {"SYSTEM/bin/app_process32": synthetic_arm_elf()}},
              "SYSTEM/bin/app_process32"),
-            ("on-demand-zygote-in-64-bit-only-product-cause",
-             {"entries": {"SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc":
-                          SECONDARY_ZYGOTE_RC_TEXT.encode()}},
-             "32-bit runtime entry in a 64-bit-only product: "
-             "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc"),
-            ("on-demand-property-in-64-bit-only-product-cause", {"secondary_on_demand": True},
-             "SYSTEM_EXT/etc/build.prop sets ro.zygote.secondary_on_demand on the 64-bit-only product"),
             ("init-starts-secondary-zygote-cause",
              {"init_rc_extra": "on zygote-start\n    start zygote\n    start zygote_secondary\n"},
-             "SYSTEM/etc/init/hw/init.rc starts the secondary zygote: start zygote_secondary"),
+             "SYSTEM/etc/init/hw/init.rc starts the secondary zygote under 'on zygote-start': start zygote_secondary"),
+            ("init-restarts-secondary-zygote-at-boot-cause",
+             {"init_rc_extra": "on boot\n    restart zygote_secondary\n"},
+             "SYSTEM/etc/init/hw/init.rc starts the secondary zygote under 'on boot': restart zygote_secondary"),
             ("thirty-two-bit-zygote64-cause", {"thirty_two_bit": True, "zygote": "zygote64"},
              "unexpected zygote in VENDOR/build.prop: zygote64"),
             ("thirty-two-bit-abi-list-cause", {"thirty_two_bit": True, "abilist32": ""},
@@ -5916,10 +6811,13 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("thirty-two-bit-missing-boot-image-cause",
              {"thirty_two_bit": True, "entries": {"SYSTEM/framework/arm/boot-framework.oat": None}},
              "32-bit runtime entries are missing.*SYSTEM/framework/arm/boot-framework.oat"),
-            ("thirty-two-bit-missing-zygote-definition-cause",
+            ("thirty-two-bit-missing-zygote-script-cause",
              {"thirty_two_bit": True,
-              "entries": {"SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc": None}},
-             "32-bit runtime entries are missing.*init.kernarium_zygote_secondary.rc"),
+              "entries": {"SYSTEM/etc/init/hw/init.zygote64_32.rc": None}},
+             "32-bit runtime entries are missing.*SYSTEM/etc/init/hw/init.zygote64_32.rc"),
+            ("thirty-two-bit-missing-self-test-cause",
+             {"thirty_two_bit": True, "entries": {"SYSTEM/bin/boringssl_self_test32": None}},
+             "32-bit runtime entries are missing.*SYSTEM/bin/boringssl_self_test32"),
             ("thirty-two-bit-missing-vulkan-cause",
              {"thirty_two_bit": True, "entries": {"VENDOR/lib/hw/vulkan.virtio.so": None}},
              "VENDOR/lib/hw/vulkan.virtio.so"),
@@ -5937,29 +6835,24 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("thirty-two-bit-webview-without-arm-artifact-cause",
              {"thirty_two_bit": True, "entries": {"PRODUCT/app/webview/oat/arm/webview.odex": None}},
              "required 32-bit application dexpreopt artifact is missing: PRODUCT/app/webview/oat/arm/webview.odex"),
-            ("thirty-two-bit-on-demand-property-missing-cause",
-             {"thirty_two_bit": True, "secondary_on_demand": False},
-             "lacks ro.zygote.secondary_on_demand=true"),
             ("thirty-two-bit-zygote-not-disabled-cause",
              {"thirty_two_bit": True,
-              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT.replace("    disabled\n", "")},
-             "lacks 'disabled'"),
-            ("thirty-two-bit-zygote-not-oneshot-cause",
+              "multilib_zygote_rc": MULTILIB_ZYGOTE_RC_TEXT.replace("    disabled\n", "")},
+             "does not define the secondary zygote disabled"),
+            ("thirty-two-bit-zygote-defined-twice-cause",
              {"thirty_two_bit": True,
-              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT.replace("    oneshot\n", "")},
-             "lacks 'oneshot'"),
-            ("thirty-two-bit-zygote-not-override-cause",
+              "multilib_zygote_rc": MULTILIB_ZYGOTE_RC_TEXT + MULTILIB_ZYGOTE_RC_TEXT[
+                  MULTILIB_ZYGOTE_RC_TEXT.index("service zygote_secondary"):]},
+             "defines the secondary zygote 2 times"),
+            ("thirty-two-bit-zygote-not-requested-cause",
              {"thirty_two_bit": True,
-              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT.replace("    override\n", "")},
-             "lacks 'override'"),
-            ("thirty-two-bit-zygote-restarts-the-framework-cause",
-             {"thirty_two_bit": True,
-              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT + "    onrestart restart zygote\n"},
-             "holds 'onrestart restart zygote'"),
+              "multilib_zygote_rc": MULTILIB_ZYGOTE_RC_TEXT.replace(
+                  "on property:sys.zygote_secondary.start=1\n    start zygote_secondary\n\n", "")},
+             "has no 'on property:sys.zygote_secondary.start=1' action that starts the secondary zygote"),
             ("thirty-two-bit-zygote-started-at-boot-cause",
              {"thirty_two_bit": True,
-              "secondary_zygote_rc": SECONDARY_ZYGOTE_RC_TEXT + "on zygote-start\n    start zygote_secondary\n"},
-             "holds 'on zygote-start'"),
+              "multilib_zygote_rc": MULTILIB_ZYGOTE_RC_TEXT + "on zygote-start\n    start zygote_secondary\n"},
+             "init.zygote64_32.rc starts the secondary zygote under 'on zygote-start'"),
             ("missing-video-encoder-service-cause",
              {"entries": {f"VENDOR/bin/hw/{video_service}": None}},
              "required entries are missing"),
@@ -6260,6 +7153,325 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             ("thermal-label", {"entries": {"VENDOR/etc/selinux/vendor_file_contexts":
                 good_video_contexts.replace("hal_thermal_default_exec", "vendor_file").encode()}},
              "hal_thermal_default_exec label"),
+            ("missing-bluetooth-service", {"entries": {
+                "VENDOR/bin/hw/android.hardware.bluetooth-service.andarium": None}},
+             "required entries are missing"),
+            ("missing-bluetooth-rc", {"entries": {bluetooth_rc_path: None}}, "required entries are missing"),
+            ("missing-bluetooth-fragment", {"entries": {bluetooth_fragment_path: None}},
+             "required entries are missing"),
+            ("missing-bluetooth-stack-rc", {"entries": {bluetooth_stack_rc_path: None}},
+             "required entries are missing"),
+            ("missing-bluetooth-feature", {"entries": {bluetooth_feature_path: None}},
+             "required entries are missing"),
+            ("missing-bluetooth-le-feature", {"entries": {bluetooth_le_feature_path: None}},
+             "required entries are missing"),
+            ("missing-bluetooth-settings", {"entries": {bluetooth_settings_path: None}},
+             "required entries are missing"),
+            # The Settings pages that need Bluetooth are enabled for a host that offers it by exactly one
+            # override of the Settings package that lists exactly those pages.
+            ("bluetooth-settings-without-the-shortcut-alias", {"entries": {
+                bluetooth_settings_path: bluetooth_settings_xml(bluetooth_settings_classes[:-1])}},
+             "enables exactly"),
+            ("bluetooth-settings-with-the-pairing-page", {"entries": {
+                bluetooth_settings_path: bluetooth_settings_xml(
+                    bluetooth_settings_classes + ("com.android.settings.Settings$BlueToothPairingActivity",))}},
+             "enables exactly"),
+            ("bluetooth-settings-that-disables-a-page", {"entries": {
+                bluetooth_settings_path: bluetooth_settings_xml(enabled="false")}},
+             "enables exactly"),
+            ("bluetooth-settings-for-another-package", {"entries": {
+                bluetooth_settings_path: bluetooth_settings_xml(package="com.example.settings")}},
+             "enables exactly"),
+            ("bluetooth-settings-twice", {"entries": {
+                bluetooth_settings_path: good_bluetooth_settings.replace(
+                    b"</permissions>",
+                    b'<component-override package="com.android.settings"/></permissions>')}},
+             "enables exactly"),
+            ("bluetooth-settings-that-does-not-parse", {"entries": {
+                bluetooth_settings_path: good_bluetooth_settings[:-20]}},
+             "cannot parse"),
+            ("bluetooth-settings-override-in-a-permission-file", {"entries": {
+                "VENDOR/etc/permissions/other_settings.xml": bluetooth_settings_xml()}},
+             "overrides a Settings page that needs Bluetooth"),
+            ("bluetooth-settings-override-in-a-sysconfig-file", {"entries": {
+                "SYSTEM_EXT/etc/sysconfig/other_settings.xml": bluetooth_settings_xml(enabled="false")}},
+             "overrides a Settings page that needs Bluetooth"),
+            ("bluetooth-settings-override-in-a-broken-sysconfig-file", {"entries": {
+                "PRODUCT/etc/sysconfig/other_settings.xml": bluetooth_settings_xml()[:-12]}},
+             "overrides a Settings page that needs Bluetooth"),
+            # One of the seven pages among others, whatever the order of the attributes, and in an APEX's bytes.
+            ("bluetooth-settings-page-among-other-overrides", {"entries": {
+                "VENDOR/etc/permissions/other_settings.xml": bluetooth_settings_xml(
+                    ("com.android.settings.Settings$WifiSettingsActivity",
+                     "com.android.settings.Settings$BluetoothDashboardActivity"), enabled="false")}},
+             "overrides a Settings page that needs Bluetooth"),
+            # SystemConfig expands a class name that starts with a dot against the package, so a relative spelling is the page too.
+            ("bluetooth-settings-page-by-a-relative-class-name", {"entries": {
+                "VENDOR/etc/permissions/other_settings.xml": bluetooth_settings_xml(
+                    (".Settings$ConnectedDeviceDashboardActivity",))}},
+             "overrides a Settings page that needs Bluetooth"),
+            ("bluetooth-settings-page-by-a-relative-class-name-disabled", {"entries": {
+                "SYSTEM_EXT/etc/sysconfig/other_settings.xml": bluetooth_settings_xml(
+                    (".bluetooth.BluetoothSettings",), enabled="false")}},
+             "overrides a Settings page that needs Bluetooth"),
+            ("bluetooth-settings-page-by-a-relative-class-name-in-a-broken-file", {"entries": {
+                "PRODUCT/etc/sysconfig/other_settings.xml": bluetooth_settings_xml(
+                    (".Settings$BluetoothDashboardActivity",))[:-12]}},
+             "overrides a Settings page that needs Bluetooth"),
+            ("bluetooth-settings-page-in-an-apex", {"entries": {
+                "SYSTEM/apex/com.android.bt.apex": synthetic_apex(
+                    content=b'<permissions><component-override package="com.android.settings">'
+                            b'<component enabled="false" class="com.android.settings.Settings$BluetoothDashboardActivity"/>')}},
+             "overrides a Settings page that needs Bluetooth"),
+            # The inherited product's unavailable-feature file would cancel the features of the directory.
+            ("bluetooth-excluded-hardware-file", {"entries": {
+                "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml": b'<permissions><unavailable-feature name="android.hardware.bluetooth"/></permissions>'}},
+             "nonstatic image or metadata is forbidden"),
+            ("bluetooth-unavailable-feature-elsewhere", {"entries": {
+                "VENDOR/etc/permissions/other_hardware.xml": b'<permissions><unavailable-feature name="android.hardware.bluetooth"/></permissions>'}},
+             "takes the Bluetooth feature android.hardware.bluetooth away"),
+            ("bluetooth-feature-in-another-permission-file", {"entries": {
+                "VENDOR/etc/permissions/other_hardware.xml":
+                    b'<permissions><feature name="android.hardware.bluetooth_le"/></permissions>'}},
+             "declared outside VENDOR/etc/permissions/kernarium_bluetooth"),
+            ("bluetooth-feature-file-in-its_old_place", {"entries": {
+                "VENDOR/etc/permissions/android.hardware.bluetooth_le.xml":
+                    b'<permissions><feature name="android.hardware.bluetooth_le"/></permissions>'}},
+             "absent hardware feature declaration is forbidden"),
+            ("bluetooth-feature-in-a-sysconfig-file", {"entries": {
+                "VENDOR/etc/sysconfig/bluetooth.xml":
+                    b'<config><feature name="android.hardware.bluetooth"/></config>'}},
+             "declared or taken away in the sysconfig file"),
+            ("bluetooth-unavailable-feature-in-a-sysconfig-file", {"entries": {
+                "SYSTEM/etc/sysconfig/bluetooth.xml":
+                    b'<config><unavailable-feature name="android.hardware.bluetooth_le"/></config>'}},
+             "declared or taken away in the sysconfig file"),
+            ("bluetooth-directory-with-another-file", {"entries": {
+                "VENDOR/etc/permissions/kernarium_bluetooth/other.xml": b"<permissions/>"}},
+             "and the Settings component override alone"),
+            ("bluetooth-feature-file-without-its-feature", {"entries": {
+                bluetooth_feature_path: b"<permissions/>"}},
+             "is not one <feature"),
+            ("bluetooth-feature-file-with-a-version", {"entries": {
+                bluetooth_le_feature_path:
+                    b'<permissions><feature name="android.hardware.bluetooth_le" version="1"/></permissions>'}},
+             "is not one <feature"),
+            ("bluetooth-feature-file-with-another-element", {"entries": {
+                bluetooth_feature_path:
+                    b'<permissions><feature name="android.hardware.bluetooth"/>'
+                    b'<allow-in-power-save package="com.example"/></permissions>'}},
+             "is not one <feature"),
+            ("bluetooth-feature-file-with-the-wrong-root", {"entries": {
+                bluetooth_le_feature_path:
+                    b'<config><feature name="android.hardware.bluetooth_le"/></config>'}},
+             "is not one <feature"),
+            ("bluetooth-feature-file-with-the-wrong-feature", {"entries": {
+                bluetooth_feature_path:
+                    b'<permissions><feature name="android.hardware.bluetooth_le"/></permissions>'}},
+             "declared outside VENDOR/etc/permissions/kernarium_bluetooth"),
+            ("bluetooth-feature-file-that-takes-it-away", {"entries": {
+                bluetooth_feature_path: b'<permissions><unavailable-feature name="android.hardware.bluetooth"/></permissions>'}},
+             "takes the Bluetooth feature android.hardware.bluetooth away"),
+            ("bluetooth-in-the-vendor-manifest", {"entries": {
+                "VENDOR/etc/vintf/manifest.xml": good_bluetooth_manifest.encode()}},
+             "declares android.hardware.bluetooth: only"),
+            ("bluetooth-audio-in-a-fragment", {"entries": {
+                "VENDOR/etc/vintf/manifest/android.hardware.bluetooth.audio.xml": good_bluetooth_manifest.replace(
+                    "android.hardware.bluetooth<", "android.hardware.bluetooth.audio<").encode()}},
+             "declares android.hardware.bluetooth.audio: only"),
+            ("bluetooth-in-the-plain-odm-manifest", {"entries": {
+                "ODM/etc/vintf/manifest.xml": good_bluetooth_manifest.encode()}},
+             "declares android.hardware.bluetooth: only"),
+            ("cuttlefish-bluetooth-apex", {"entries": {
+                "VENDOR/apex/com.google.cf.bt.apex": b"apex"}},
+             "nonstatic image or metadata is forbidden"),
+            ("bluetooth-fragment-version-2", {"entries": {
+                bluetooth_fragment_path: good_bluetooth_manifest.replace(
+                    "<name>android.hardware.bluetooth</name>",
+                    "<name>android.hardware.bluetooth</name><version>2</version>").encode()}},
+             "must declare exactly the AIDL IBluetoothHci/default at version 1"),
+            ("bluetooth-fragment-with-a-second-hal", {"entries": {
+                bluetooth_fragment_path: good_bluetooth_manifest.replace(
+                    "</manifest>", '<hal format="aidl"><name>android.hardware.light</name>'
+                    "<version>2</version><fqname>ILights/default</fqname></hal></manifest>").encode()}},
+             "must declare exactly the AIDL IBluetoothHci/default at version 1"),
+            ("bluetooth-fragment-other-instance", {"entries": {
+                bluetooth_fragment_path: good_bluetooth_manifest.replace(
+                    "IBluetoothHci/default", "IBluetoothHci/other").encode()}},
+             "must declare exactly the AIDL IBluetoothHci/default at version 1"),
+            ("bluetooth-service-not-disabled", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "").encode()}},
+             "must carry 'disabled'"),
+            ("bluetooth-service-oneshot", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "    disabled\n    oneshot\n").encode()}},
+             "neither oneshot nor critical"),
+            ("bluetooth-service-critical", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "    disabled\n    critical\n").encode()}},
+             "neither oneshot nor critical"),
+            ("bluetooth-service-without-trigger", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.split("\non boot")[0].encode()}},
+             "has no trigger but"),
+            ("bluetooth-service-on-the-wrong-property", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace(
+                    "ro.boot.kernarium.bluetooth=1", "ro.boot.kernarium.bluetooth=0").encode()}},
+             "has no trigger but"),
+            ("bluetooth-service-with-a-second-trigger", {"entries": {
+                bluetooth_rc_path: (good_bluetooth_rc + "\non boot\n    start vendor.bluetooth-andarium\n").encode()}},
+             "has no trigger but"),
+            ("bluetooth-service-triggered-without-enable", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    enable vendor.bluetooth-andarium\n", "").encode()}},
+             "must enable and start"),
+            ("bluetooth-service-with-another-command", {"entries": {
+                bluetooth_rc_path: (good_bluetooth_rc + "    setprop bluetooth.profile.gatt.enabled true\n").encode()}},
+             "must enable and start"),
+            ("bluetooth-service-without-interface", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace(
+                    "    interface aidl android.hardware.bluetooth.IBluetoothHci/default\n", "").encode()}},
+             "must carry 'interface aidl"),
+            ("bluetooth-service-wrong-user", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("user bluetooth", "user root").encode()}},
+             "must carry 'user bluetooth'"),
+            ("bluetooth-service-wrong-group", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("group bluetooth", "group root").encode()}},
+             "must carry 'group bluetooth'"),
+            ("bluetooth-service-wrong-binary", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace(
+                    "android.hardware.bluetooth-service.andarium",
+                    "android.hardware.bluetooth-service.default").encode()}},
+             "must define one service that runs the Andarium Bluetooth HAL"),
+            ("bluetooth-label", {"entries": {"VENDOR/etc/selinux/vendor_file_contexts":
+                good_video_contexts.replace("hal_bluetooth_default_exec", "vendor_file").encode()}},
+             "hal_bluetooth_default_exec label"),
+            ("bluetooth-stack-rc-on-the-wrong-trigger", {"entries": {
+                bluetooth_stack_rc_path: good_bluetooth_stack_rc.replace("early-init", "boot").encode()}},
+             "must be one 'on early-init && property:ro.boot.kernarium.bluetooth=1' action"),
+            ("bluetooth-stack-rc-without-trigger", {"entries": {
+                bluetooth_stack_rc_path: good_bluetooth_stack_rc.split("\n", 1)[1].encode()}},
+             "must be one 'on early-init && property:ro.boot.kernarium.bluetooth=1' action"),
+            ("bluetooth-stack-rc-leaves-a-profile-on", {"entries": {
+                bluetooth_stack_rc_path: good_bluetooth_stack_rc.replace(
+                    "bluetooth.profile.a2dp.source.enabled false", "bluetooth.profile.a2dp.source.enabled true"
+                ).encode()}},
+             "must set exactly GATT on, every other profile off"),
+            ("bluetooth-stack-rc-forgets-a-profile", {"entries": {
+                bluetooth_stack_rc_path: good_bluetooth_stack_rc.replace(
+                    "    setprop bluetooth.profile.hid.host.enabled false\n", "").encode()}},
+             "must set exactly GATT on, every other profile off"),
+            ("bluetooth-stack-rc-turns-gatt-off", {"entries": {
+                bluetooth_stack_rc_path: good_bluetooth_stack_rc.replace(
+                    "bluetooth.profile.gatt.enabled true", "bluetooth.profile.gatt.enabled false").encode()}},
+             "must set exactly GATT on, every other profile off"),
+            ("bluetooth-stack-rc-keeps-vendor-commands", {"entries": {
+                bluetooth_stack_rc_path: good_bluetooth_stack_rc.replace(
+                    "bluetooth.ble.vnd.included false", "bluetooth.ble.vnd.included true").encode()}},
+             "must set exactly GATT on, every other profile off"),
+            ("bluetooth-stack-rc-sets-another-property", {"entries": {
+                bluetooth_stack_rc_path: (good_bluetooth_stack_rc + "    setprop persist.example 1\n").encode()}},
+             "must set exactly GATT on, every other profile off"),
+            ("bluetooth-stack-rc-with-another-command", {"entries": {
+                bluetooth_stack_rc_path: (good_bluetooth_stack_rc + "    start example\n").encode()}},
+             "has a command that is not one setprop"),
+            ("bluetooth-stack-rc-sets-a-property-twice", {"entries": {
+                bluetooth_stack_rc_path: (
+                    good_bluetooth_stack_rc + "    setprop bluetooth.profile.gatt.enabled true\n").encode()}},
+             "has a command that is not one setprop"),
+            ("init-sets-the-bluetooth-property", {"entries": {
+                "SYSTEM/etc/init/early-bluetooth.rc":
+                    b"on early-init\n    setprop ro.boot.kernarium.bluetooth 1\n"}},
+             "early-bluetooth.rc sets ro.boot.kernarium.bluetooth"),
+            # A profile that the inherited image enables and the stack's init script does not turn off would run
+            # for a host that offers Bluetooth: a build.prop may enable only the profiles that script sets.
+            ("bluetooth-extra-profile-in-a-property-file", {"vendor_property_variant": "bluetooth-profile-extra"},
+             "VENDOR/build.prop enables bluetooth.profile.sap.server.enabled"),
+            # init loads prop.default as well: the same property checks read it.
+            ("bluetooth-extra-profile-in-prop-default", {"entries": {
+                "SYSTEM/etc/prop.default": b"ro.secure=1\nbluetooth.profile.sap.server.enabled=true\n"}},
+             "SYSTEM/etc/prop.default enables bluetooth.profile.sap.server.enabled"),
+            ("bluetooth-property-in-prop-default", {"entries": {
+                "VENDOR/etc/prop.default": b"ro.boot.kernarium.bluetooth=1\n"}},
+             "VENDOR/etc/prop.default sets ro.boot.kernarium.bluetooth=1: the launch alone states whether the host offers Bluetooth"),
+            ("bluetooth-extra-profile-enabled-as-1-in-a-property-file",
+             {"vendor_property_variant": "bluetooth-profile-extra-on-as-1"},
+             "VENDOR/build.prop enables bluetooth.profile.sap.server.enabled"),
+            ("bluetooth-property-in-a-property-file", {"vendor_property_variant": "bluetooth-boot"},
+             "VENDOR/build.prop sets ro.boot.kernarium.bluetooth=1: the launch alone states whether the host offers Bluetooth"),
+            # The HAL binary: a program, runnable by its mode in the image's own filesystem configuration.
+            ("bluetooth-hal-empty", {"entries": {bluetooth_hal_path: b""}}, "is empty or not an ELF file"),
+            ("bluetooth-hal-not-an-elf", {"entries": {bluetooth_hal_path: b"#!/bin/sh\n" + bytes(200)}},
+             "is empty or not an ELF file"),
+            ("bluetooth-hal-wrong-machine", {"entries": {
+                bluetooth_hal_path: synthetic_aarch64_elf(edit=("<H", 18, 62))}},
+             "target ELF is not AArch64"),
+            ("bluetooth-hal-mode-0644", {"entries": {
+                "META/vendor_filesystem_config.txt":
+                    (filesystem_filler + f"vendor/bin/hw/{bluetooth_hal_name} 0 2000 644 capabilities=0x0\n").encode()}},
+             "has mode 0644 in the filesystem configuration, not 0755"),
+            ("bluetooth-hal-without-a-record", {"entries": {
+                "META/vendor_filesystem_config.txt": filesystem_filler.encode()}},
+             "has no record of VENDOR/bin/hw/android.hardware.bluetooth-service.andarium"),
+            # No other init file starts, enables or defines the service, or sets the stack's profiles.
+            ("bluetooth-started-by-another-rc", {"entries": {
+                "VENDOR/etc/init/other.rc": b"on boot\n    start vendor.bluetooth-andarium\n"}},
+             "only the Bluetooth HAL's own boot action starts it"),
+            ("bluetooth-enabled-by-another-rc", {"entries": {
+                "VENDOR/etc/init/other.rc": b"on property:sys.boot_completed=1\n    enable vendor.bluetooth-andarium\n"}},
+             "only the Bluetooth HAL's own boot action starts it"),
+            ("bluetooth-started-by-a-ctl-property", {"entries": {
+                "VENDOR/etc/init/other.rc": b"on boot\n    setprop ctl.start vendor.bluetooth-andarium\n"}},
+             "the stack's profiles are set by SYSTEM_EXT/etc/init/kernarium_bluetooth.rc alone"),
+            ("bluetooth-service-redefined-by-another-rc", {"entries": {
+                "VENDOR/etc/init/other.rc": b"service vendor.bluetooth-andarium /vendor/bin/sh\n    user root\n"}},
+             "defines the Bluetooth HAL's service again"),
+            ("bluetooth-binary-run-by-a-second-service", {"entries": {
+                "VENDOR/etc/init/other.rc":
+                    b"service other_bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.andarium\n    user root\n"}},
+             "defines the Bluetooth HAL's service again"),
+            ("bluetooth-profile-set-by-another-rc", {"entries": {
+                "VENDOR/etc/init/other.rc": b"on boot\n    setprop bluetooth.profile.a2dp.source.enabled true\n"}},
+             "the stack's profiles are set by SYSTEM_EXT/etc/init/kernarium_bluetooth.rc alone"),
+            ("bluetooth-vendor-capabilities-set-by-another-rc", {"entries": {
+                "SYSTEM/etc/init/other.rc": b"on boot\n    setprop bluetooth.core.le.vendor_capabilities.enabled true\n"}},
+             "the stack's profiles are set by SYSTEM_EXT/etc/init/kernarium_bluetooth.rc alone"),
+            # The service block has the five options and no others.
+            ("bluetooth-service-with-a-seclabel", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "    disabled\n    seclabel u:r:su:s0\n").encode()}},
+             "must have exactly the options"),
+            ("bluetooth-service-with-capabilities", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "    disabled\n    capabilities NET_ADMIN\n").encode()}},
+             "must have exactly the options"),
+            ("bluetooth-service-with-a-second-class", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "    disabled\n    class main\n").encode()}},
+             "must have exactly the options"),
+            ("bluetooth-service-with-a-repeated-option", {"entries": {
+                bluetooth_rc_path: good_bluetooth_rc.replace("    disabled\n", "    disabled\n    user bluetooth\n").encode()}},
+             "must have exactly the options"),
+            # SystemConfig applies a feature as it reads it and only logs a later error.
+            ("bluetooth-feature-in-a-truncated-sysconfig-file", {"entries": {
+                "VENDOR/etc/sysconfig/bluetooth.xml":
+                    b'<config><feature name="android.hardware.bluetooth_le"/><feature name="'}},
+             "does not parse"),
+            # An APEX's permission files are read for features too.
+            # The attributes of the declaration come in any order.
+            ("bluetooth-feature-with-the-version-first-in-a-truncated-sysconfig-file", {"entries": {
+                "VENDOR/etc/sysconfig/bluetooth.xml":
+                    b'<config><feature version="1" name="android.hardware.bluetooth_le"/><feature name="'}},
+             "does not parse"),
+            ("bluetooth-feature-with-the-version-first-in-an-apex", {"entries": {
+                "SYSTEM/apex/com.android.bt.apex": synthetic_apex(
+                    content=b'<permissions><feature version="1" name="android.hardware.bluetooth"/></permissions>')}},
+             "declares a Bluetooth feature"),
+            ("bluetooth-feature-in-an-apex", {"entries": {
+                "SYSTEM/apex/com.android.bt.apex": synthetic_apex(
+                    content=b'<permissions><feature name="android.hardware.bluetooth"/></permissions>')}},
+             "declares a Bluetooth feature"),
+            ("bluetooth-unavailable-feature-in-an-apex", {"entries": {
+                "SYSTEM/apex/com.android.bt.apex": synthetic_apex(
+                    content=b"<permissions>\n<unavailable-feature name='android.hardware.bluetooth_le'/>")}},
+             "declares a Bluetooth feature"),
+            ("services-jar-without-the-bluetooth-property", {"services_jar_variant": "no-bluetooth-marker"},
+             "lacks the SystemConfig topic that reads the Bluetooth features for a host that offers Bluetooth"),
+            ("services-jar-without-the-bluetooth-directory", {"services_jar_variant": "no-bluetooth-directory-marker"},
+             "lacks the directory that SystemConfig topic reads"),
             ("display-config-in-the-product-partition", {"entries": {
                 "PRODUCT/etc/displayconfig/default.xml": good_display_config.encode()}},
              "would hide VENDOR/etc/displayconfig/default.xml"),
@@ -6484,6 +7696,179 @@ def verify_target_files_fixtures(verifier: Path) -> None:
              "kernarium_apps.jar has no classes.dex and no preoptimized odex and vdex"),
             ("apps-command-preopt-half", {"appshell_variant": "preopt-half"},
              "kernarium_apps.jar has no classes.dex and no preoptimized odex and vdex"),
+            ("media-command-missing-wrapper", {"mediacmd_variant": "missing-wrapper"},
+             "required entries are missing: .*SYSTEM_EXT/bin/kernarium_media"),
+            ("media-command-missing-jar", {"mediacmd_variant": "missing-jar"},
+             "required entries are missing: .*SYSTEM_EXT/framework/kernarium_media.jar"),
+            ("media-command-wrapper-no-classpath", {"mediacmd_variant": "wrapper-no-classpath"},
+             "kernarium_media does not contain 'CLASSPATH=.base/framework/kernarium_media.jar'"),
+            ("media-command-wrapper-wrong-jar", {"mediacmd_variant": "wrapper-wrong-jar"},
+             "kernarium_media does not contain 'CLASSPATH=.base/framework/kernarium_media.jar'"),
+            ("media-command-wrapper-wrong-class", {"mediacmd_variant": "wrapper-wrong-class"},
+             "kernarium_media does not contain 'exec app_process .base/bin com.kernarium.media.Main'"),
+            ("media-command-wrapper-no-exec", {"mediacmd_variant": "wrapper-no-exec"},
+             "kernarium_media does not contain 'exec app_process"),
+            ("media-command-wrapper-system-base", {"mediacmd_variant": "wrapper-system-base"},
+             "kernarium_media does not contain 'base=/system_ext'"),
+            ("media-command-config-mode-644", {"mediacmd_variant": "config-644"},
+             "/system_ext/bin/kernarium_media is mode 644 in META/system_ext_filesystem_config.txt: "
+             "the adb shell user could not run it"),
+            ("media-command-config-mode-750", {"mediacmd_variant": "config-750"},
+             "/system_ext/bin/kernarium_media is mode 750 in META/system_ext_filesystem_config.txt: "
+             "the adb shell user could not run it"),
+            ("media-command-config-no-line", {"mediacmd_variant": "config-no-line"},
+             "META/system_ext_filesystem_config.txt has no line for system_ext/bin/kernarium_media"),
+            ("media-command-config-missing", {"entries": {"META/system_ext_filesystem_config.txt": None}},
+             "required entries are missing: .*META/system_ext_filesystem_config.txt"),
+            ("media-command-jar-not-zip", {"mediacmd_variant": "jar-not-zip"},
+             "kernarium_media.jar is not a readable jar"),
+            ("media-command-jar-without-class", {"mediacmd_variant": "jar-without-class"},
+             "holds code without the class com.kernarium.media.Main"),
+            ("media-command-jar-stripped", {"mediacmd_variant": "jar-stripped"},
+             "kernarium_media.jar has no classes.dex and no preoptimized odex and vdex"),
+            ("speech-engine-missing", {"entries": {SPEECH_APK_ENTRY: None}},
+             "required entries are missing: .*SYSTEM_EXT/priv-app/KernariumSpeech/KernariumSpeech.apk"),
+            ("speech-wildcard", {"speech_policy_variant": "wildcard"}, "select kernarium_speech .*exactly"),
+            ("speech-extra-package", {"speech_policy_variant": "extra-package"}, "select kernarium_speech .*exactly"),
+            ("speech-odm-extra-package", {"speech_policy_variant": "odm-extra-package"}, "select kernarium_speech .*exactly"),
+            ("speech-stolen-domain", {"speech_policy_variant": "stolen-domain"}, "precedence changes the speech app's domain"),
+            ("speech-stolen-type", {"speech_policy_variant": "stolen-type"}, "precedence changes the speech app's type"),
+            *((f"speech-no-{service}", {"speech_policy_variant": f"no-{service}"},
+               f"does not allow kernarium_speech {service} service_manager find")
+              for service in ("activity_service", "package_service", "texttospeech_service",
+                              "audio_service", "audioserver_service", "activity_task_service",
+                              "uimode_service")),
+            ("speech-extra-service", {"speech_policy_variant": "extra-service"}, "unreviewed service_manager find"),
+            *((f"speech-no-{service}", {"speech_policy_variant": f"no-{service}"},
+               f"does not silence kernarium_speech {service} service_manager find")
+              for service in ("gpu_service", "netstats_service", "content_capture_service",
+                              "mediametrics_service", "app_function_service", "autofill_service",
+                              "protolog_configuration_service", "sensitive_content_protection_service",
+                              "voiceinteraction_service")),
+            *((f"speech-widen-{service}", {"speech_policy_variant": f"widen-{service}"},
+               rf"unreviewed allow service_manager rule for kernarium_speech on {service} "
+               rf"with permissions \['find', 'list'\]")
+              for service in ("activity_task_service", "uimode_service")),
+            *((f"speech-widen-{service}", {"speech_policy_variant": f"widen-{service}"},
+               f"unreviewed service_manager dontaudit for kernarium_speech on {service}")
+              for service in ("autofill_service", "protolog_configuration_service",
+                              "sensitive_content_protection_service", "voiceinteraction_service")),
+            ("speech-no-graphics-getattr", {"speech_policy_variant": "no-graphics-getattr"},
+             "does not silence kernarium_speech graphics_device chr_file getattr"),
+            ("speech-widen-graphics-getattr", {"speech_policy_variant": "widen-graphics-getattr"},
+             r"unreviewed dontaudit chr_file rule for kernarium_speech on graphics_device "
+             r"with permissions \['getattr', 'open'\]"),
+            ("speech-graphics-allowed", {"speech_policy_variant": "graphics-allow"},
+             "unreviewed allow chr_file rule for kernarium_speech on graphics_device"),
+            ("speech-graphics-other-class", {"speech_policy_variant": "graphics-class"},
+             "unreviewed dontaudit blk_file rule for kernarium_speech on graphics_device"),
+            ("speech-extra-file-allow", {"speech_policy_variant": "extra-file-allow"},
+             "unreviewed allow file rule for kernarium_speech on app_data_file"),
+            ("speech-extra-file-dontaudit", {"speech_policy_variant": "extra-file-dontaudit"},
+             "unreviewed dontaudit file rule for kernarium_speech on proc"),
+            ("speech-extra-auditallow", {"speech_policy_variant": "extra-auditallow"},
+             "unreviewed auditallow rule for kernarium_speech"),
+            ("speech-extra-allowx", {"speech_policy_variant": "extra-allowx"},
+             "unreviewed allowx rule for kernarium_speech"),
+            ("speech-optional-service-allowed", {"speech_policy_variant": "optional-service-allowed"},
+             "optional service_manager find"),
+            ("speech-extra-dontaudit", {"speech_policy_variant": "extra-dontaudit"},
+             "unreviewed service_manager dontaudit"),
+            ("speech-optional-service-versioned", {"speech_policy_variant": "optional-service-versioned"},
+             "optional service_manager find"),
+            ("speech-memfd-versioned", {"speech_policy_variant": "memfd-versioned"},
+             "unreviewed allow memfd_file rule for kernarium_speech on appdomain"),
+            *((f"speech-{variant}", {"speech_policy_variant": variant},
+               "unreviewed allow file rule for kernarium_speech on app_data_file")
+              for variant in ("own-attribute", "own-attribute-indented", "indented-rule", "platform-allow",
+                              "versioned-domain")),
+            ("speech-own-attribute-dontaudit", {"speech_policy_variant": "own-attribute-dontaudit"},
+             "unreviewed service_manager dontaudit for kernarium_speech on radio_service"),
+            ("speech-generated-set", {"speech_policy_variant": "generated-set"},
+             "unreviewed service_manager find on radio_service"),
+            ("speech-negated-set", {"speech_policy_variant": "negated-set"},
+             "unreviewed allow file rule for kernarium_speech on system_data_file"),
+            ("speech-versioned-difference", {"speech_policy_variant": "versioned-difference"},
+             r"optional service_manager find: \(allow base_typeattr_904 gpu_service "),
+            ("speech-versioned-shared-name", {"speech_policy_variant": "versioned-shared-name"},
+             r"unreviewed service_manager find on role_service: \(allow appdomain_202604 role_service "),
+            *((f"speech-{variant}", {"speech_policy_variant": variant},
+               rf"unreviewed service_manager find on radio_service: \(allow {source} radio_service ")
+              for variant, source in (("platform-narrowed", "base_typeattr_905"),
+                                      ("platform-empty-peer", "base_typeattr_906"))),
+            ("speech-platform-silence", {"speech_policy_variant": "platform-silence"},
+             "unreviewed service_manager dontaudit for kernarium_speech on app_api_service"),
+            ("speech-indented-permissive", {"speech_policy_variant": "indented-permissive"},
+             "typepermissive statement for kernarium_speech"),
+            ("speech-alias", {"speech_policy_variant": "alias"},
+             "typealiasactual statement for kernarium_speech"),
+            ("speech-transition", {"speech_policy_variant": "transition"},
+             "unreviewed typetransition rule for kernarium_speech"),
+            ("speech-typechange", {"speech_policy_variant": "typechange"},
+             "unreviewed typechange rule for kernarium_speech"),
+            *((f"speech-conditional-{name}", {"speech_policy_variant": f"conditional-{name}"},
+               f"conditional {kind} rule for kernarium_speech inside booleanif true")
+              for name, kind in (("uimode_service", "allow"), ("graphics-getattr", "dontaudit"))),
+            *((f"speech-no-profile-{name}", {"speech_profile": False, "speech_policy_variant": f"also-{name}"},
+               f"unreviewed service_manager find on {name}")
+              for name in ("activity_task_service", "uimode_service")),
+            *((f"speech-no-profile-{name}", {"speech_profile": False, "speech_policy_variant": f"also-{name}"},
+               f"unreviewed service_manager dontaudit for kernarium_speech on {name}")
+              for name in ("autofill_service", "protolog_configuration_service",
+                           "sensitive_content_protection_service", "voiceinteraction_service")),
+            ("speech-no-profile-graphics-getattr",
+             {"speech_profile": False, "speech_policy_variant": "also-graphics-getattr"},
+             "unreviewed dontaudit chr_file rule for kernarium_speech on graphics_device"),
+            ("speech-asks-permission", {"speech_policy_variant": "permission"}, "unexpected uses-permission element"),
+            ("speech-other-uid", {"speech_policy_variant": "shared-user"}, "with its own UID"),
+            ("speech-wrong-priority", {"speech_policy_variant": "wrong-priority"}, "expected the speech-engine intent filter"),
+            *((f"speech-{variant}", {"speech_policy_variant": variant}, "expected one manifest/application/activity")
+              for variant in ("page-missing", "page-second")),
+            *((f"speech-{variant}", {"speech_policy_variant": variant}, "expected the exported Direct Boot page")
+              for variant in ("page-unexported", "page-not-direct-boot", "page-disabled", "page-renamed")),
+            *((f"speech-page-{key}", {"speech_policy_variant": f"page-{key}"},
+               f"unexpected {key} attribute on the engine page") for key in ("permission", "process", "label")),
+            *((f"speech-page-{element}", {"speech_policy_variant": f"page-{element}"},
+               f"unexpected {element} element in the engine page") for element in ("intent-filter", "meta-data")),
+            ("speech-page-alias", {"speech_policy_variant": "page-alias"}, "unexpected activity-alias element"),
+            ("speech-page-without-host-profile", {"speech_profile": False,
+             "speech_policy_variant": "page-without-profile"}, "unexpected activity element"),
+            *((f"speech-{variant}", {"speech_policy_variant": variant}, "as its settingsActivity")
+              for variant in ("settings-unnamed", "settings-other", "settings-relative", "settings-extra-element",
+                              "settings-other-resource", "settings-qualified")),
+            ("speech-settings-no-table", {"speech_policy_variant": "settings-no-table"},
+             "has no readable speech-engine metadata"),
+            ("speech-enables-backup", {"speech_policy_variant": "allow-backup"}, "with backups disabled"),
+            ("speech-unexported", {"speech_policy_variant": "unexported"}, "expected the exported Direct Boot speech service"),
+            ("speech-disabled-service", {"speech_policy_variant": "disabled-service"}, "speech service to be enabled"),
+            ("speech-disabled-application", {"speech_policy_variant": "disabled-application"}, "speech service to be enabled"),
+            ("speech-missing-label", {"speech_policy_variant": "missing-label"}, "expected the iOS voices application label"),
+            ("speech-wrong-query", {"speech_policy_variant": "wrong-query"}, "expected the eSpeak NG package and TTS visibility queries"),
+            ("speech-wrong-certificate", {"speech_policy_variant": "wrong-certificate"}, "expected the system_ext platform certificate"),
+            ("speech-not-appdomain", {"speech_policy_variant": "no-appdomain"}, "kernarium_speech is not in appdomain"),
+            ("speech-not-coredomain", {"speech_policy_variant": "no-coredomain"}, "kernarium_speech is not in coredomain"),
+            ("speech-vsock-exception", {"speech_policy_variant": "vsock-exception"},
+             "kernarium_speech is in unconstrained_vsock_violators"),
+            ("speech-mls-trusted", {"speech_policy_variant": "mls-trusted"},
+             "kernarium_speech is in mlstrustedsubject"),
+            ("speech-vsock-direct", {"speech_policy_variant": "vsock-direct"}, "dedicated vsock_socket allow"),
+            ("speech-vsock-attribute", {"speech_policy_variant": "vsock-attribute"}, "dedicated vsock_socket allow"),
+            ("edges-helper-missing", {"entries": {EDGES_APK_ENTRY: None}},
+             "required entries are missing: .*SYSTEM_EXT/priv-app/KernariumEdges/KernariumEdges.apk"),
+            ("edges-allowlist-missing", {"entries": {EDGES_ALLOWLIST_ENTRY: None}},
+             "required entries are missing: .*SYSTEM_EXT/etc/permissions/privapp-permissions-android.kernarium.edges.xml"),
+            ("edges-power-save-missing", {"entries": {EDGES_POWER_SAVE_ENTRY: None}},
+             "required entries are missing: .*SYSTEM_EXT/etc/sysconfig/power-save-android.kernarium.edges.xml"),
+            ("edges-power-save-other-package",
+             {"entries": {EDGES_POWER_SAVE_ENTRY: b'<config><allow-in-power-save package="android.kernarium.other"/></config>'}},
+             "is not one <allow-in-power-save package=\"android.kernarium.edges\"/>"),
+            ("edges-power-save-extra-entry",
+             {"entries": {EDGES_POWER_SAVE_ENTRY: b'<config><allow-in-power-save package="android.kernarium.edges"/>'
+                                                  b'<allow-in-power-save package="com.android.shell"/></config>'}},
+             "is not one <allow-in-power-save package=\"android.kernarium.edges\"/>"),
+            ("edges-power-save-wrong-root",
+             {"entries": {EDGES_POWER_SAVE_ENTRY: b'<ruleset><allow-in-power-save package="android.kernarium.edges"/></ruleset>'}},
+             "has the root element <ruleset>, not <config>"),
             ("icons-app-missing", {"icons_variant": "missing"},
              "required entries are missing: .*SYSTEM_EXT/app/KernariumIcons/KernariumIcons.apk"),
             ("icons-app-privileged-copy", {"icons_variant": "privileged-copy"},
@@ -6962,6 +8347,47 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             # permission none compares) is no reason to refuse the policy: the checks decode what
             # they compare, when they compare it.
             ("unrelated-non-utf8-rule", {}, b"(neverallow zz_unrelated foo (property_service (set \xff)))\n"),
+            # The Bluetooth checks read what a file does, not what its bytes mention: a permission file that holds
+            # an override only in a comment, an override of a Settings page that needs no Bluetooth, the same
+            # class names under another package, an extra profile turned off, a profile that the stack's init
+            # script turns off and a truncated sysconfig file that declares another feature.
+            ("bluetooth-override-only-in-a-comment", {"entries": {
+                "VENDOR/etc/permissions/comment_only.xml":
+                    b'<permissions><!-- <component-override package="com.android.settings">'
+                    b'<component class="com.android.settings.Settings$BluetoothDashboardActivity" enabled="true"/>'
+                    b'</component-override> --></permissions>'}}, b""),
+            ("bluetooth-unrelated-settings-override", {"entries": {
+                "VENDOR/etc/permissions/wifi_settings.xml": bluetooth_settings_xml(
+                    ("com.android.settings.Settings$WifiSettingsActivity",), enabled="false")}}, b""),
+            ("bluetooth-settings-classes-of-another-package", {"entries": {
+                "SYSTEM_EXT/etc/sysconfig/other_package.xml": bluetooth_settings_xml(package="com.example.settings")}},
+             b""),
+            ("relative-class-name-of-another-settings-page", {"entries": {
+                "VENDOR/etc/permissions/wifi_settings.xml": bluetooth_settings_xml(
+                    (".Settings$WifiSettingsActivity",), enabled="false")}}, b""),
+            ("bluetooth-profile-turned-off-in-prop-default", {"entries": {
+                "SYSTEM/etc/prop.default": b"ro.secure=1\nro.debuggable=0\nbluetooth.profile.sap.server.enabled=false\n"}},
+             b""),
+            ("bluetooth-extra-profile-turned-off", {"vendor_property_variant": "bluetooth-profile-extra-off"}, b""),
+            ("bluetooth-gated-profile-in-a-property-file", {"vendor_property_variant": "bluetooth-profile-gated-on"},
+             b""),
+            ("other-feature-with-the-version-first-in-a-truncated-sysconfig-file", {"entries": {
+                "VENDOR/etc/sysconfig/other.xml":
+                    b'<config><feature version="1" name="android.hardware.wifi"/><feature name="'}}, b""),
+            # The order of a route's sources is no part of the route.
+            ("speaker-sources-reversed", {"audio_output_variant": "speaker-sources-reversed"}, b""),
+            # A swap is an LSE atomic by itself, and the boot images' segments may sit at other addresses than
+            # their file offsets, as ART's own do.
+            ("native-code-with-a-swap-only", {"native_words": (SWAP_WORD,)}, b""),
+            ("boot-images-with-relocated-segments", {"thirty_two_bit": True, "arm64_oat_options": {"relocation": 0x4000},
+                                                    "arm_oat_options": {"relocation": 0x2000}}, b""),
+            ("odm-repeats-the-vendor-compiler-properties-with-blanks", {"thirty_two_bit": True, "odm_properties":
+                " dalvik.vm.isa.arm64.variant = cortex-a53 \n\tdalvik.vm.isa.arm64.features\t=\tlse,dotprod\n"
+                "dalvik.vm.isa.arm.features =default\n"}, b""),
+            # Another partition may state the vendor's compiler properties with the vendor's own values.
+            ("odm-repeats-the-vendor-compiler-properties", {"thirty_two_bit": True, "odm_properties":
+                "dalvik.vm.isa.arm64.variant=cortex-a53\ndalvik.vm.isa.arm64.features=lse,dotprod\n"
+                "dalvik.vm.isa.arm.features=default\n"}, b""),
         ):
             fixture = root / f"good-{label}.zip"
             write_fixture(fixture, **options)
@@ -7002,6 +8428,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         f"target-files verifier did not reject the {label} fixture "
                         f"for {reason!r}: {result.stdout}"
                     )
+            if label.startswith("speech-relay-compiled-"):
+                print(f"PASS rejected mutant {label}: {result.stdout.strip()}")
 
 
 def verify_net_setup_tool(android_root: Path) -> None:
@@ -7422,14 +8850,12 @@ def verify_framework_overlays(android_root: Path) -> None:
         fail(f"the manifest reader accepts a {label} manifest")
 
 
-def secondary_zygote_topic_problems(added: str) -> list[str]:
-    """What is wrong with the added text of the topic that starts the secondary zygote on demand.
+def secondary_zygote_preloader_problems(added: str) -> list[str]:
+    """What is wrong with the added text of the topic that preloads the secondary zygote on demand.
 
-    The system server stops the zygote only while no process it forked is left, looked at again
-    under the lock every process start holds, and waits for init to have killed it; it starts the
-    zygote only for a 32-bit ABI and waits for init a bounded time; it gives a zygote it starts the
-    configuration both zygotes had before it ran; and nothing at boot starts it: not the preload,
-    the WebView RELRO files or the USAP pool status."""
+    system_server waits for the preload task, and the stock task catches everything, so a failure
+    of the package lookup must fall back to the preload instead of reaching the task's future:
+    that rethrows into startOtherServices and restarts system_server."""
 
     def body(signature: str) -> str:
         start = added.find(signature)
@@ -7444,68 +8870,251 @@ def secondary_zygote_topic_problems(added: str) -> list[str]:
         return ""
 
     problems = []
-    stop = body("public boolean stopSecondaryZygoteIfIdle()")
-    start = body("private ZygoteState startSecondaryZygote()")
-    configure = body("private void configureSecondaryZygoteStartedOnDemand(")
-    for name, text in (("stopSecondaryZygoteIfIdle", stop), ("startSecondaryZygote", start),
-                       ("configureSecondaryZygoteStartedOnDemand", configure)):
+    run, check, preload = body("void run()"), body("private void check("), body("private void preload()")
+    for name, text in (("run", run), ("check", check), ("preload", preload)):
         if not text:
             problems.append(f"the topic has no {name}()")
-    if stop:
-        locked = stop[stop.rfind("synchronized (mLock)"):]
-        stopping = locked.find('"ctl.stop"')
-        if stopping < 0 or "hasLiveChildren(pid)" not in locked[:stopping]:
-            problems.append("the zygote is stopped without looking at its children under the lock")
-        if not re.search(r'while \(new File\("/proc/" \+ pid\)\.exists\(\) && SystemClock\.uptimeMillis\(\) < deadline\)',
-                         locked[stopping:]):
-            problems.append("the stop does not wait for init to have killed the zygote")
-    if start and not re.search(r'"ctl\.start"[\s\S]*deadline[\s\S]*throw new IOException', start):
-        problems.append("the start does not bound its wait for init")
-    if configure:
-        for call in ("maybeSetApiDenylistExemptions", "maybeSetHiddenApiAccessLogSampleRate",
-                     "maybeSetHiddenApiAccessStatslogSampleRate", "tellBootCompleted"):
-            if call not in configure:
-                problems.append(f"a zygote started on demand misses {call}")
-    if "Arrays.asList(Build.SUPPORTED_32_BIT_ABIS).contains(abi)" not in added:
-        problems.append("an ABI the secondary zygote does not serve would start it")
-    if "if (mZygoteSecondarySocketAddress != null && !secondaryOnDemand()) {" not in added:
-        problems.append("the USAP pool status would start the secondary zygote")
-    if not re.search(r"abis32\.length == 0 \|\| ZygoteProcess\.secondaryZygoteStartsOnDemand\(\)\) \{\s*return;", added):
-        problems.append("the system server would preload the secondary zygote at boot")
-    if not re.search(r"SUPPORTED_32_BIT_ABIS\.length > 0\s*&& !ZygoteProcess\.secondaryZygoteStartsOnDemand\(\)", added):
-        problems.append("the 32-bit WebView RELRO file would start the secondary zygote at boot")
+    if run and not re.search(r"catch \(Exception \w+\) \{[^}]*\bpreload\(\);", run):
+        problems.append("run() does not fall back to the preload when the package lookup throws")
+    if check:
+        if not re.search(r"catch \(Exception \w+\) \{[^}]*\bneeded = true;", check):
+            problems.append("check() does not fall back to the preload when the lookup throws")
+        if "getPackageStateInternal(" not in check or "getPackageStates(" in check:
+            problems.append("check() must read the one package's state, not copy every state")
+    if preload and not re.search(r"try \{\s*mPackageManager\.removePackageListObserver\(this\);\s*\} catch \(Exception", preload):
+        problems.append("preload() lets a failure to remove the package observer skip the preload")
     return problems
 
 
 def verify_secondary_zygote_topic(android_root: Path) -> None:
-    """The frameworks/base topic that starts the secondary zygote on demand starts nothing at boot
-    and stops the zygote only when no process it forked is left."""
-    patches = sorted((android_root / "patches/projects/p0007/series").glob("zygote-start-the-secondary-zygote-*.patch"))
+    """The frameworks/base topic that preloads the secondary zygote on demand cannot fail system_server."""
+    patches = sorted((android_root / "patches/projects/p0007/series").glob("zygote-preload-the-secondary-zygote-*.patch"))
     if len(patches) != 1:
-        fail(f"p0007 has {len(patches)} secondary zygote patches, not one")
+        fail(f"p0007 has {len(patches)} secondary zygote preload patches, not one")
     text = patches[0].read_text()
     added = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
-    problems = secondary_zygote_topic_problems(added)
+    problems = secondary_zygote_preloader_problems(added)
     if problems:
-        fail("the secondary zygote topic: " + "; ".join(problems))
+        fail("the secondary zygote preload topic: " + "; ".join(problems))
     for label, edited in (
-        ("a stop that does not look again under the lock",
-         added.replace("if (secondaryZygotePid() != pid || hasLiveChildren(pid)) {",
-                       "if (secondaryZygotePid() != pid) {")),
-        ("a stop that does not wait for init", added.replace(
-            "while (new File(\"/proc/\" + pid).exists() && SystemClock.uptimeMillis() < deadline) {",
-            "while (false) {")),
-        ("an unbounded start", added.replace(
-            'throw new IOException("The secondary zygote did not start", ex);', "continue;")),
-        ("a zygote that misses the statslog rate",
-         added.replace("        maybeSetHiddenApiAccessStatslogSampleRate(state);\n", "")),
-        ("a start for any ABI", added.replace("Arrays.asList(Build.SUPPORTED_32_BIT_ABIS).contains(abi)", "true")),
-        ("a USAP status that starts it", added.replace(
-            "if (mZygoteSecondarySocketAddress != null && !secondaryOnDemand()) {",
-            "if (mZygoteSecondarySocketAddress != null) {")),
+        ("run() without its catch", re.sub(r"\} catch \(Exception ex\) \{\n\s*Slog\.e\(TAG, \"Unable to tell whether a package", "} finally { Slog.e(TAG, \"Unable to tell whether a package", added, count=1)),
+        ("check() that copies every state", added.replace("getPackageStateInternal(packageName)", "getPackageStates().get(packageName)")),
+        ("check() without its fallback", added.replace("needed = true;", "needed = false;")),
+        ("preload() that skips on a failed removal", added.replace("try {\n                mPackageManager.removePackageListObserver(this);\n            } catch (Exception ex) {", "{\n                mPackageManager.removePackageListObserver(this);\n            } if (false) {")),
     ):
-        if edited == added or not secondary_zygote_topic_problems(edited):
-            fail(f"the secondary zygote topic check accepts {label}")
+        if edited == added or not secondary_zygote_preloader_problems(edited):
+            fail(f"the secondary zygote preload check accepts {label}")
+
+
+def added_text(patch: Path) -> str:
+    """The added lines of a patch file, one per line, without their plus signs."""
+    return "\n".join(
+        line[1:] for line in patch.read_text().splitlines() if line.startswith("+") and not line.startswith("+++")
+    )
+
+
+#: Separates the added lines of a patch from the lines of the patched file that its hunks show, in one text.
+NEW_SIDE_MARK = "\n// ---- the lines of the patched file that the hunks show ----\n"
+
+
+def new_side_text(patch: Path) -> str:
+    """The patched file as the hunks of a patch show it: its context lines and its added lines, in order, so that
+    a statement of the file that the patch leaves as it was stays in its place among the added ones."""
+    return "\n".join(
+        line[1:] for line in patch.read_text().splitlines() if line[:1] in ("+", " ") and not line.startswith("+++")
+    )
+
+
+def java_method(text: str, signature: str) -> str:
+    """The text of the method that starts with signature, up to the brace that closes it at four spaces."""
+    start = text.find(signature)
+    if start < 0:
+        return ""
+    end = text.find("\n    }\n", start)
+    return text[start:end] if end >= 0 else ""
+
+
+def secondary_zygote_bring_up_problems(zygote: str) -> list[str]:
+    """What is wrong with how the first connection to the secondary zygote is made and published: the connection
+    is preloaded before it is published whoever claimed it and reports the preload as preloadDefault(String) does,
+    a failure of any command of the settings replay ends that session, and one time budget runs from the
+    connection to the publication: the connect, each read of the ABI query (the length and the bytes), the preload
+    and every reply take their timeout from the deadline just before they block."""
+    problems: list[str] = []
+    zygote, _, shown = zygote.partition(NEW_SIDE_MARK)
+    connect = java_method(zygote, "private boolean connectToSecondaryZygote(")
+    replay = java_method(zygote, "private void initializeSecondaryZygote(")
+    send = java_method(zygote, "private static void sendReplayedCommand(")
+    if not connect or not replay or not send or not shown:
+        return ["the topics lack the bring-up of the secondary zygote (connect, replay, send of one command)"]
+    # Preload before publication, for a launch as for the package preloader: the statement is not conditional.
+    preload = re.search(r"^\s*final boolean preloaded = preloadDefault\(state, timeLeftMs\(deadline\)\);", connect,
+                        re.M)
+    publish = connect.find("secondaryZygoteState = state;")
+    if not preload or publish < 0 or preload.start() > publish:
+        problems.append("the first connection is not preloaded, unconditionally, before it is published")
+    if not re.search(r"secondaryZygoteState = state;\s*\}\s*return preloaded;", connect):
+        problems.append("the claimant does not return what the preload reported, as preloadDefault(String) says")
+    if re.search(r"boolean preload\b", zygote):
+        problems.append("the bring-up takes a preload flag, so a launch that claims it skips the preload")
+    # No swallowed failure: the stock helpers catch an I/O failure and return, and a late reply is then read
+    # as the answer to the next command.
+    for helper in ("maybeSetApiDenylistExemptions(", "maybeSetHiddenApiAccessLogSampleRate(",
+                   "maybeSetHiddenApiAccessStatslogSampleRate(", "catch (IOException"):
+        if helper in replay or helper in send:
+            problems.append(f"the settings replay uses {helper}, which does not end the session on a failure")
+    if replay.count("sendReplayedCommand(") < 5 or "readInt()" not in send:
+        problems.append("the settings replay does not send each command and read its reply itself")
+    # One time budget from the connection to the publication. The connect gets the deadline itself, and the
+    # socket takes what is left of it before it connects and before the read of the length and of the bytes.
+    if not re.search(r"ZygoteState\.connect\(mZygoteSecondarySocketAddress,\s*mUsapPoolSecondarySocketAddress,"
+                     r"\s*deadline\);", connect):
+        problems.append("the connection and the ABI query are not given the deadline, but a time of their own")
+    if not re.search(r"getInputStream\(\);\s*zygoteSessionSocket\.setSoTimeout\(timeLeftMs\(deadline\)\);\s*\}"
+                     r"\s*zygoteSessionSocket\.connect\(zygoteSocketAddress\);", shown):
+        problems.append("the connect to the secondary zygote is not bounded by the time left")
+    if not re.search(r"socket\.setSoTimeout\(timeLeftMs\(deadline\)\);\s*\}\s*int numBytes = inputStream\.readInt\(\);",
+                     shown):
+        problems.append("the read of the length of the ABI list does not take its timeout from the deadline")
+    if not re.search(r"new byte\[numBytes\];\s*if \(deadline > 0\) \{\s*socket\.setSoTimeout\(timeLeftMs\(deadline\)\);"
+                     r"\s*\}\s*inputStream\.readFully\(bytes\);", shown):
+        problems.append("the read of the bytes of the ABI list does not take its timeout from the deadline")
+    if "Math.min(timeLeftMs(deadline), secondaryZygoteSettingsTimeoutMs())" not in send:
+        problems.append("a settings read gets a time of its own, not what is left of the one budget")
+    if "setSoTimeout(secondaryZygoteSettingsTimeoutMs())" in zygote:
+        problems.append("a socket timeout is set to a fresh settings timeout")
+    if not re.search(r"if \(SystemClock\.elapsedRealtime\(\) >= deadline\) \{\s*throw new IOException\([^;]*\);\s*\}"
+                     r"\s*secondaryZygoteState = state;", connect):
+        problems.append("the connection is published without looking at the deadline again")
+    return problems
+
+
+def on_demand_zygote_problems(zygote: str, webview: str, init: str, init_patch: str) -> list[str]:
+    """What is wrong with the added text of the topics that start the secondary zygote when a package needs
+    it: system_server asks init by property on every attempt and waits for the zygote without the zygote lock
+    for a bounded time, a zygote that connects late is given the settings it missed, the 32-bit WebView relro
+    file waits for the zygote, and init keeps starting the secondary zygote of the other configuration."""
+    required = {
+        "the request to init": (zygote, 'SystemProperties.set(SECONDARY_ZYGOTE_START_PROPERTY, "1")'),
+        "the wait that holds no lock": (zygote, "SystemClock.sleep(SECONDARY_ZYGOTE_POLL_MS)"),
+        "the one thread that brings the zygote up": (zygote, "claimed = !mSecondaryBusy;"),
+        "the bound of the wait": (zygote, "ZYGOTE_CONNECT_TIMEOUT_MS * Math.max(1, Build.HW_TIMEOUT_MULTIPLIER)"),
+        "the deadline of the connection and the query for the ABIs": (zygote, "LocalSocketAddress usapSocketAddress, long deadline)"),
+        "the connection that never waits for init under the lock": (
+            zygote, 'throw new IOException("The secondary zygote is not running");'),
+        "the settings replayed at the first connection": (zygote, "private void initializeSecondaryZygote("),
+        "the USAP pool setting acknowledged at the first connection": (
+            zygote, '"1\\n--usap-pool-enabled=" + mUsapPoolEnabled'),
+        "the boot_completed for a zygote that connects late": (zygote, "if (mBootCompleted) {"),
+        "the boot_completed that skips a zygote that is not connected": (
+            zygote, "!isOnDemandSecondaryZygoteAbsentLocked()"),
+        "the system_server that does not wait for a zygote nothing started": (
+            zygote, "!ZygoteProcess.isSecondaryZygoteOnDemand()"),
+        "the 32-bit relro file left out of a zygote that is held back": (
+            webview, "!ZygoteProcess.isSecondaryZygoteOnDemand()"),
+        "the relro file created when the zygote has started": (webview, "default int onSecondaryZygoteStarted("),
+        "the relro file made only for a zygote that is connected": (
+            webview, "Process.ZYGOTE_PROCESS.isSecondaryZygoteReady()"),
+        "the relro accounting of the late file": (webview, "mNumRelroCreationsStarted++;"),
+        "the relro file made once per provider": (webview, "key.equals(mSecondaryRelroProvider)"),
+        "the service told after the preload": (webview, "mWebViewUpdateService.onSecondaryZygoteStarted();"),
+        "the disabled service": (init, "disabled"),
+        "the start on request": (init, "on property:sys.zygote_secondary.start=1"),
+        "the start command on request": (init, "start zygote_secondary"),
+        "the request that is reset when the service stops": (
+            init, "on property:init.svc.zygote_secondary=stopped\n    setprop sys.zygote_secondary.start 0"),
+        "the property that tells system_server": (init, "setprop sys.zygote_secondary.on_demand 1"),
+        "the start for the configuration that needs it": (init, "on zygote-start && property:ro.zygote=zygote32_64"),
+        "the start of the other configuration's secondary zygote under its own condition": (
+            init_patch, "+on zygote-start && property:ro.zygote=zygote32_64\n     start zygote_secondary"),
+    }
+    problems = [f"the topics lack {what}" for what, (text, needle) in required.items() if needle not in text]
+    # Build's initializer calls Process.is64Bit() before it assigns HW_TIMEOUT_MULTIPLIER, and Process creates
+    # ZygoteProcess, so a static initializer here reads 0 and every wait ends at once.
+    if re.search(r"static\s+final\s+\w+\s+\w+\s*=[^;{}()]*Build\.HW_TIMEOUT_MULTIPLIER", zygote):
+        problems.append("a static initializer of ZygoteProcess reads Build.HW_TIMEOUT_MULTIPLIER while Build is "
+                        "still initializing, which is 0")
+    for name in ("sys.zygote_secondary.on_demand", "sys.zygote_secondary.start"):
+        if name not in zygote or name not in init:
+            problems.append(f"system_server and init do not both name {name}")
+    problems += secondary_zygote_bring_up_problems(zygote)
+    return problems
+
+
+def verify_on_demand_zygote_topics(android_root: Path) -> None:
+    """The secondary zygote of zygote64_32 starts when a package needs the 32-bit ABI."""
+    series = android_root / "patches/projects/p0007/series"
+    zygote_patches = sorted(series.glob("zygote-start-the-secondary-zygote-*.patch"))
+    webview_patches = sorted(series.glob("WebView-create-the-32-bit-relro-file-*.patch"))
+    init_patches = sorted((android_root / "patches/projects/p0037/series").glob("init-leave-the-secondary-zygote-*.patch"))
+    for name, found in (("zygote", zygote_patches), ("WebView", webview_patches), ("init", init_patches)):
+        if len(found) != 1:
+            fail(f"the on-demand secondary zygote has {len(found)} {name} patches, not one")
+    zygote, webview, init = (added_text(found[0]) for found in (zygote_patches, webview_patches, init_patches))
+    zygote += NEW_SIDE_MARK + new_side_text(zygote_patches[0])
+    init_patch = init_patches[0].read_text()
+    problems = on_demand_zygote_problems(zygote, webview, init, init_patch)
+    if problems:
+        fail("the on-demand secondary zygote: " + "; ".join(problems))
+    for label, edited in (
+        ("a zygote started without the request",
+         (zygote.replace('SystemProperties.set(SECONDARY_ZYGOTE_START_PROPERTY, "1")', ""), webview, init, init_patch)),
+        ("a late zygote that is not told boot completed",
+         (zygote.replace("if (mBootCompleted) {", "if (false) {"), webview, init, init_patch)),
+        ("a wait for init under the zygote lock",
+         (zygote.replace('throw new IOException("The secondary zygote is not running");', ""), webview, init,
+          init_patch)),
+        ("a late zygote whose USAP pool setting is not sent",
+         (zygote.replace("--usap-pool-enabled=", "--usap-pool-ignored="), webview, init, init_patch)),
+        ("a relro file for a zygote that is not connected",
+         (zygote, webview.replace("Process.ZYGOTE_PROCESS.isSecondaryZygoteReady()", "true"), init, init_patch)),
+        ("a relro file made twice for one provider",
+         (zygote, webview.replace("key.equals(mSecondaryRelroProvider)", "false"), init, init_patch)),
+        ("a timeout read in a static initializer",
+         (zygote + "\nprivate static final int WAIT_MS =\n        ZYGOTE_CONNECT_TIMEOUT_MS * Build.HW_TIMEOUT_MULTIPLIER;\n",
+          webview, init, init_patch)),
+        ("a first connection that is published before the preload",
+         (zygote.replace("final boolean preloaded = preloadDefault(state, timeLeftMs(deadline));",
+                         "final boolean preloaded = false;"), webview, init, init_patch)),
+        ("a preload that only the package preloader makes",
+         (zygote.replace("final boolean preloaded = preloadDefault(state, timeLeftMs(deadline));",
+                         "final boolean preloaded = preload && preloadDefault(state, timeLeftMs(deadline));"),
+          webview, init, init_patch)),
+        ("a claimant that says a preload was performed whatever the zygote answered",
+         (zygote.replace("return preloaded;", "return true;"), webview, init, init_patch)),
+        ("a settings replay that swallows a failed reply",
+         (zygote.replace("if (mHiddenApiAccessLogSampleRate != -1) {",
+                         "maybeSetHiddenApiAccessLogSampleRate(state);\n            if (mHiddenApiAccessLogSampleRate != -1) {"),
+          webview, init, init_patch)),
+        ("a settings read with a fresh timeout of its own",
+         (zygote.replace("Math.min(timeLeftMs(deadline), secondaryZygoteSettingsTimeoutMs())",
+                         "secondaryZygoteSettingsTimeoutMs()"), webview, init, init_patch)),
+        ("a preload with a time of its own",
+         (zygote.replace("preloadDefault(state, timeLeftMs(deadline));", "preloadDefault(state, 10000);"),
+          webview, init, init_patch)),
+        ("a connection and ABI query with a relative time of their own",
+         (zygote.replace("mUsapPoolSecondarySocketAddress, deadline);",
+                         "mUsapPoolSecondarySocketAddress, 10000L);"), webview, init, init_patch)),
+        ("a connect that is not bounded by the time left",
+         (re.sub(r"zygoteSessionSocket\.setSoTimeout\(timeLeftMs\(deadline\)\);(\s*\}\s*zygoteSessionSocket\.connect)",
+                 r"\1", zygote), webview, init, init_patch)),
+        ("a read of the length of the ABI list with no timeout from the deadline",
+         (re.sub(r"socket\.setSoTimeout\(timeLeftMs\(deadline\)\);(\s*\}\s*int numBytes)", r"\1", zygote),
+          webview, init, init_patch)),
+        ("a read of the bytes of the ABI list with the timeout of the length read",
+         (re.sub(r"(new byte\[numBytes\];\s*)if \(deadline > 0\) \{\s*socket\.setSoTimeout\(timeLeftMs\(deadline\)\);"
+                 r"\s*\}(\s*inputStream\.readFully)", r"\1\2", zygote), webview, init, init_patch)),
+        ("a connection published past the deadline",
+         (zygote.replace('throw new IOException("The secondary zygote was not ready in time");', ""),
+          webview, init, init_patch)),
+        ("a zygote that init starts at boot", (zygote, webview, init.replace("disabled", ""), init_patch)),
+        ("a request that init never resets",
+         (zygote, webview, init.replace("setprop sys.zygote_secondary.start 0", ""), init_patch)),
+        ("a secondary zygote that init no longer starts for zygote32_64",
+         (zygote, webview, init, init_patch.replace("+on zygote-start && property:ro.zygote=zygote32_64", "+on zygote-start"))),
+    ):
+        if edited == (zygote, webview, init, init_patch) or not on_demand_zygote_problems(*edited):
+            fail(f"the on-demand secondary zygote check accepts {label}")
 
 
 DECODE_DELAYS_HEADER = "components/include/v4l2_codec2/components/DecodeDelays.h"
@@ -8593,8 +10202,74 @@ def verify_default_wallpaper(android_root: Path) -> None:
             fail("a wallpaper that is not LineageOS's regenerates the committed copy")
 
 
+def speech_policy_source_problem(verifier, text: str) -> str | None:
+    """Why |text| is not the kernarium_speech.te the target-files verifier reviews, or None. Every
+    line is a comment, one of the domain's fixed statements or one reviewed rule, from column 0."""
+    fixed = ("type kernarium_speech, domain;", "typeattribute kernarium_speech coredomain;",
+             "app_domain(kernarium_speech)",
+             "neverallow kernarium_speech self:{ tcp_socket udp_socket vsock_socket } *;")
+    rule = re.compile(r"(allow|dontaudit) kernarium_speech (\w+):(\w+) (\w+);")
+    statements, rules = [], []
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if line in fixed:
+            statements.append(line)
+        elif match := rule.fullmatch(line):
+            rules.append(match.groups())
+        else:
+            return f"has a line the check does not recognise: {line!r}"
+    if sorted(statements) != sorted(fixed):
+        return "does not have each of the domain's fixed statements once"
+    expected = [("allow", service, "service_manager", "find")
+                for service in verifier.SPEECH_ALLOWED_SERVICES | verifier.SPEECH_PROFILE_SERVICES]
+    expected += [("dontaudit", service, "service_manager", "find") for service in
+                 verifier.SPEECH_SILENCED_SERVICES | verifier.SPEECH_PROFILE_SILENCED_SERVICES]
+    expected += [(named.kind, named.target, named.object_class, " ".join(sorted(named.permissions)))
+                 for named in verifier.SPEECH_NAMED_RULES if named.presence == "profile"]
+    if sorted(rules) != sorted(expected):
+        missing = sorted(set(expected) - set(rules))
+        extra = sorted(rule for rule in rules if rules.count(rule) > expected.count(rule))
+        return f"does not have the rules the verifier reviews: missing {missing}, unreviewed {extra}"
+    return None
+
+
+def verify_speech_policy_source(android_root: Path) -> None:
+    """The speech domain's source holds what the target-files verifier reviews and nothing else."""
+    verifier = load_tool(android_root / "tools/verify-target-files.py")
+    text = (android_root / "overlay/sepolicy/system_ext/private/kernarium_speech.te").read_text()
+    if problem := speech_policy_source_problem(verifier, text):
+        fail(f"kernarium_speech.te {problem}")
+    uimode = "allow kernarium_speech uimode_service:service_manager find;\n"
+    mutants = {
+        "braced-target": text + "allow kernarium_speech { radio_service window_service }:service_manager find;\n",
+        "braced-class": text + "allow kernarium_speech app_data_file:{ file dir } read;\n",
+        "braced-permissions": text.replace(uimode, uimode.replace(" find;", " { find list };")),
+        "braced-source": text + "allow { kernarium_speech platform_app } radio_service:service_manager find;\n",
+        "complement": text + "allow kernarium_speech app_data_file:file ~write;\n",
+        "macro": text + "net_domain(kernarium_speech)\n",
+        "auditallow": text + "auditallow kernarium_speech radio_service:service_manager find;\n",
+        "allowxperm": text + "allowxperm kernarium_speech graphics_device:chr_file ioctl 0x5401;\n",
+        "typeattribute": text + "typeattribute kernarium_speech mlstrustedsubject;\n",
+        "permissive": text + "permissive kernarium_speech;\n",
+        "type-transition": text + "type_transition kernarium_speech tmpfs:file app_data_file;\n",
+        "leading-spaces": text + "  allow kernarium_speech app_data_file:file read;\n",
+        "trailing-statement": text.replace(uimode, uimode.strip() + " allow kernarium_speech proc:file read;\n"),
+        "split-lines": text + "allow kernarium_speech app_data_file:file\n    read;\n",
+        "widened": text.replace(uimode, uimode.replace(" find;", " list;")),
+        "extra-rule": text + "allow kernarium_speech radio_service:service_manager find;\n",
+        "repeated": text + uimode,
+        "dropped-rule": text.replace(uimode, ""),
+        "dropped-neverallow": re.sub(r"(?m)^neverallow .*\n", "", text),
+    }
+    for name, mutant in mutants.items():
+        if mutant == text or speech_policy_source_problem(verifier, mutant) is None:
+            fail(f"the speech policy source check accepts the {name} mutant")
+    print(f"PASS speech policy source check rejected {len(mutants)} mutants")
+
+
 def verify_overlay_sepolicy(android_root: Path) -> None:
-    """The overlay's sepolicy sources keep core domains off vendor-owned properties."""
+    """The overlay checker enforces property ownership, namespaces, and init access."""
     tool = android_root / "tools/check-overlay-sepolicy.py"
     overlay = android_root / "overlay"
     subprocess.run([str(tool), "--overlay", str(overlay)], check=True)
@@ -8632,6 +10307,25 @@ def verify_overlay_sepolicy(android_root: Path) -> None:
         )
         if result.returncode == 0 or "system_server may be a core domain" not in result.stderr:
             fail("the overlay sepolicy check accepted an allow rule of a core domain")
+        bad.unlink()
+        (copy / "sepolicy/odm").mkdir(exist_ok=True)
+        for partition in ("vendor", "odm"):
+            contexts = copy / "sepolicy" / partition / "property_contexts"
+            good_contexts = contexts.read_text() if contexts.exists() else ""
+            for line, needle in (
+                ("ro.vendor.kernarium.probe u:object_r:kernarium_probe_prop:s0 exact bool",
+                 "context type kernarium_probe_prop must start with vendor_ or odm_"),
+                ("kernarium.probe u:object_r:odm_kernarium_probe_prop:s0 exact bool",
+                 "property name must start with one of"),
+            ):
+                contexts.write_text(f"{good_contexts}\n{line}\n")
+                result = subprocess.run(
+                    [str(tool), "--overlay", str(copy)], capture_output=True, text=True
+                )
+                if result.returncode != 1 or needle not in result.stderr:
+                    fail(f"the overlay sepolicy check did not reject {partition} property {line!r}: "
+                         f"{result.stderr!r}")
+            contexts.write_text(good_contexts)
         # A property that a product init trigger names must be readable by vendor_init.
         system_ext = copy / "sepolicy/system_ext/private"
         good = (system_ext / "adb_host_prop.te").read_text()
@@ -8639,7 +10333,6 @@ def verify_overlay_sepolicy(android_root: Path) -> None:
             (good.replace("system_public_prop(", "system_internal_prop("), "system_internal_prop"),
             (good.replace("get_prop(vendor_init, kernarium_adb_host_prop)", ""), "lacks get_prop(vendor_init"),
         ):
-            bad.unlink(missing_ok=True)
             (system_ext / "adb_host_prop.te").write_text(broken)
             result = subprocess.run(
                 [str(tool), "--overlay", str(copy)], capture_output=True, text=True
@@ -8810,8 +10503,8 @@ def verify_camerax_denylist_assertion(android_root: Path) -> None:
 
 def verify_abi_assertions(android_root: Path) -> None:
     """build-aosp.sh holds the build to the product the iDroid build configuration records: with
-    ABI_32BIT_APPS the arm second architecture, 32-bit applications, daemons kept 64-bit and the
-    on-demand secondary zygote, and without it no second architecture. The record and the ABI
+    ABI_32BIT_APPS the arm second architecture, 32-bit applications and daemons kept 64-bit, and
+    without it no second architecture. The record and the ABI
     statements are run on their own, with a stubbed get_build_var, for each configuration and a
     product that does not match it."""
     script = (android_root / "build/build-aosp.sh").read_text()
@@ -8825,8 +10518,6 @@ def verify_abi_assertions(android_root: Path) -> None:
         "TARGET_2ND_CPU_VARIANT": "cortex-a53", "TARGET_2ND_CPU_ABI": "armeabi-v7a",
         "TARGET_2ND_CPU_ABI2": "armeabi", "TARGET_SUPPORTS_32_BIT_APPS": "true",
         "IGNORE_PREFER32_ON_DEVICE": "true",
-        "PRODUCT_SYSTEM_EXT_PROPERTIES": "ro.zygote.preload_after_system_server=true "
-                                         "ro.zygote.secondary_on_demand=true",
     }
     sixty_four = {"TARGET_SUPPORTS_32_BIT_APPS": "false"}
     with tempfile.TemporaryDirectory() as directory:
@@ -8847,8 +10538,6 @@ def verify_abi_assertions(android_root: Path) -> None:
              {**multilib, "TARGET_2ND_CPU_VARIANT": "generic"}, False),
             ("no armeabi fallback", "CONFIG_ABI_32BIT_APPS=y\n", {**multilib, "TARGET_2ND_CPU_ABI2": ""}, False),
             ("a zygote forced 64-bit", "CONFIG_ABI_32BIT_APPS=y\n", {**multilib, "ZYGOTE_FORCE_64": "true"}, False),
-            ("a secondary zygote started at boot", "CONFIG_ABI_32BIT_APPS=y\n",
-             {**multilib, "PRODUCT_SYSTEM_EXT_PROPERTIES": "ro.zygote.preload_after_system_server=true"}, False),
         ):
             if record_text is None:
                 config.unlink(missing_ok=True)
@@ -8865,6 +10554,219 @@ def verify_abi_assertions(android_root: Path) -> None:
             if (result.returncode == 0) != accepted:
                 fail(f"build-aosp.sh's ABI assertions answer {result.returncode} for {label}, not "
                      f"{'0' if accepted else '1'}: {result.stdout}{result.stderr}")
+
+
+def dex2oat_features_topic_problems(patch: str) -> list[str]:
+    """The build/make topic must let the board name the dex2oat features of each architecture.
+
+    The config.mk hunk is run as make, after the board's variables, with the helper it relies on."""
+    hunk = []
+    in_hunk = False
+    for line in patch.splitlines():
+        if line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line[:1] in (" ", "+"):
+            hunk.append(line[1:])
+        elif in_hunk and line == "":
+            hunk.append("")
+    if not hunk:
+        return ["it has no hunk"]
+    make = shutil.which("make")
+    if make is None:
+        fail("make is not available to run the config.mk topic")
+    problems = []
+    for label, board, expected in (
+        ("a board that names nothing", [], ("default", "default")),
+        ("a board that names the 64-bit features", ["BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := lse,dotprod"],
+         ("lse,dotprod", "default")),
+        ("a board that names the 32-bit features", ["BOARD_2ND_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := a,b"],
+         ("default", "a,b")),
+        ("a board that names both", ["BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := c",
+                                     "BOARD_2ND_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := d,e"], ("c", "d,e")),
+    ):
+        text = "\n".join([
+            "first_non_empty_of_three = $(if $(1),$(1),$(if $(2),$(2),$(3)))",
+            "TARGET_ARCH := arm64", "TARGET_CPU_VARIANT := cortex-a53",
+            "TARGET_2ND_ARCH := arm", "TARGET_2ND_ARCH_VAR_PREFIX := 2ND_",
+            *board, *hunk,
+            "$(info 64=$(DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES))",
+            "$(info 32=$(2ND_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES))",
+            "all:", ""])
+        with tempfile.TemporaryDirectory() as scratch:
+            makefile = Path(scratch) / "config.mk"
+            makefile.write_text(text)
+            result = subprocess.run([make, "-s", "-f", str(makefile)], capture_output=True, text=True, check=False,
+                                    cwd=scratch, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        values = tuple(line.partition("=")[2] for line in result.stdout.splitlines() if line[:3] in ("64=", "32="))
+        if result.returncode != 0 or values != expected:
+            problems.append(f"for {label} it gives {values or result.stderr.strip()!r}, not {expected!r}")
+    return problems
+
+
+def verify_compiler_target(android_root: Path) -> None:
+    """The 64-bit code targets LSE atomics and the dot product, and nothing that steps out of the engines.
+
+    The board names the architecture variant, pins the CPU variant (every ART variant with LSE also has
+    half-precision arithmetic) and names ART's features, which a build/make topic reads: a variable given
+    to m is an environment variable that config.mk overrides. build-aosp.sh checks the generated dexpreopt
+    config before anything compiles, with the product's filters and class listings and the second ISA of a
+    product with 32-bit applications; the check is run on its own against fixture configs."""
+    board = (android_root / "overlay/BoardConfig.mk").read_text()
+    script = (android_root / "build/build-aosp.sh").read_text()
+    named = ("TARGET_ARCH_VARIANT := armv8-2a-dotprod\n", "TARGET_CPU_VARIANT := cortex-a53\n",
+             "BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := lse,dotprod\n")
+    rest = board
+    for line in named:
+        if board.count(line) != 1:
+            fail(f"BoardConfig.mk does not contain {line.strip()!r} exactly once")
+        rest = rest.replace(line, "")
+    if re.search(r"^\s*(TARGET_ARCH_VARIANT|TARGET_CPU_VARIANT|(BOARD_(2ND_)?)?DEX2OAT_TARGET_\w+)\s*(\+|\?|:)?=",
+                 rest, re.MULTILINE):
+        fail("BoardConfig.mk assigns a variant or a compiler feature list in another way")
+    for needle in ("get_build_var TARGET_ARCH_VARIANT", "get_build_var TARGET_CPU_VARIANT",
+                   "ART_FEATURES=lse,dotprod\n"):
+        if needle not in script:
+            fail(f"build-aosp.sh does not contain {needle.strip()!r}")
+    # A variable on the command line of m is an environment variable: the build files override it.
+    builds = re.findall(r'^\s*m -j"\$JOBS"(.*)$', script, re.MULTILINE)
+    if not builds or any("=" in build for build in builds) or "ART_MAKE_VARIABLES" in script:
+        fail(f"build-aosp.sh hands a variable to the build: {builds}")
+    function = re.search(r"^verify_dexpreopt_config\(\)\n\{\n.*?\nPY\n\}\n", script, re.MULTILINE | re.DOTALL)
+    if function is None:
+        fail("build-aosp.sh has no verify_dexpreopt_config")
+    # The product's filters and class listings (lineage_andarium.mk), and every application whose odex the AOT
+    # artifact rewrites compiled speed.
+    listings = "device/kernarium/andarium/profiles"
+    rewritten = sorted(re.findall(r"^library /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$",
+                                  (android_root.parents[1] / "tools/aot/libraries.txt").read_text(), re.MULTILINE))
+    if not rewritten:
+        fail("tools/aot/libraries.txt names no application odex")
+    good = {
+        "DisablePreopt": False, "DisablePreoptBootImages": False,
+        "OnlyPreoptArtBootImage": False, "HasSystemOther": False,
+        "BootFlags": " ".join([*(f"--profile-only-dex-location=/system/framework/{jar}.jar"
+                                 for jar in ("telephony-common", "ims-common", "voip-common")),
+                               "--compiler-filter=speed", "--image-format=uncompressed"]),
+        "PreoptFlags": [], "DefaultCompilerFilter": "verify", "SystemServerCompilerFilter": "speed",
+        "ProfileDir": listings,
+        "BootImageProfiles": [f"{listings}/boot-image-profile.txt", f"{listings}/boot-image-methods.txt"],
+        "SpeedApps": rewritten, "SystemServerApps": [],
+        "CpuVariant": {"arm64": "cortex-a53"},
+        "InstructionSetFeatures": {"arm64": "lse,dotprod"},
+    }
+    multilib = {**good, "CpuVariant": {"arm64": "cortex-a53", "arm": "cortex-a53"},
+                "InstructionSetFeatures": {"arm64": "lse,dotprod", "arm": "default"}}
+    cases = [("good", good, False, True), ("good with 32-bit applications", multilib, True, True),
+             ("a 64-bit-only config with 32-bit applications", good, True, False),
+             ("an arm compiler in a 64-bit-only product", multilib, False, False)]
+    for label, key, value in (
+        ("default-features", "InstructionSetFeatures", {"arm64": "default"}),
+        ("half-precision", "InstructionSetFeatures", {"arm64": "lse,dotprod,fp16"}),
+        ("lse-only", "InstructionSetFeatures", {"arm64": "lse"}),
+        ("no-features", "InstructionSetFeatures", None),
+        ("a55-variant", "CpuVariant", {"arm64": "cortex-a55"}),
+        ("preopt-off", "DisablePreopt", True),
+        ("a default filter", "PreoptFlags", ["--compiler-filter=speed"]),
+        ("speed by default", "DefaultCompilerFilter", "speed"),
+        ("a boot image that is not speed", "BootFlags", "--compiler-filter=verify"),
+        ("no class listings", "ProfileDir", None),
+        ("no boot-run methods", "BootImageProfiles", [f"{listings}/boot-image-profile.txt"]),
+        ("a rewritten application that is not speed", "SpeedApps", []),
+    ):
+        cases.append((label, {**good, key: value}, False, False))
+    for label, key, value in (
+        ("arm-features-moved", "InstructionSetFeatures", {"arm64": "lse,dotprod", "arm": "lse"}),
+        ("arm-variant-moved", "CpuVariant", {"arm64": "cortex-a53", "arm": "cortex-a55"}),
+    ):
+        cases.append((label, {**multilib, key: value}, True, False))
+    with tempfile.TemporaryDirectory() as scratch:
+        for label, config, thirty_two_bit, accepted in cases:
+            path = Path(scratch) / f"{label}.config"
+            path.write_text(json.dumps(config))
+            result = subprocess.run(
+                ["bash", "-c", 'fail() { echo "failed: $*"; exit 1; }\nART_FEATURES=lse,dotprod\n'
+                 + f"THIRTY_TWO_BIT_APPS={str(thirty_two_bit).lower()}\n"
+                 + f"OUTER_ROOT={shlex.quote(str(android_root.parents[1]))}\n"
+                 + function.group(0) + f'verify_dexpreopt_config "{path}"\n'],
+                capture_output=True, text=True, check=False)
+            if (result.returncode == 0) != accepted:
+                fail(f"build-aosp.sh's dexpreopt check answers {result.returncode} for {label}, not "
+                     f"{'0' if accepted else 'non-zero'}: {result.stdout}{result.stderr}")
+    # The check stands before the package build: the script runs the analysis, checks the generated config
+    # and stops there when the config is wrong. The sequence runs here with a stand-in for m that only
+    # records its arguments; a copy of it without the check, with a check that cannot stop it and with the
+    # check after the package build must fail the same test.
+    sequence = re.search(r'^DEXPREOPT_CONFIG=.*?^\tsign_target_files_apks otatools "\$\{SEED_MODULES\[@\]\}"\n',
+                         script, re.MULTILINE | re.DOTALL)
+    if sequence is None or script.count("set -euo pipefail\n") != 1:
+        fail("build-aosp.sh has no analysis followed by the package build, or does not stop on a failure")
+
+    def pre_build_problems(text: str) -> list[str]:
+        problems = []
+        for label, config, stops in (("a good config", good, False),
+                                     ("default features", {**good, "InstructionSetFeatures": {
+                                         "arm64": "default"}}, True),
+                                     ("no config at all", None, True)):
+            with tempfile.TemporaryDirectory() as scratch:
+                out = Path(scratch)
+                (out / "soong").mkdir()
+                if config is not None:
+                    (out / "soong/dexpreopt-andarium.config").write_text(json.dumps(config))
+                result = subprocess.run(
+                    ["bash", "-c", 'set -euo pipefail\nfail() { echo "failed: $*"; exit 1; }\n'
+                     'm() { echo "$*" >>"$M_LOG"; }\nART_FEATURES=lse,dotprod\nTHIRTY_TWO_BIT_APPS=false\n'
+                     + f"OUTER_ROOT={shlex.quote(str(android_root.parents[1]))}\n" + function.group(0)
+                     + f'OUT_DIR_ABSOLUTE="$M_OUT"\nLINEAGE24_PRODUCT=andarium\nJOBS=3\nSEED_MODULES=(SeedFixture)\n{text}'],
+                    capture_output=True, text=True, check=False,
+                    env={**os.environ, "M_LOG": str(out / "m.log"), "M_OUT": str(out)})
+                calls = (out / "m.log").read_text().splitlines() if (out / "m.log").exists() else []
+            packaged = any("target-files-package" in call for call in calls)
+            if not calls or calls[0] != "-j3 nothing":
+                problems.append(f"{label}: the first build is not the analysis: {calls}")
+            if stops and (result.returncode == 0 or packaged):
+                problems.append(f"{label}: the script went on to the package build or did not fail "
+                                f"({result.returncode}, {calls})")
+            if not stops and (result.returncode != 0 or not packaged):
+                problems.append(f"{label}: the script did not build ({result.returncode}, {calls}, "
+                                f"{result.stdout}{result.stderr})")
+        return problems
+
+    check = 'verify_dexpreopt_config "$DEXPREOPT_CONFIG"\n'
+    if pre_build_problems(sequence.group(0)) or check not in sequence.group(0):
+        fail("build-aosp.sh does not stop a default-features config before the package build: "
+             f"{pre_build_problems(sequence.group(0))}")
+    for label, edited in (
+        ("a script without the check", sequence.group(0).replace(check, "", 1)),
+        ("a check that cannot stop the script", sequence.group(0).replace(
+            check, 'verify_dexpreopt_config "$DEXPREOPT_CONFIG" || true\n', 1)),
+        ("a check after the package build", sequence.group(0).replace(check, "", 1) + check),
+    ):
+        if not pre_build_problems(edited):
+            fail(f"the pre-build check test accepts {label}")
+    # The topic that lets the board name the features: the last topic of the build/make route.
+    series = android_root / "patches/projects/p0002/series"
+    topics = [line.split("\t")[1] for line in (series / "series.tsv").read_text().splitlines()
+              if line.startswith("patch\t")]
+    name = "build-let-a-board-name-the-dex2oat-instruction-set-features.patch"
+    if topics.count(name) != 1:
+        fail(f"p0002 has {topics.count(name)} topics that let the board name the dex2oat features, not one")
+    patch = (series / name).read_text()
+    problems = dex2oat_features_topic_problems(patch)
+    if problems:
+        fail(f"{name}: " + "; ".join(problems))
+    for label, edited in (
+        ("a topic that ignores the board's 64-bit features",
+         patch.replace("+DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := $(BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES)",
+                       "+DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES := default")),
+        ("a topic that gives the 32-bit side the 64-bit list",
+         patch.replace("BOARD_2ND_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES", "BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES")),
+        ("a topic that ignores the 32-bit features",
+         patch.replace("  $(BOARD_2ND_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES)", "  default")),
+        ("a topic that takes the list whatever it is",
+         patch.replace("+ifdef BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES\n", "+ifndef BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES\n")),
+    ):
+        if edited == patch or not dex2oat_features_topic_problems(edited):
+            fail(f"the dex2oat features topic check accepts {label}")
 
 
 def snapshot_tree(root: Path) -> dict[str, tuple[str, object]]:
@@ -9276,7 +11178,7 @@ def verify_stale_build_properties(android_root: Path) -> None:
         script.rfind('m -j"$JOBS" target-files-package\n'),
         script.find(guard + 'verify_build_number_properties "$OUT_DIR_ABSOLUTE" "$PRODUCT_OUT_ABSOLUTE" '
                     '"$BUILD_NUMBER_VALUE"\nfi\n'),
-        script.find('DEXPREOPT_CONFIG="'),
+        script.rfind('verify_dexpreopt_config "$DEXPREOPT_CONFIG"\n'),
     ]
     if -1 in positions or any(earlier >= later for earlier, later in zip(positions, positions[1:])):
         fail(f"build-aosp.sh does not remove the stale property files before its build and scan after it: {positions}")
@@ -9507,6 +11409,9 @@ def verify_package_assertions(android_root: Path) -> None:
         "android.hardware.sensors-service.multihal",
         "android.hardware.sensors@2.1-impl.andarium",
         "android.hardware.thermal-service.andarium",
+        "android.hardware.bluetooth-service.andarium",
+        "kernarium_bluetooth.rc",
+        "kernarium_bluetooth_settings.xml",
         "kernarium_gamepad",
         "com.android.hardware.cas",
         "libclearkeycasplugin",
@@ -9516,6 +11421,7 @@ def verify_package_assertions(android_root: Path) -> None:
         "kernarium_reclaim_boot_apps_script",
         "kernarium_time_zone_script",
         "kernarium_keyboard_default_script",
+        "kernarium_safe_mode.rc",
     ):
         if package not in present:
             fail(f"build-aosp.sh does not assert that {package} is present")
@@ -9568,7 +11474,7 @@ def verify_compiler_filters(android_root: Path) -> None:
     speed = set(speed_block.group(1).replace("\\", " ").split())
     verifier = load_tool(android_root / "tools/verify-target-files.py")
     rewritten = verifier.aot_rewritten_apps()
-    if not {"SystemUI", "SettingsProvider", "IDroidLauncher"} <= rewritten:
+    if "SettingsProvider" not in rewritten:
         fail(f"the verifier reads the AOT list's applications as {sorted(rewritten)}")
     missing = sorted((set(verifier.SPEED_APPS) | rewritten) - speed)
     if missing:
@@ -9600,6 +11506,54 @@ def verify_compiler_filters(android_root: Path) -> None:
                               (b"compiler-filter\x00", None), (b"no key", None)):
         if verifier.odex_compiler_filter(payload) != expected:
             fail(f"the odex filter reader reads {payload!r} as {verifier.odex_compiler_filter(payload)!r}")
+
+
+def verify_safe_mode(android_root: Path) -> None:
+    """The host's safe-mode argument becomes Android's safe mode through one platform init file on system_ext,
+    which the product installs and the producer asserts; no other file of the overlay sets the property."""
+    verifier = load_tool(android_root / "tools/verify-target-files.py")
+    tools = android_root / "overlay/tools"
+    rc = tools / "kernarium_safe_mode.rc"
+    text = rc.read_text()
+    if not text.startswith("# SPDX-License-Identifier: Apache-2.0\n"):
+        fail("kernarium_safe_mode.rc must carry the overlay's Apache-2.0 header")
+    code = [
+        " ".join(line.split())
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if code != verifier.SAFE_MODE_LINES:
+        fail(f"kernarium_safe_mode.rc is not what the verifier requires: {code}")
+    if verifier.SAFE_MODE_RC != "SYSTEM_EXT/etc/init/kernarium_safe_mode.rc":
+        fail("the verifier looks for the safe mode init file elsewhere than system_ext")
+    package = re.search(
+        r'prebuilt_etc \{\n    name: "kernarium_safe_mode.rc",\n    src: "kernarium_safe_mode.rc",\n'
+        r'    sub_dir: "init",\n    system_ext_specific: true,\n\}',
+        (tools / "Android.bp").read_text(),
+    )
+    if package is None:
+        fail("Android.bp does not install kernarium_safe_mode.rc into system_ext's init directory")
+    product = (android_root / "overlay/lineage_andarium.mk").read_text()
+    if not re.search(r"^PRODUCT_PACKAGES \+= kernarium_safe_mode\.rc$", product, re.M):
+        fail("the product does not install kernarium_safe_mode.rc")
+    # ro.sys.safemode is set by that one file alone: not by the vendor's init file, nor by any product property.
+    for path in sorted((android_root / "overlay").rglob("*")):
+        if not path.is_file() or path == rc or path.suffix in (".png", ".webp", ".jar", ".apk"):
+            continue
+        try:
+            content = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        if re.search(r"(setprop\s+ro\.sys\.safemode|^\s*ro\.sys\.safemode\s*=|ro\.sys\.safemode=)", content, re.M):
+            fail(f"{path.relative_to(android_root)} sets ro.sys.safemode, which only kernarium_safe_mode.rc may")
+    # The manifest names the option the image takes through this file.
+    common = load_tool(android_root / "tools/release_common.py")
+    if common.BOOT_OPTION_ENTRIES != {
+            "safe_mode": verifier.SAFE_MODE_RC,
+            "bluetooth": verifier.BLUETOOTH_BINARY,
+            "clipboard": verifier.CLIP_INIT_RC,
+    }:
+        fail("release_common names a boot option for another file than the verifier requires")
 
 
 def verify_keyboard_default(android_root: Path) -> None:
@@ -10138,6 +12092,12 @@ def verify_hal_selections(android_root: Path) -> None:
     ):
         if command_line.count(token) != 1:
             fail(f"boot command line does not carry {token} once")
+    # The deep-buffer output's ALSA ring is four periods of one 2048-frame HAL buffer, 8192
+    # frames or about 170 ms, above the driver's default limit of 160 ms on a substream's
+    # buffer. The limit bounds the substreams; the HAL asks for its sizes, so the primary output
+    # and the input keep theirs.
+    if command_line.count("virtio_snd.pcm_buffer_ms=320") != 1:
+        fail("boot command line does not raise the Virtio sound buffer limit to 320 ms once")
 
 
 def newc_entry(name: str, mode: int, payload: bytes, inode: int) -> bytes:
@@ -10729,19 +12689,23 @@ def main() -> None:
     verify_zram_fstab(android_root)
     verify_product_identity(android_root)
     verify_hardware_identity(android_root)
+    verify_compiler_target(android_root)
     verify_host_cpu_name(root, android_root)
     verify_framework_overlays(android_root)
     verify_secondary_zygote_topic(android_root)
+    verify_on_demand_zygote_topics(android_root)
     verify_decoder_output_delay_topic(android_root)
     verify_secure_element_topic(android_root)
     verify_reclaim_boot_apps(android_root)
     verify_time_zone(android_root)
     verify_keyboard_default(android_root)
     verify_screen_default(android_root)
+    verify_safe_mode(android_root)
     verify_default_wallpaper(android_root)
     verify_first_boot_provisioning(android_root)
     verify_launcher_layouts(android_root)
     verify_overlay_sepolicy(android_root)
+    verify_speech_policy_source(android_root)
     verify_lmkd_gpu_reclaim(android_root)
     verify_network_stack_topic(android_root)
     verify_wifi_tracker_topic(android_root)

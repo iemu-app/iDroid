@@ -25,6 +25,20 @@ math(EXPR _uml_aot_kernel_stack_bytes "4096 << ${CMAKE_MATCH_1}")
 set_property(GLOBAL PROPERTY UML_AOT_KERNEL_STACK_BYTES
     ${_uml_aot_kernel_stack_bytes})
 
+# How many units the diagnostics report keeps counters for: the number in the
+# header that sizes the tables, so that the check below cannot differ from them.
+set(_uml_aot_diagnostics_header
+    ${CMAKE_CURRENT_SOURCE_DIR}/aot_diagnostics.hpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${_uml_aot_diagnostics_header})
+file(STRINGS ${_uml_aot_diagnostics_header} _uml_aot_library_slots_line
+    REGEX "^inline constexpr std::size_t library_slots = [0-9]+")
+if(NOT _uml_aot_library_slots_line MATCHES "= ([0-9]+)")
+    message(FATAL_ERROR
+        "${_uml_aot_diagnostics_header} sets no library_slots")
+endif()
+set(_uml_aot_library_slots ${CMAKE_MATCH_1})
+
 set(_uml_aot_dir ${CMAKE_CURRENT_BINARY_DIR})
 set(_uml_aot_tools ${PROJECT_SOURCE_DIR}/tools/aot)
 set(_uml_aot_image_dir ${_uml_aot_dir}/image)
@@ -76,17 +90,21 @@ set(_uml_aot_tool_sources
     ${_uml_aot_tools}/a64decode.py
     ${_uml_aot_tools}/asm.py
     ${_uml_aot_tools}/coverage.py
-    ${_uml_aot_tools}/crossing.py
-    ${_uml_aot_tools}/crossing.txt
     ${_uml_aot_tools}/elf64.py
     ${_uml_aot_tools}/rewrite.py
     ${_uml_aot_coverage_lists})
 
+set(_uml_aot_guest_release "${UML_AOT_GUEST_RELEASE}")
+set(_uml_aot_guest_image_dir "${_uml_aot_dir}/guest-image")
 if(UML_AOT_SOURCE STREQUAL "image")
-    if(NOT IS_DIRECTORY "${UML_AOT_IMAGE}" OR
-       NOT EXISTS "${UML_AOT_IMAGE}/release-manifest.json")
+    set(_uml_aot_guest_release "${UML_AOT_IMAGE}")
+    set(_uml_aot_guest_image_dir "${_uml_aot_image_dir}")
+endif()
+if(_uml_aot_guest_release)
+    if(NOT IS_DIRECTORY "${_uml_aot_guest_release}" OR
+       NOT EXISTS "${_uml_aot_guest_release}/release-manifest.json")
         message(FATAL_ERROR
-            "UML_AOT_IMAGE must name an accepted Android release directory")
+            "The AOT guest release must name an accepted Android release directory")
     endif()
     if(NOT UML_AOT_FSCK_EROFS OR NOT EXISTS "${UML_AOT_FSCK_EROFS}")
         message(FATAL_ERROR
@@ -104,6 +122,25 @@ if(UML_AOT_SOURCE STREQUAL "image")
             "with libzstd, such as the one the Android build produces "
             "(tools/aot/README.md, \"Tools\").")
     endif()
+    set(_uml_aot_extract ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/extract_image.py
+        --release "${_uml_aot_guest_release}" --fsck-erofs "${UML_AOT_FSCK_EROFS}")
+    set(_uml_aot_extract_inputs ${_uml_aot_tools}/extract_image.py
+        "${_uml_aot_guest_release}/release-manifest.json"
+        "${_uml_aot_guest_release}/guest/partition-layout.json")
+    set(_uml_aot_guest_stamp "${_uml_aot_guest_image_dir}/identity.json")
+    add_custom_command(
+        OUTPUT "${_uml_aot_guest_stamp}"
+        COMMAND ${_uml_aot_extract} --out "${_uml_aot_guest_image_dir}"
+        DEPENDS ${_uml_aot_extract_inputs} "${UML_AOT_FSCK_EROFS}"
+        COMMENT "Unpacking the Android system partition for AOT"
+        VERBATIM)
+    add_custom_target(uml_aot_guest_image DEPENDS "${_uml_aot_guest_stamp}")
+    uml_declare_architecture_target(uml_aot_guest_image cpu shared)
+    set_property(GLOBAL PROPERTY UML_AOT_GUEST_ROOT "${_uml_aot_guest_image_dir}/root")
+    set_property(GLOBAL PROPERTY UML_AOT_GUEST_RELEASE_DIR "${_uml_aot_guest_release}")
+endif()
+
+if(UML_AOT_SOURCE STREQUAL "image")
     if(NOT UML_AOT_LIBRARIES)
         message(FATAL_ERROR "UML_AOT_LIBRARIES is empty")
     endif()
@@ -144,19 +181,7 @@ if(UML_AOT_SOURCE STREQUAL "image")
         list(APPEND _uml_aot_library_args --partial "${_library}")
     endforeach()
 
-    # Unpack the release's system partition (a Zstandard EROFS image) once.
-    set(_uml_aot_extract ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/extract_image.py
-        --release "${UML_AOT_IMAGE}" --fsck-erofs "${UML_AOT_FSCK_EROFS}")
-    set(_uml_aot_extract_inputs ${_uml_aot_tools}/extract_image.py
-        "${UML_AOT_IMAGE}/release-manifest.json"
-        "${UML_AOT_IMAGE}/guest/partition-layout.json")
-    add_custom_command(
-        OUTPUT ${_uml_aot_image_dir}/identity.json
-        COMMAND ${_uml_aot_extract} --out ${_uml_aot_image_dir}
-        DEPENDS ${_uml_aot_extract_inputs}
-        COMMENT "Unpacking the accepted release's system partition for AOT"
-        VERBATIM)
-    set(_uml_aot_trees ${_uml_aot_image_dir}/identity.json)
+    set(_uml_aot_trees "${_uml_aot_guest_stamp}")
     set(_uml_aot_mount_args)
 
     # A library outside the system partition comes from its own partition (a
@@ -230,24 +255,37 @@ if(UML_AOT_SOURCE STREQUAL "image")
         endif()
         set(_uml_aot_fixture ${_uml_aot_dir}/fixture/libaotfixture.so)
         set(_uml_aot_oat_fixture ${_uml_aot_dir}/fixture/boot-fixture.oat)
-        set(_uml_aot_fixture_crossing ${_uml_aot_dir}/fixture/crossing.txt)
         add_custom_command(
             OUTPUT ${_uml_aot_fixture} ${_uml_aot_oat_fixture}
-                ${_uml_aot_fixture_crossing}
             COMMAND ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/fixture.py
                 --out ${_uml_aot_fixture} --oat-out ${_uml_aot_oat_fixture}
-                --crossing-out ${_uml_aot_fixture_crossing}
             DEPENDS ${_uml_aot_tools}/fixture.py
             COMMENT "Generating the AOT test libraries"
             VERBATIM)
-        # The release's crossing sites and the fixture's own.
         list(APPEND _uml_aot_generated_args
             --generated "/aot-test/libaotfixture.so=${_uml_aot_fixture}"
-            --generated "/aot-test/boot-fixture.oat=${_uml_aot_oat_fixture}"
-            --crossing ${_uml_aot_tools}/crossing.txt
-            --crossing ${_uml_aot_fixture_crossing})
+            --i8mm-dispatched "/aot-test/libaotfixture.so"
+            --generated "/aot-test/boot-fixture.oat=${_uml_aot_oat_fixture}")
         list(APPEND _uml_aot_generated_files ${_uml_aot_fixture}
-            ${_uml_aot_oat_fixture} ${_uml_aot_fixture_crossing})
+            ${_uml_aot_oat_fixture})
+        # The report's per-library tables hold library_slots units: the
+        # libraries named and the two fixtures are known now (the boot images
+        # a pattern matches only once the rewriter has run), and the units
+        # written are counted after it.
+        list(LENGTH UML_AOT_LIBRARIES _uml_aot_named_libraries)
+        list(LENGTH UML_AOT_PARTIAL _uml_aot_named_partial)
+        math(EXPR _uml_aot_named_libraries
+            "${_uml_aot_named_libraries} + ${_uml_aot_named_partial}")
+        math(EXPR _uml_aot_named_units "${_uml_aot_named_libraries} + 2")
+        if(_uml_aot_named_units GREATER _uml_aot_library_slots)
+            message(FATAL_ERROR
+                "UML_AOT_LIBRARIES and UML_AOT_PARTIAL name "
+                "${_uml_aot_named_libraries} libraries and the build adds two "
+                "fixtures, more than the "
+                "${_uml_aot_library_slots} units the diagnostics report keeps "
+                "counters for: raise library_slots in "
+                "${_uml_aot_diagnostics_header}")
+        endif()
     endif()
 
 
@@ -264,6 +302,7 @@ if(UML_AOT_SOURCE STREQUAL "image")
         OUTPUT ${_uml_aot_blob} ${_uml_aot_manifest}
             ${_uml_aot_dir}/functions.txt ${_uml_aot_dir}/libraries.txt
             ${_uml_aot_dir}/steps.txt ${_uml_aot_dir}/sites.txt
+            ${_uml_aot_dir}/i8mm_sites.txt ${_uml_aot_dir}/i8mm_excluded.txt
             ${_uml_aot_dir}/licences.json
         COMMAND ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/rewrite.py
             --root ${_uml_aot_image_dir}/root
@@ -297,6 +336,9 @@ else()
         list(APPEND _uml_aot_verify_args
             --accepted "${UML_AOT_ARTIFACT_ACCEPTED}")
     endif()
+    if(UML_AOT_GUEST_RELEASE)
+        list(APPEND _uml_aot_verify_args --release "${UML_AOT_GUEST_RELEASE}")
+    endif()
     set(_uml_aot_verify
         ${Python3_EXECUTABLE} -B ${_uml_aot_tools}/release_artifact.py verify
         ${_uml_aot_verify_args})
@@ -305,7 +347,7 @@ else()
         OUTPUT ${_uml_aot_artifact_stamp}
         COMMAND ${_uml_aot_verify}
         COMMAND ${CMAKE_COMMAND} -E touch ${_uml_aot_artifact_stamp}
-        DEPENDS "${_uml_aot_blob}" "${_uml_aot_artifact_json}"
+        DEPENDS ${_uml_aot_extract_inputs} "${_uml_aot_blob}" "${_uml_aot_artifact_json}"
             "${_uml_aot_manifest}" "${UML_AOT_ARTIFACT_DIR}/licences.json"
             ${_uml_aot_tool_sources} ${_uml_aot_tools}/release_artifact.py
             ${_uml_aot_tools}/libraries.txt ${_uml_aot_tools}/extract_image.py
@@ -316,11 +358,11 @@ else()
         VERBATIM)
     add_custom_target(uml_aot_artifact_verified DEPENDS
         ${_uml_aot_artifact_stamp})
-    uml_declare_architecture_target(uml_aot_artifact_verified cpu gadget)
+    uml_declare_architecture_target(uml_aot_artifact_verified cpu shared)
 endif()
 
 add_library(uml_arm64_aot_framework SHARED aot_blob.S)
-uml_declare_architecture_target(uml_arm64_aot_framework cpu gadget)
+uml_declare_architecture_target(uml_arm64_aot_framework cpu shared)
 set_source_files_properties(aot_blob.S PROPERTIES
     COMPILE_DEFINITIONS "AOT_BLOB=\"${_uml_aot_blob}\""
     OBJECT_DEPENDS ${_uml_aot_blob})
@@ -335,6 +377,28 @@ if(UML_AOT_SOURCE STREQUAL "image")
         ${_uml_aot_dir}/libraries.txt ${_uml_aot_dir}/steps.txt
         ${_uml_aot_dir}/sites.txt
         PROPERTIES GENERATED TRUE HEADER_FILE_ONLY TRUE)
+    if(UML_AOT_DIAGNOSTICS)
+        # Nothing links the framework of a diagnostics build before the units
+        # the rewriter wrote are known to fit the report's tables.
+        set(_uml_aot_slots_stamp ${_uml_aot_dir}/library-slots-checked.stamp)
+        add_custom_command(
+            OUTPUT ${_uml_aot_slots_stamp}
+            COMMAND ${CMAKE_COMMAND}
+                -DLIBRARIES=${_uml_aot_dir}/libraries.txt
+                -DSLOTS=${_uml_aot_library_slots}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/check_library_slots.cmake
+            COMMAND ${CMAKE_COMMAND} -E touch ${_uml_aot_slots_stamp}
+            DEPENDS ${_uml_aot_dir}/libraries.txt
+                ${CMAKE_CURRENT_SOURCE_DIR}/check_library_slots.cmake
+                ${_uml_aot_diagnostics_header}
+            COMMENT "Checking the AOT units against the diagnostics tables"
+            VERBATIM)
+        add_custom_target(uml_aot_library_slots_checked
+            DEPENDS ${_uml_aot_slots_stamp})
+        uml_declare_architecture_target(uml_aot_library_slots_checked cpu
+            shared)
+        add_dependencies(uml_arm64_aot_framework uml_aot_library_slots_checked)
+    endif()
 else()
     add_dependencies(uml_arm64_aot_framework uml_aot_artifact_verified)
 endif()
@@ -358,6 +422,7 @@ set_property(GLOBAL PROPERTY UML_AOT_FRAMEWORK_TARGET
 set_property(GLOBAL PROPERTY UML_AOT_MANIFEST "${_uml_aot_manifest}")
 set_property(GLOBAL PROPERTY UML_AOT_SOURCE "${UML_AOT_SOURCE}")
 set_property(GLOBAL PROPERTY UML_AOT_RELEASE_ID "${_uml_aot_release_id}")
+set_property(GLOBAL PROPERTY UML_AOT_ARTIFACT_DIR "${UML_AOT_ARTIFACT_DIR}")
 if(UML_AOT_SOURCE STREQUAL "image")
     # What the tests that read the generated tables and the unpacked image
     # need; an artifact carries none of it.
@@ -369,17 +434,20 @@ if(UML_AOT_SOURCE STREQUAL "image")
         "${_uml_aot_dir}/libraries.txt")
     set_property(GLOBAL PROPERTY UML_AOT_SITES "${_uml_aot_dir}/sites.txt")
     set_property(GLOBAL PROPERTY UML_AOT_STEPS "${_uml_aot_dir}/steps.txt")
+    set_property(GLOBAL PROPERTY UML_AOT_I8MM_SITES "${_uml_aot_dir}/i8mm_sites.txt")
+    set_property(GLOBAL PROPERTY UML_AOT_I8MM_EXCLUDED "${_uml_aot_dir}/i8mm_excluded.txt")
     set_property(GLOBAL PROPERTY UML_AOT_BOOT_CODE "${UML_AOT_BOOT_CODE}")
 endif()
 
-# The part the gadget executor links: the binder and the entry call. The
-# product target is compiled with no counter, report or test switch in any
-# configuration. A diagnostics build links a second compilation of the same
-# source with them instead (UML_AOT_RUNTIME_TARGET names the one a composition
-# links); tests that exercise the switches use only that one.
+# The part an arm64 executor links: the binder and the entry call. Every AOT
+# target is shared CPU code, which either engine kind may link and which links
+# no engine. The product target is compiled with no counter, report or test
+# switch in any configuration. A diagnostics build links a second compilation
+# of the same source with them instead (UML_AOT_RUNTIME_TARGET names the one a
+# composition links); tests that exercise the switches use only that one.
 function(_uml_aot_add_runtime TARGET DIAGNOSTICS)
-    add_library(${TARGET} OBJECT aot_runtime.cpp)
-    uml_declare_architecture_target(${TARGET} cpu gadget)
+    add_library(${TARGET} OBJECT aot_runtime.cpp aot_cross_access.cpp)
+    uml_declare_architecture_target(${TARGET} cpu shared)
     target_link_libraries(${TARGET}
         PUBLIC uml_arm64_aot_framework
         PRIVATE UML::BridgeAbi UML::CpuContract UML::MemoryContract)
@@ -390,7 +458,7 @@ function(_uml_aot_add_runtime TARGET DIAGNOSTICS)
         UML_MEMORY_COUNT_AUDIT=${DIAGNOSTICS}
         UML_AOT_KERNEL_STACK_BYTES=${_uml_aot_kernel_stack_bytes}
         UML_AOT_INSTANCE_CAPACITY=${UML_AOT_INSTANCE_CAPACITY}
-        UML_AOT_SHARED_VERDICTS=$<BOOL:${UML_AOT_SHARED_VERDICTS}>)
+        UML_AOT_PAGE_STATE_RING=${UML_AOT_PAGE_STATE_RING})
 endfunction()
 
 _uml_aot_add_runtime(uml_arm64_aot_runtime 0)

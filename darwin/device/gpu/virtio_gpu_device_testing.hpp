@@ -3,6 +3,7 @@
 
 #include "context_memory_ledger.hpp"
 #include "display.hpp"
+#include "held_spool_limits.hpp"
 #include "protocol.hpp"
 #include "virgl_renderer.hpp"
 
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -33,6 +35,18 @@ public:
     /* The rate of the mode the device stated
      * (Display::noteModeRefreshRate). */
     virtual void noteModeRefreshRate(std::uint32_t) noexcept {}
+    /* What the display tells its guest it can show
+     * (Display::colourOptions): the sRGB display unless a test says so. */
+    [[nodiscard]] virtual DisplayColourOptions colourOptions() const noexcept
+    {
+        return {};
+    }
+    /* One line of the device's log, which a test overrides to read it. */
+    virtual void log(std::string_view line) noexcept
+    {
+        std::fwrite(line.data(), 1, line.size(), stderr);
+        std::fputc('\n', stderr);
+    }
     [[nodiscard]] virtual bool guestScanoutChanged(
         std::uint32_t width,
         std::uint32_t height) noexcept = 0;
@@ -93,7 +107,8 @@ public:
         std::uint32_t destinationX,
         std::uint32_t destinationY,
         std::uint32_t width,
-        std::uint32_t height) = 0;
+        std::uint32_t height,
+        const FrameDescription& description) = 0;
     /* A display keeps the layers of the CPU frame it shows next; a fake that
      * records them overrides this. */
     virtual void setCpuFrameLayers(const std::vector<DisplayLayer>&) noexcept
@@ -102,8 +117,8 @@ public:
 
     [[nodiscard]] virtual VirglRenderer::Capset capset(
         std::uint32_t capsetId) const = 0;
-    /* A renderer without a Vulkan driver, as the iOS Simulator's, offers no
-     * Venus capset. */
+    /* A test can withdraw the Venus capset to cover the device's refusal of
+     * a capset it does not offer. */
     [[nodiscard]] virtual bool offersVenus() const noexcept { return true; }
     [[nodiscard]] virtual int createContext(
         std::uint32_t contextId,
@@ -147,6 +162,14 @@ public:
         std::uint32_t layerStride,
         const VirglRenderer::Box& box,
         std::uint64_t offset) noexcept = 0;
+    [[nodiscard]] virtual int transferResourceFromBytes(
+        std::uint32_t resourceId,
+        std::uint32_t contextId,
+        std::uint32_t level,
+        std::uint32_t stride,
+        std::uint32_t layerStride,
+        const VirglRenderer::Box& box,
+        std::span<const std::uint8_t> bytes) noexcept = 0;
     [[nodiscard]] virtual int readResourceRectangle(
         std::uint32_t resourceId,
         std::span<std::uint8_t> destination,
@@ -199,6 +222,16 @@ public:
         std::uint32_t contextId,
         std::uint32_t resourceId) noexcept = 0;
     virtual void resetFenceState() noexcept = 0;
+    /* The bounds of a held gate's spool (held_spool_limits.hpp); a test that
+     * fills it lowers them. */
+    [[nodiscard]] virtual std::size_t heldSpoolEntries() const noexcept
+    {
+        return heldSpoolMaximumEntries;
+    }
+    [[nodiscard]] virtual std::size_t heldSpoolBytes() const noexcept
+    {
+        return heldSpoolMaximumBytes;
+    }
     /* The server armed its fence poll timer to fire after `microseconds`:
      * what a test counts to know the arms, which the kernel does not show. */
     virtual void fenceTimerArmed(std::intptr_t) noexcept {}

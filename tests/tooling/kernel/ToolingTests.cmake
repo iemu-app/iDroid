@@ -92,6 +92,13 @@ uml_add_tooling_test(
     TIMEOUT 120)
 
 uml_add_tooling_test(
+    NAME kernel-darwin-userspace-generation
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_userspace_generation.py
+    LABELS kernel
+    TIMEOUT 120)
+
+uml_add_tooling_test(
     NAME kernel-darwin-ubd-hold
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_ubd_hold.py
@@ -119,12 +126,6 @@ uml_add_tooling_test(
     LABELS kernel
     TIMEOUT 120)
 
-uml_add_tooling_test(
-    NAME kernel-darwin-userspace-generation
-    COMMAND ${Python3_EXECUTABLE} -B
-        ${PROJECT_SOURCE_DIR}/tests/tooling/kernel/test_darwin_userspace_generation.py
-    LABELS kernel
-    TIMEOUT 120)
 set_tests_properties(
     kernel-darwin-irq-edge
     kernel-darwin-ipi-drain

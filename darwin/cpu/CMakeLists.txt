@@ -20,7 +20,9 @@ add_subdirectory(arm64/aarch32)
 set(UML_AOT_IMAGE "" CACHE PATH
     "An accepted Android release directory to generate the AOT framework from; empty builds without AOT")
 set(UML_AOT_FSCK_EROFS "" CACHE FILEPATH
-    "An fsck.erofs that decodes Zstandard, used to unpack UML_AOT_IMAGE")
+    "An fsck.erofs that decodes Zstandard, used to unpack an AOT release")
+set(UML_AOT_GUEST_RELEASE "" CACHE PATH
+    "The release the AOT guest tests boot and link against when wrapping an artifact")
 # What the rewriter translates is tools/aot/libraries.txt, which the release
 # artifact tool reads too. A build that names UML_AOT_LIBRARIES or
 # UML_AOT_BOOT_CODE measures another set; an empty UML_AOT_BOOT_CODE leaves
@@ -60,6 +62,20 @@ if(NOT DEFINED UML_AOT_BOOT_CODE)
 endif()
 option(UML_AOT_DIAGNOSTICS
     "Compose the AOT runtime variant with its counters, report and test switches (never for a product)" OFF)
+# The JIT executor's phone measurement counters and their reporter
+# (arm64/jit/jit_measurement.hpp). Not the test diagnostics: it carries no test
+# hook. scripts/check-no-aot-diagnostics.py refuses a binary that holds it
+# unless the packaging says it is a measurement build.
+option(UML_JIT_MEASUREMENT
+    "Compile the JIT executor's measurement counters and their reporter, for a phone measurement build (never for a product)" OFF)
+# Such a build of the arm64 guest also runs code in every page of the region a
+# debugger prepared, not the first and the last alone (jit_memory). The x86-64
+# runtime shares that memory's owner and keeps the two-page check.
+if(UML_JIT_MEASUREMENT AND UML_IOS_DEBUGGER_JIT AND
+   NOT UML_X86_64_USERSPACE_ONLY)
+    target_compile_definitions(uml_cpu_executable_memory PRIVATE
+        UML_JIT_MEASUREMENT=1)
+endif()
 set(UML_AOT_INSTANCE_CAPACITY 2048 CACHE STRING
     "How many library instances each executor thread's AOT binder holds before it replaces the oldest")
 if(NOT UML_AOT_INSTANCE_CAPACITY MATCHES "^[0-9]+$" OR
@@ -67,8 +83,19 @@ if(NOT UML_AOT_INSTANCE_CAPACITY MATCHES "^[0-9]+$" OR
     message(FATAL_ERROR
         "UML_AOT_INSTANCE_CAPACITY must be an integer from 1 to 16384")
 endif()
-option(UML_AOT_SHARED_VERDICTS
-    "Let address spaces share what they verified about a page the kernel declares immutable; OFF hashes every page in every address space (a measurement variant)" ON)
+set(UML_AOT_PAGE_STATE_RING 1048576 CACHE STRING
+    "How many bytes of page states (one per text page) each executor thread's AOT binder keeps for all its instances together; the cache budget of a JIT run is charged for it")
+if(NOT UML_AOT_PAGE_STATE_RING MATCHES "^[0-9]+$" OR
+   UML_AOT_PAGE_STATE_RING LESS 16384 OR
+   UML_AOT_PAGE_STATE_RING GREATER 67108864)
+    message(FATAL_ERROR
+        "UML_AOT_PAGE_STATE_RING must be a number of bytes from 16384 to 67108864")
+endif()
+math(EXPR _uml_aot_ring_remainder "${UML_AOT_PAGE_STATE_RING} % 16384")
+if(NOT _uml_aot_ring_remainder EQUAL 0)
+    message(FATAL_ERROR
+        "UML_AOT_PAGE_STATE_RING must be a multiple of the host page, 16384")
+endif()
 option(UML_AOT_COUNT_RETIRED
     "With UML_AOT_DIAGNOSTICS, rewrite the libraries to count each instruction an entry runs (the blob then differs from the product's)" OFF)
 # Which blob the component carries (UML_AOT_SOURCE): the one a release
@@ -109,14 +136,17 @@ elseif(UML_AOT_IMAGE OR UML_AOT_ARTIFACT)
         set(UML_AOT_SOURCE artifact)
         set(UML_AOT_ARTIFACT_DIR "${UML_AOT_ARTIFACT}")
     endif()
-elseif(UML_TARGET_MACOS OR UML_KERNEL_PRODUCT STREQUAL "android-17")
+elseif((UML_TARGET_MACOS AND
+        (UML_BUILD_KERNEL_RUNNER OR UML_BUILD_UNIT_TESTS OR UML_AOT_MODE STREQUAL "ON")) OR
+       UML_KERNEL_PRODUCT STREQUAL "android-17")
     # The accepted artifact: the descriptor names the release it was built
     # from, and it is installed beside the accepted release. An iOS runtime
     # of the Linux product has no Android library to rewrite and takes none.
     # An iOS device runtime, the one an archive of Andarium's Release
     # configuration embeds, takes it only when the descriptor says so
     # (LINEAGE24_ACCEPTED_AOT_ARCHIVES); macOS and the Simulator take every
-    # accepted artifact (cmake/UmlAotArchives.cmake).
+    # accepted artifact (cmake/UmlAotArchives.cmake). The neutral macOS
+    # static package has no kernel entry and no AOT framework to embed.
     include(UmlAotArchives)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/android/lineage-24/metadata/accepted-aot.env"
@@ -130,6 +160,9 @@ if(UML_AOT_MODE STREQUAL "ON" AND NOT UML_AOT_SOURCE)
         "UML_AOT_MODE=ON needs an AOT artifact (UML_AOT_ARTIFACT, or the "
         "accepted one installed below .build/android/aot), or UML_AOT_IMAGE, "
         "and a macOS product")
+endif()
+if(UML_AOT_GUEST_RELEASE AND (NOT UML_AOT_SOURCE STREQUAL "artifact" OR UML_AOT_IMAGE))
+    message(FATAL_ERROR "UML_AOT_GUEST_RELEASE requires an AOT artifact; UML_AOT_IMAGE supplies its own guest release")
 endif()
 if(UML_AOT_SOURCE STREQUAL "artifact")
     if(UML_AOT_DIAGNOSTICS)
@@ -148,6 +181,9 @@ if(UML_AOT_SOURCE STREQUAL "artifact")
     if(UML_AOT_ARTIFACT_ACCEPTED)
         list(APPEND _uml_aot_verify_command
             --accepted "${UML_AOT_ARTIFACT_ACCEPTED}")
+    endif()
+    if(UML_AOT_GUEST_RELEASE)
+        list(APPEND _uml_aot_verify_command --release "${UML_AOT_GUEST_RELEASE}")
     endif()
     execute_process(COMMAND ${_uml_aot_verify_command}
         RESULT_VARIABLE _uml_aot_verify_status
@@ -416,6 +452,10 @@ _uml_add_cpu_objects(uml_arm64_gadgets gadget
 target_link_libraries(uml_arm64_gadgets PUBLIC uml_arm64_execution_helpers
     uml_arm64_aarch32_decoder uml_arm64_aarch32_semantics
     UML::GadgetHistogramConfiguration)
+# The sampler attributes samples in the AOT blob only when the component is
+# built; without it the blob range is empty.
+set_source_files_properties(arm64/gadgets/guest_sampler.cpp PROPERTIES
+    COMPILE_DEFINITIONS "UML_AOT=$<BOOL:${UML_AOT}>")
 
 # Every image that carries uml_arm64_gadgets or uml_x86_64_gadgets links this,
 # including those that compose their objects directly. It merges each engine's
@@ -471,7 +511,6 @@ endif()
 # transitions in the first list (absolute paths, like the compiler's),
 # executor-side sources in the second.
 set(_uml_cpu_jit_sme_sources
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_sme.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_sme_transition.S)
 set(_uml_cpu_jit_executor_sme_sources
     arm64/jit/jit_semantic_sme.cpp)
@@ -498,23 +537,32 @@ set(_uml_cpu_jit_a32_sources
 
 set(_uml_cpu_jit_sources
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_arena.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_decode.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_exclusive_run.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_families.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_crypto.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_floating.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_integer.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_memory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_simd_arithmetic.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_compiler_simd_permute.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_emitter.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_host_routines.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_tlb_translate.S
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/jit_a32_frame.S
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_compiler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_cssc.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_fixups.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_fp.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_system.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_exclusive.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_memory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_mops.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_patch_table.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_indirect.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_runtime.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_trampolines.S
+    ${CMAKE_CURRENT_SOURCE_DIR}/arm64/jit/v2/v2_unit.cpp
     ${_uml_cpu_jit_sme_sources}
     ${_uml_cpu_jit_a32_sources})
 
 _uml_add_cpu_objects(uml_arm64_jit native ${_uml_cpu_jit_sources})
+# A measurement build's units count the hits of their indirect probes
+# (v2_unit.cpp); no object layout depends on it.
+target_compile_definitions(uml_arm64_jit PRIVATE
+    UML_JIT_MEASUREMENT=$<BOOL:${UML_JIT_MEASUREMENT}>)
 target_link_libraries(uml_arm64_jit PRIVATE
     uml_cpu_executable_memory
     uml_arm64_aarch32_decoder
@@ -530,6 +578,7 @@ set(_uml_cpu_jit_executor_sources
     arm64/jit/jit_executor_lifecycle.cpp
     arm64/jit/jit_executor_pool.cpp
     arm64/jit/jit_executor_linking.cpp
+    arm64/jit/jit_executor_v2.cpp
     arm64/jit/jit_linking.cpp
     arm64/jit/jit_memory_preparation.cpp
     arm64/jit/jit_publication_state.cpp
@@ -538,17 +587,36 @@ set(_uml_cpu_jit_executor_sources
     arm64/jit/jit_semantic_load_store.cpp
     arm64/jit/jit_semantic_memory.cpp
     arm64/jit/jit_semantic_reservation.cpp
-    arm64/jit/jit_shared_translations.cpp
     ${_uml_cpu_jit_executor_sme_sources})
 
-# The executor and its diagnostics variant differ in one definition.
+# The executor and its diagnostics variant differ in one definition. A
+# measurement build (UML_JIT_MEASUREMENT) adds the counters to the executor
+# that a product links, never to the diagnostics variant.
 function(_uml_add_jit_executor TARGET DIAGNOSTICS)
-    _uml_add_cpu_objects(${TARGET} native ${_uml_cpu_jit_executor_sources})
+    set(_measurement 0)
+    set(_sources ${_uml_cpu_jit_executor_sources})
+    if(UML_JIT_MEASUREMENT AND NOT DIAGNOSTICS)
+        set(_measurement 1)
+        list(APPEND _sources arm64/jit/jit_measurement.cpp)
+    endif()
+    _uml_add_cpu_objects(${TARGET} native ${_sources})
     target_link_libraries(${TARGET} PUBLIC
         uml_arm64_jit
         uml_arm64_execution_helpers)
     target_compile_definitions(${TARGET} PRIVATE
-        UML_JIT_RUNTIME_DIAGNOSTICS=${DIAGNOSTICS})
+        UML_JIT_RUNTIME_DIAGNOSTICS=${DIAGNOSTICS}
+        UML_JIT_MEASUREMENT=${_measurement}
+        UML_AOT=$<BOOL:${UML_AOT}>)
+    # The executor enters rewritten code (cpu/arm64/aot), and a diagnostics
+    # build of the component carries the hooks that count it.
+    if(UML_AOT)
+        get_property(_aot_runtime GLOBAL PROPERTY UML_AOT_RUNTIME_TARGET)
+        target_link_libraries(${TARGET} PUBLIC ${_aot_runtime})
+        if(UML_AOT_DIAGNOSTICS)
+            target_compile_definitions(${TARGET} PRIVATE
+                UML_AOT_DIAGNOSTICS=1)
+        endif()
+    endif()
 endfunction()
 
 _uml_add_jit_executor(uml_arm64_jit_executor 0)
@@ -593,12 +661,22 @@ if(UML_BUILD_UNIT_TESTS)
         uml_arm64_jit
         uml_arm64_execution_helpers)
 
+    # The measurement counters' reporter compiled with the option on, whatever
+    # the build's own value is: the unit test of its sums links it, and the
+    # packaging check is shown to refuse it.
+    _uml_add_cpu_objects(uml_arm64_jit_measurement_probe native
+        arm64/jit/jit_measurement.cpp)
+    target_compile_definitions(uml_arm64_jit_measurement_probe PRIVATE
+        UML_JIT_MEASUREMENT=1)
+
     # The arena and its link tables, for the host test that composes them with
     # the executable-memory owner's region route
     # (uml_cpu_executable_memory_region_test) instead of its macOS window.
     _uml_add_cpu_objects(uml_arm64_jit_arena_region_test native
         arm64/jit/jit_arena.cpp
-        arm64/jit/jit_linking.cpp)
+        arm64/jit/jit_linking.cpp
+        arm64/jit/v2/v2_indirect.cpp
+        arm64/jit/v2/v2_patch_table.cpp)
 endif()
 
 # The gadget executor with SLOTS cache slots; ARGN adds definitions after the
@@ -652,12 +730,22 @@ _uml_add_cpu_objects(uml_arm64_jit_engine native
 target_link_libraries(uml_arm64_jit_engine PUBLIC
     uml_arm64_jit
     uml_arm64_jit_executor)
+target_compile_definitions(uml_arm64_jit_engine PRIVATE
+    UML_AOT=$<BOOL:${UML_AOT}>)
 
 _uml_add_cpu_objects(uml_cpu_engine_factory mixed engine_factory.cpp)
 target_link_libraries(uml_cpu_engine_factory PUBLIC
     uml_arm64_gadget_engine
     uml_arm64_execution_helpers)
 target_link_libraries(uml_cpu_engine_factory PUBLIC uml_arm64_jit_engine)
+# The factory carries a launch's word on the ahead-of-time component to the
+# runtime that holds the choice, whichever engine runs.
+if(UML_AOT)
+    get_property(_aot_runtime GLOBAL PROPERTY UML_AOT_RUNTIME_TARGET)
+    target_link_libraries(uml_cpu_engine_factory PUBLIC ${_aot_runtime})
+endif()
+target_compile_definitions(uml_cpu_engine_factory PRIVATE
+    UML_AOT=$<BOOL:${UML_AOT}>)
 
 # OBJECT libraries avoid duplicate compilation, but CMake does not propagate
 # their contents transitively. These link components expose the supported
@@ -675,6 +763,16 @@ target_sources(uml_cpu_jit_component INTERFACE
     $<TARGET_OBJECTS:uml_arm64_aarch32_semantics>
     $<TARGET_OBJECTS:uml_arm64_jit_executor>
     $<TARGET_OBJECTS:uml_arm64_execution_helpers>)
+# The ahead-of-time runtime is shared CPU code that a JIT-only composition
+# carries as the engine composition does; its objects name the blob's symbol,
+# which only the framework defines.
+if(UML_AOT)
+    get_property(_aot_runtime GLOBAL PROPERTY UML_AOT_RUNTIME_TARGET)
+    target_link_libraries(uml_cpu_jit_component INTERFACE
+        uml_arm64_aot_framework)
+    target_sources(uml_cpu_jit_component INTERFACE
+        $<TARGET_OBJECTS:${_aot_runtime}>)
+endif()
 
 # The CPU-owned implementation carrier deliberately excludes memory objects.
 # Production and test runtime compositions can pair these exact engine objects
@@ -712,9 +810,11 @@ if(TARGET uml_x86_64_gadgets)
         UML::ThirdPartyCephes128)
     target_sources(uml_cpu_engine_objects INTERFACE
         $<TARGET_OBJECTS:uml_x86_64_target>
+        $<TARGET_OBJECTS:uml_x86_64_cpuid>
+        $<TARGET_OBJECTS:uml_x86_64_timestamp>
         $<TARGET_OBJECTS:uml_x86_64_gadgets>)
 endif()
-# The x86-64 product's runtime seam dispatches to the macOS-only x86-64 JIT;
+# The x86-64 product's runtime seam dispatches to the x86-64 JIT;
 # the executable-memory owner it allocates through is already above.
 if(UML_X86_64_JIT_RUNTIME)
     target_link_libraries(uml_cpu_engine_objects INTERFACE

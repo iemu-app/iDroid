@@ -136,6 +136,11 @@ public:
     /* The guest destroyed this context. */
     void forgetContext(std::uint32_t contextId);
 
+    /* The host's GPU is kept from the guest (the request gate has closed):
+     * every held command completes at once, without the renderer. Returns how
+     * many. */
+    std::size_t completeAll();
+
     /* Calls poll(contextId) once for each context with a held command. */
     template <typename Poll>
     void forEachContext(Poll&& poll) const

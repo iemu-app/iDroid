@@ -53,6 +53,14 @@ inline constexpr std::int32_t toolTypePalm = 2;
 inline constexpr std::uint32_t touchscreenContactCount = 10;
 inline constexpr std::int32_t touchscreenTrackingIdMaximum = 65535;
 inline constexpr std::uint16_t buttonTouch = 0x14a;
+/* The stylus's keys: the pen and eraser tools, and the barrel button. */
+inline constexpr std::uint16_t buttonToolPen = 0x140;
+inline constexpr std::uint16_t buttonToolRubber = 0x141;
+inline constexpr std::uint16_t buttonStylus = 0x14b;
+inline constexpr std::uint16_t absolutePressure = 0x18;
+inline constexpr std::uint16_t absoluteDistance = 0x19;
+inline constexpr std::uint16_t absoluteTiltX = 0x1a;
+inline constexpr std::uint16_t absoluteTiltY = 0x1b;
 inline constexpr std::uint16_t relativeX = 0x00;
 inline constexpr std::uint16_t relativeY = 0x01;
 inline constexpr std::uint16_t relativeHorizontalWheel = 0x06;
@@ -73,26 +81,6 @@ inline constexpr std::uint16_t buttonMiddle = 0x112;
 inline constexpr std::uint16_t buttonSide = 0x113;
 inline constexpr std::uint16_t buttonExtra = 0x114;
 inline constexpr std::uint16_t buttonToolMouse = 0x146;
-/* The stylus: BTN_TOOL_PEN while the pen is in range (hovering or touching),
- * BTN_TOUCH while it touches, and its two barrel buttons, BTN_STYLUS and
- * BTN_STYLUS2, which Android reads as its primary and secondary stylus
- * buttons. */
-inline constexpr std::uint16_t buttonToolPen = 0x140;
-inline constexpr std::uint16_t buttonStylus = 0x14b;
-inline constexpr std::uint16_t buttonStylus2 = 0x14c;
-inline constexpr std::uint16_t absolutePressure = 0x18;
-inline constexpr std::uint16_t absoluteDistance = 0x19;
-inline constexpr std::uint16_t absoluteTiltX = 0x1a;
-inline constexpr std::uint16_t absoluteTiltY = 0x1b;
-/* The stylus's ranges. Its position is the touchscreen's range; the pressure
- * is 0 (in the air) through the most the host's pen reports; the distance is 0
- * (touching) through the farthest the host still sees the pen hover; the tilt
- * is in units of 1/stylusTiltResolution radian (the resolution, which Linux
- * states in units per radian for a tilt axis), -pi/2 through pi/2. */
-inline constexpr std::uint32_t stylusPressureMaximum = 4095;
-inline constexpr std::uint32_t stylusDistanceMaximum = 1023;
-inline constexpr std::uint32_t stylusTiltResolution = 10000;
-inline constexpr std::int32_t stylusTiltMaximum = 15708;
 /* The touchscreen's absolute range is 0..touchscreenAbsoluteMaximum on both
  * axes, the VNC touchscreen's range too. It does not depend on the display, so
  * the guest's probe-time ABS_X/Y limits stay valid across every later mode
@@ -103,6 +91,18 @@ inline constexpr std::uint32_t touchscreenAbsoluteMaximum = 32767;
  * above zero, so the pointer states ten slots and uses the first. */
 inline constexpr std::uint32_t pointerAbsoluteMaximum =
     touchscreenAbsoluteMaximum;
+/* The stylus reports in the touchscreen's range on both axes, and the axes
+ * the touchscreen has no use for: pressure 0..4095, hover distance 0..1000
+ * (a thousandth of the way from the glass to the hover limit) and the tilt of
+ * the barrel on each axis in 0.01 degree units, about 5730 to the radian, up
+ * to 89.99 degrees. The position's resolution is a nominal 100 units to the
+ * millimetre, the stylus's reader needs one and Android ignores it on a
+ * direct device. */
+inline constexpr std::int32_t stylusPressureMaximum = 4095;
+inline constexpr std::int32_t stylusDistanceMaximum = 1000;
+inline constexpr std::int32_t stylusTiltMaximum = 9000;
+inline constexpr std::uint32_t stylusTiltResolution = 5730;
+inline constexpr std::uint32_t stylusPositionResolution = 100;
 inline constexpr std::uint32_t pointerSlotCount = 10;
 /* Linux's KEY_POWER, which a host forwards as a phone's power button. */
 inline constexpr std::uint16_t keyPower = 116;
@@ -170,10 +170,5 @@ struct [[gnu::packed]] InputEvent final {
 static_assert(sizeof(InputConfig) == 136);
 static_assert(sizeof(InputEvent) == 8);
 static_assert(keyboardKeyLast / 8U < sizeof(InputConfigValue::bitmap));
-static_assert(buttonStylus2 / 8U < sizeof(InputConfigValue::bitmap));
-/* The tilt reaches pi/2 radian, rounded to the axis's unit. */
-static_assert(
-    stylusTiltMaximum ==
-    static_cast<std::int32_t>(1.5707963267948966 * stylusTiltResolution + 0.5));
 
 } // namespace uml::input::virtio::protocol

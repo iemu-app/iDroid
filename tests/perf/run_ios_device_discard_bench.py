@@ -49,7 +49,7 @@ READY = re.compile(
 
 
 def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--device", required=True)
     parser.add_argument("--app", type=Path, default=DEFAULT_APP)
     parser.add_argument("--rootfs-filename", default="rootfs.erofs")
@@ -66,7 +66,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def launch(
-    arguments: argparse.Namespace, mode: str, directory: Path
+    arguments: argparse.Namespace, mode: str, directory: Path, redact: ios_device.Redact
 ) -> list[dict[str, int | str]]:
     payload = kernarium.workload_payload(
         kernarium.root_type(arguments.rootfs_filename),
@@ -101,6 +101,7 @@ def launch(
         timeout=arguments.timeout,
         stall_timeout=arguments.timeout,
         label=f"iPad discard benchmark {mode}",
+        redact=redact,
     )
     kernarium.require_automation_boot(transcript)
     kernarium.report_payload_removal(transcript, name)
@@ -149,15 +150,23 @@ def main() -> int:
         raise ValueError(f"Kernarium app is unavailable: {app}")
     kernarium.require_automation_app(app)
 
+    redact = ios_device.device_redactor(arguments.device)
+    try:
+        ios_device_reports.preflight(arguments, [kernarium.APPLICATION])
+    except ios_device_reports.ReportsShort as short:
+        print("run_ios_device_discard_bench.py: "
+              f"{ios_device_reports.refusal_line(short)}", file=sys.stderr)
+        return ios_device_reports.EXIT_REPORTS_SHORT
+    # Nothing is written before the count passes: a refused run leaves
+    # nothing, and the same command can be run again.
     artifact = arguments.artifact_root.resolve() / time.strftime(
         "%Y%m%d-%H%M%S"
     )
     artifact.mkdir(parents=True, exist_ok=False)
-    ios_device_reports.preflight(arguments, [kernarium.APPLICATION])
     ios_device.install_app(arguments.device, app, 300)
     results: dict[str, list[dict[str, int | str]]] = {}
     for mode in MODES:
-        results[mode] = launch(arguments, mode, artifact)
+        results[mode] = launch(arguments, mode, artifact, redact)
 
     medians_ms = {
         mode: statistics.median(
@@ -169,7 +178,6 @@ def main() -> int:
     speedup = medians_ms["fragmented-32k"] / medians_ms["batched-128m"]
     summary = {
         "schema_version": 1,
-        "device": arguments.device,
         "app": str(app),
         "guest": {
             "cpus": arguments.cpus,

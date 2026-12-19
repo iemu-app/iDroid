@@ -29,7 +29,12 @@ that ISA. A package whose native libraries are all 32-bit would run in arm: a
 would compile it on the first boot, so the build refuses it either way.
 
 Soong dexpreopts an application for its first target, so a product records an
-application invocation for arm64, which the tool takes as its template.
+application invocation for arm64, which the tool takes as its template. Which
+invocations count is decided by the checked dexpreopt config the build
+generated (--dexpreopt-config): an invocation counts only when its three ISA
+flags are the ones that config tells dex2oat for arm64. Soong's intermediates
+keep the invocations of modules a later build removed or changed, and such a
+leftover would otherwise be taken for the product's.
 """
 
 from __future__ import annotations
@@ -78,6 +83,8 @@ TEMPLATE_DROP_PREFIXES = (
     "--compiler-filter=", "--compilation-reason=", "--copy-dex-files=",
 )
 TEMPLATE_DROP_FLAGS = ("--strip", "--generate-debug-info", "--abort-on-hard-verifier-error")
+# The flags that name the ISA the artifact is compiled for.
+ISA_FLAG_PREFIXES = ("--instruction-set=", "--instruction-set-variant=", "--instruction-set-features=")
 SDK_P = 28
 SDK_Q = 29
 APACHE_HTTP_LEGACY = "org.apache.http.legacy"
@@ -223,9 +230,11 @@ class Layout:
 
 
 class Tools:
-    def __init__(self, aosp: Path, out_dir: str, host_bin: Path | None = None) -> None:
+    def __init__(self, aosp: Path, out_dir: str, host_bin: Path | None = None,
+                 config_flags: dict[str, list[str]] | None = None) -> None:
         self.aosp = aosp
         self.out = out_dir
+        self.config_flags = config_flags or {}
         self._recorded: dict[tuple[str, str], list[tuple[Path, list[str]]]] | None = None
         self.bin = host_bin or aosp / out_dir / "host" / "linux-x86" / "bin"
         for tool in ("debugfs", "fsck.erofs", "aapt2"):
@@ -242,25 +251,67 @@ class Tools:
                 self._recorded.setdefault((path.parent.name, path.name), []).append((path, text))
         return self._recorded
 
+    def current(self, isa: str, tokens: list[str]) -> bool:
+        """Whether an invocation carries the ISA flags the checked config tells dex2oat for `isa`,
+        each of them once: dex2oat takes the last of a repeated flag, or both of a feature list."""
+        return isa_flag_groups(tokens) == [[flag] for flag in self.config_flags[isa]]
+
     def recorded(self, isa: str, name: str) -> list[list[str]]:
-        """The tokens of every invocation Soong recorded as <name> for one ISA."""
-        return [text for _, text in self._index().get((isa, name), [])]
+        """The tokens of every invocation Soong recorded as <name> for one ISA and the checked config's flags."""
+        return [text for _, text in self._index().get((isa, name), []) if self.current(isa, text)]
+
+    def stale(self, isa: str, name: str) -> list[tuple[str, ...]]:
+        """The ISA flags of the <name> invocations of one ISA that the checked config does not tell."""
+        return sorted({tuple(flag for group in isa_flag_groups(text) for flag in group)
+                       for _, text in self._index().get((isa, name), [])
+                       if not self.current(isa, text)})
 
     def template(self, isa: str) -> list[str]:
         """Soong's own dex2oat flags for an application of one ISA: a recorded
-        application invocation for it, used as it is."""
+        application invocation for it with the checked config's flags, used as
+        it is."""
         def complete(text: list[str]) -> bool:
             return (any(t.startswith("--boot-image=") for t in text)
                     and any(t.startswith("-Xbootclasspath:") for t in text)
                     and any(t.startswith("--dex-location=/") for t in text))
 
+        if isa not in self.config_flags:
+            fail(f"no dexpreopt config flags for {isa}")
+        flags = self.config_flags[isa]
         for text in self.recorded(isa, "package.invocation"):
             if complete(text):
                 return text
-        fail(f"no recorded {isa} application dex2oat invocation under "
-             f"{self.aosp / self.out / 'soong' / '.intermediates'}; "
+        fail(f"no recorded {isa} application dex2oat invocation with the checked config's flags "
+             f"{flags} under {self.aosp / self.out / 'soong' / '.intermediates'} "
+             f"(other flags recorded: {self.stale(isa, 'package.invocation')}); "
              f"build an application that Soong dexpreopts first")
         return []
+
+
+def isa_flag_groups(tokens: list[str]) -> list[list[str]]:
+    """The tokens of an invocation for each ISA flag, in the order ISA_FLAG_PREFIXES lists them."""
+    return [[t for t in tokens if t.startswith(prefix)] for prefix in ISA_FLAG_PREFIXES]
+
+
+def config_isa_flags(path: Path) -> dict[str, list[str]]:
+    """The ISA flags the checked dexpreopt config tells dex2oat for each ISA (Soong's dexpreopt.go
+    passes CpuVariant and InstructionSetFeatures of the ISA's name)."""
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        fail(f"cannot read the dexpreopt config {path}: {error}")
+    flags: dict[str, list[str]] = {}
+    for isa in ISAS:
+        values = []
+        for key in ("CpuVariant", "InstructionSetFeatures"):
+            table = config.get(key) if isinstance(config, dict) else None
+            value = table.get(isa) if isinstance(table, dict) else None
+            if not isinstance(value, str) or not value:
+                fail(f"the dexpreopt config {path} has no {key} for {isa}")
+            values.append(value)
+        flags[isa] = [f"--instruction-set={isa}", f"--instruction-set-variant={values[0]}",
+                      f"--instruction-set-features={values[1]}"]
+    return flags
 
 
 @dataclass(frozen=True)
@@ -589,7 +640,7 @@ def previous_artifacts(previous: Path | None) -> dict[str, tuple[str, str]]:
 def cmd_build(args: argparse.Namespace) -> int:
     aosp = args.aosp_source.resolve()
     layout = Layout(aosp / args.out_dir / "target" / "product" / args.product, "product-out")
-    tools = Tools(aosp, args.out_dir)
+    tools = Tools(aosp, args.out_dir, config_flags=config_isa_flags(args.dexpreopt_config))
     if not (tools.bin / "dex2oatd64").is_file():
         fail(f"missing host tool: {tools.bin / 'dex2oatd64'}")
     if args.output.exists():
@@ -679,7 +730,9 @@ def main() -> int:
     build.add_argument("--out-dir", default="out", help="build output directory name inside the workspace")
     build.add_argument("--product", default="andarium", help="device directory under out/target/product")
     build.add_argument("--dexpreopt-config", type=Path, required=True,
-                       help="Soong's generated dexpreopt configuration (out/soong/dexpreopt-<product>.config)")
+                       help="Soong's generated, checked dexpreopt configuration "
+                            "(out/soong/dexpreopt-<product>.config): its ISA flags pick the recorded "
+                            "invocations, and its filters the applications' compiler filter")
     build.add_argument("--output", type=Path, required=True, help="new directory for the artifacts")
     build.add_argument("--previous", type=Path, help="earlier output; its copies in the build tree count as ours")
     build.add_argument("--jobs", type=int, default=os.cpu_count() or 4)

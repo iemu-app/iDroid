@@ -4,339 +4,236 @@ import Foundation
 import Testing
 @testable import AndariumCore
 
+// The whole display a guest kept for the Picture in Picture window composes
+// itself, and the GPU hold that follows the edge by the composition's lead.
+// The rest of the window's edges are `PauseKeptTests`'.
+
+@MainActor
+private final class ComposeLog {
+    var calls: [String] = []
+}
+
 /// The runtime as the window's policy uses it, by the calls made in order.
 @MainActor
-private final class WindowEffects: PauseEffects {
-    var calls: [String] = []
-    /// Whether the guest can be told to compose its whole display.
+private final class ComposePauseFake: PauseEffects {
+    let log: ComposeLog
+    /// Whether the guest takes the word to compose its whole display.
     var composes = true
 
-    func holdGuestGPU() { calls.append("hold") }
-    func releaseGuestGPU() { calls.append("release") }
-    func flushGuest(until deadline: DispatchTime?) { calls.append(deadline == nil ? "flush" : "flush-wait") }
-    func quiesceGuest(reason: String, until deadline: DispatchTime?) {
-        calls.append("quiesce(\(reason))")
-    }
+    init(_ log: ComposeLog) { self.log = log }
+
+    func holdGuestGPU() { log.calls.append("hold") }
+    func releaseGuestGPU() { log.calls.append("release") }
     func composeWholeDisplay(_ on: Bool) -> Bool {
-        calls.append("compose(\(on))")
+        log.calls.append("compose(\(on))")
         return composes
     }
-    func setPageCacheTrimming(_ on: Bool) { calls.append("trim(\(on))") }
-    func setBackgroundThrottle(_ on: Bool) { calls.append("throttle(\(on))") }
-    func keepScheduled(_ on: Bool) { calls.append("keep(\(on))") }
+    func flushGuest(until deadline: DispatchTime?) { log.calls.append(deadline == nil ? "flush" : "flush-wait") }
+    func quiesceGuest(reason: String, until deadline: DispatchTime?) { log.calls.append("quiesce(\(reason))") }
     func resumeGuest(finished: @escaping @MainActor () -> Void) {
-        calls.append("resume")
+        log.calls.append("resume")
         finished()
     }
     func suspendGuestResident(reason: String, finished: @escaping @MainActor () -> Void) { finished() }
-    func guestProcessorTime() async -> UInt64? { nil }
+    func guestProcessorTime() async -> UInt64? { 5 }
+}
 
-    /// The calls since the last look.
-    func take() -> [String] {
-        defer { calls.removeAll() }
-        return calls
+@MainActor
+private final class ComposeMediaFake: MediaBackgroundEffects {
+    let log: ComposeLog
+
+    init(_ log: ComposeLog) { self.log = log }
+
+    func armGuestGPUHold(after seconds: TimeInterval) {}
+    func holdGuestGPUWhenIdle(quiet: TimeInterval) { log.calls.append("hold-when-idle") }
+    var guestDisplayActive: Bool? { true }
+    func pressPowerKey() {}
+    func waitForGuestDisplayOff(until deadline: DispatchTime) -> Bool { false }
+    func setPageCacheTrimming(_ enabled: Bool) {}
+    func setBackgroundThrottle(_ enabled: Bool) {}
+    func setBackgroundBoost(_ raised: Bool) {}
+    func setMicrophoneClosed(_ closed: Bool) {}
+    func setAudioBackground(_ mode: AudioBackground) {}
+    func setMediaSessionPaused(_ paused: Bool) {}
+    func stopPictureInPicture() { log.calls.append("stop-window") }
+    func dispatchMedia(_ op: AndroidMediaOp, package: String) {}
+}
+
+@MainActor
+private final class ComposeHandle: PauseTimerHandle {
+    var cancelled = false
+    func cancel() { cancelled = true }
+}
+
+/// Timers on a clock the test moves by hand.
+@MainActor
+private final class ComposeTimers: PauseTimers {
+    private struct Entry {
+        var due: Double
+        var action: @MainActor () -> Void
+        var handle: ComposeHandle
+    }
+    var now = 1_000.0
+    private var entries: [Entry] = []
+
+    func schedule(after seconds: TimeInterval, _ action: @escaping @MainActor () -> Void) -> any PauseTimerHandle {
+        let handle = ComposeHandle()
+        entries.append(Entry(due: now + seconds, action: action, handle: handle))
+        return handle
+    }
+
+    func keepScheduled(named name: String) -> any PauseTimerHandle { ComposeHandle() }
+
+    func advance(by seconds: Double) {
+        let target = now + seconds
+        while let next = entries.filter({ !$0.handle.cancelled && $0.due <= target }).min(by: { $0.due < $1.due }) {
+            now = max(now, next.due)
+            entries.removeAll { $0.handle === next.handle }
+            next.action()
+        }
+        now = target
     }
 }
 
 @MainActor
-private final class FakeWindow: BackgroundWindow {
-    var state = BackgroundWindowState.possible
-    var closes = 0
-    func close() {
-        closes += 1
-        state = .none
-    }
-}
-
-/// The policy's waits, which run out only when the test says so.
-@MainActor
-private final class Waits {
-    private var waiting: [(duration: Duration, resume: CheckedContinuation<Void, Never>)] = []
-
-    func wait(_ duration: Duration) async {
-        await withCheckedContinuation { waiting.append((duration, $0)) }
-    }
-
-    /// Ends every wait of `duration` and lets what followed it run.
-    func pass(_ duration: Duration) async {
-        // What was started has reached its wait first.
-        await Self.settle()
-        let due = waiting.filter { $0.duration == duration }
-        waiting.removeAll { $0.duration == duration }
-        for wait in due { wait.resume.resume() }
-        await Self.settle()
-    }
-
-    static func settle() async {
-        for _ in 0..<20 { await Task.yield() }
-    }
+private final class ComposeSettings {
+    var mode = BackgroundMode.pictureInPicture
+    var window = BackgroundWindowState.possible
 }
 
 @MainActor
 private struct Rig {
     let controller: PauseController
-    let effects: WindowEffects
-    let window: FakeWindow
-    let waits: Waits
+    let effects: ComposePauseFake
+    let timers: ComposeTimers
+    let settings: ComposeSettings
+    let log: ComposeLog
+    private let scratch: ScratchDirectory
 
-    init(state: BackgroundWindowState = .possible) throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("andarium-window-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let waits = Waits()
-        effects = WindowEffects()
+    init(composes: Bool = true) throws {
+        log = ComposeLog()
+        effects = ComposePauseFake(log)
+        effects.composes = composes
+        timers = ComposeTimers()
+        settings = ComposeSettings()
+        scratch = try ScratchDirectory("andarium-pip-compose-")
+        let settings = settings
+        let timers = timers
         controller = PauseController(
-            effects: effects, marker: PauseMarker(url: directory.appendingPathComponent("pause.json")),
-            spaceWait: { _ in }, holdWait: { await waits.wait($0) })
-        window = FakeWindow()
-        window.state = state
-        controller.window = window
-        self.waits = waits
+            effects: effects, marker: PauseMarker(url: scratch.url.appendingPathComponent("pause.json")),
+            spaceWait: { _ in },
+            media: MediaBackground(
+                effects: ComposeMediaFake(log), timers: timers, mode: { settings.mode },
+                run: { MediaRunConditions() }, window: { settings.window }, callActive: { false },
+                now: { timers.now }))
         controller.guestDidStart()
     }
 
-    /// Leaves with the window possible and lets iOS show it.
-    func intoTheWindow() async {
-        controller.didEnterBackground()
-        await Waits.settle()
-        window.state = .active
-        #expect(controller.windowDidStart())
-        _ = effects.take()
-    }
+    var calls: [String] { log.calls }
+    func clearCalls() { log.calls.removeAll() }
+
+    /// Past the composition's lead, and short of the window's own budget.
+    func passTheLead() { timers.advance(by: PauseController.compositionLead + 0.1) }
 }
 
 @MainActor
-struct PictureInPicturePolicyTests {
-    @Test func aGuestWhoseWindowCanShowRunsOnAndItsGPUIsHeldAfterTheLead() async throws {
+struct PictureInPictureCompositionTests {
+    @Test func aGuestKeptForTheWindowComposesItsWholeDisplayAndItsGPUIsHeldAfterTheLead() throws {
         let rig = try Rig()
         rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["compose(true)", "keep(true)", "flush"])
-        #expect(rig.controller.phase == .awaitingWindow)
-        #expect(rig.controller.keepsGuestRunning)
-        await rig.waits.pass(PauseController.compositionLead)
-        #expect(rig.effects.take() == ["hold"])
-        // iOS shows the window: the GPU is iOS's to keep for it.
-        #expect(rig.controller.windowDidStart())
-        #expect(rig.effects.take() == ["keep(false)", "release", "trim(true)", "throttle(true)"])
-        #expect(rig.controller.phase == .window)
-        #expect(rig.controller.isThrottled && rig.controller.isTrimmed)
+        #expect(rig.controller.phase == .pictureInPicture)
+        #expect(rig.calls == ["compose(true)", "flush-wait"])
+        rig.clearCalls()
+        rig.timers.advance(by: PauseController.compositionLead - 0.1)
+        #expect(rig.calls.isEmpty)
+        rig.timers.advance(by: 0.2)
+        #expect(rig.calls == ["hold"])
     }
 
-    @Test func aGuestThatCannotComposeItsWholeDisplayHasItsGPUHeldAtTheEdge() async throws {
-        let rig = try Rig()
-        rig.effects.composes = false
+    @Test func aGuestThatCannotComposeItsWholeDisplayHasItsGPUHeldAtTheEdge() throws {
+        let rig = try Rig(composes: false)
         rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["compose(true)", "keep(true)", "flush", "hold"])
-        await rig.waits.pass(PauseController.compositionLead)
-        #expect(rig.effects.take().isEmpty)
-        // Its return tells it nothing of a composition it never began.
+        #expect(rig.calls == ["compose(true)", "hold", "flush-wait"])
+        rig.clearCalls()
+        rig.passTheLead()
+        #expect(rig.calls.isEmpty)
+        // Nothing was composed, so the return gives nothing back.
         rig.controller.willEnterForeground()
-        #expect(rig.effects.take() == ["keep(false)", "release"])
+        #expect(!rig.calls.contains("compose(false)"))
     }
 
-    @Test func aWindowThatShowsBeforeTheLeadHoldsNothing() async throws {
+    @Test func aWindowThatShowsBeforeTheLeadHoldsNothing() throws {
         let rig = try Rig()
         rig.controller.didEnterBackground()
-        _ = rig.effects.take()
         rig.controller.windowDidStart()
-        #expect(rig.effects.take() == ["keep(false)", "trim(true)", "throttle(true)"])
-        await rig.waits.pass(PauseController.compositionLead)
-        await rig.waits.pass(PauseController.windowStartBudget)
-        #expect(rig.effects.take().isEmpty)
-        #expect(rig.controller.phase == .window)
+        rig.passTheLead()
+        #expect(!rig.calls.contains("hold"))
+        #expect(!rig.calls.contains("release"))
+        #expect(rig.controller.phase == .pictureInPicture)
     }
 
-    @Test func aWindowThatDoesNotShowInTimePausesTheGuestAndALateOneIsRefused() async throws {
+    @Test func aWindowThatIsUpAtTheEdgeHoldsNothing() throws {
         let rig = try Rig()
+        rig.settings.window = .active
         rig.controller.didEnterBackground()
-        await rig.waits.pass(PauseController.compositionLead)
-        _ = rig.effects.take()
-        await rig.waits.pass(PauseController.windowStartBudget)
-        #expect(rig.effects.take() == ["keep(false)", "quiesce(background)"])
-        #expect(rig.controller.phase == .paused)
-        #expect(!rig.controller.windowDidStart())
-        // Back in front, the guest gets its GPU and its video again, then runs.
-        rig.controller.willEnterForeground()
-        #expect(rig.effects.take() == ["release", "compose(false)", "resume"])
-        #expect(rig.controller.phase == .foreground)
+        rig.passTheLead()
+        #expect(rig.calls.first == "compose(true)")
+        #expect(!rig.calls.contains("hold"))
+        #expect(!rig.calls.contains("release"))
     }
 
-    @Test func aWindowIOSRefusesPausesTheGuestAtOnce() async throws {
+    @Test func aWindowThatFailsBeforeTheLeadHoldsTheGPUBeforeTheGuestIsPaused() throws {
         let rig = try Rig()
         rig.controller.didEnterBackground()
-        _ = rig.effects.take()
+        rig.clearCalls()
         rig.controller.windowDidFailToStart()
-        // The hold that waited for its lead lands before the guest is paused.
-        #expect(rig.effects.take() == ["keep(false)", "hold", "quiesce(background)"])
-        await rig.waits.pass(PauseController.compositionLead)
-        await rig.waits.pass(PauseController.windowStartBudget)
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func closingTheWindowPausesTheGuest() async throws {
-        let rig = try Rig()
-        await rig.intoTheWindow()
-        rig.controller.windowDidStop()
-        #expect(rig.effects.take() == ["throttle(false)", "trim(false)", "hold", "quiesce(background)"])
+        let hold = try #require(rig.calls.firstIndex(of: "hold"))
+        let quiesce = try #require(rig.calls.firstIndex { $0.hasPrefix("quiesce") })
+        #expect(hold < quiesce)
+        rig.passTheLead()
+        #expect(rig.calls.filter { $0 == "hold" }.count == 1)
         #expect(rig.controller.phase == .paused)
-        #expect(rig.window.closes == 0)
-        rig.controller.willEnterForeground()
-        #expect(rig.effects.take() == ["release", "compose(false)", "resume"])
     }
 
-    @Test func aWindowStoppedInFrontChangesNothing() async throws {
-        let rig = try Rig(state: .active)
-        rig.controller.windowDidStop()
-        #expect(rig.effects.take().isEmpty)
-        // Back in front, a window that is still up has done its work.
-        rig.controller.didBecomeActive()
-        #expect(rig.window.closes == 1)
-    }
-
-    @Test func theVCPUsRunAtFullSpeedWhileSoundPlays() async throws {
-        let rig = try Rig()
-        rig.controller.soundChanged(playing: true)
-        rig.controller.didEnterBackground()
-        _ = rig.effects.take()
-        rig.controller.windowDidStart()
-        #expect(rig.effects.take() == ["keep(false)", "trim(true)"])
-        #expect(!rig.controller.isThrottled)
-        rig.controller.soundChanged(playing: false)
-        #expect(rig.effects.take() == ["throttle(true)"])
-        rig.controller.soundChanged(playing: true)
-        #expect(rig.effects.take() == ["throttle(false)"])
-        rig.controller.soundChanged(playing: true)
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func soundChangesNothingInFront() throws {
-        let rig = try Rig()
-        rig.controller.soundChanged(playing: false)
-        rig.controller.soundChanged(playing: true)
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func aReturnEndsTheStayAndGivesTheVideoBack() async throws {
-        let rig = try Rig()
-        await rig.intoTheWindow()
-        rig.controller.willEnterForeground()
-        // The window released the GPU already, and the guest never paused.
-        #expect(rig.effects.take() == ["throttle(false)", "trim(false)", "compose(false)"])
-        #expect(rig.controller.phase == .foreground)
-        #expect(rig.controller.guestIsAwake)
-        await rig.waits.pass(PauseController.keptWriteBack)
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func aReturnBeforeTheWindowShowsReleasesWhatTheEdgeHeld() async throws {
+    @Test func theReturnReleasesTheHoldAndGivesTheVideoBack() throws {
         let rig = try Rig()
         rig.controller.didEnterBackground()
-        await rig.waits.pass(PauseController.compositionLead)
-        _ = rig.effects.take()
+        rig.passTheLead()
+        rig.clearCalls()
         rig.controller.willEnterForeground()
-        #expect(rig.effects.take() == ["keep(false)", "release", "compose(false)"])
-        await rig.waits.pass(PauseController.windowStartBudget)
-        #expect(rig.effects.take().isEmpty)
+        #expect(rig.calls.contains("release"))
+        #expect(rig.calls.last == "compose(false)")
         #expect(rig.controller.phase == .foreground)
     }
 
-    @Test func theStorageIsWrittenBackEveryMinuteWhileTheWindowShows() async throws {
+    @Test func aReturnBeforeTheLeadWithdrawsTheHold() throws {
         let rig = try Rig()
-        await rig.intoTheWindow()
-        await rig.waits.pass(PauseController.keptWriteBack)
-        #expect(rig.effects.take() == ["flush"])
-        await rig.waits.pass(PauseController.keptWriteBack)
-        #expect(rig.effects.take() == ["flush"])
-        rig.controller.windowDidStop()
-        _ = rig.effects.take()
-        await rig.waits.pass(PauseController.keptWriteBack)
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func anInterruptionPausesAKeptGuestAndClosesItsWindow() async throws {
-        let rig = try Rig()
-        await rig.intoTheWindow()
-        rig.controller.audioInterruptionBegan()
-        #expect(rig.effects.take() == ["throttle(false)", "trim(false)", "hold", "quiesce(background)"])
-        #expect(rig.window.closes == 1)
-        #expect(rig.controller.phase == .paused)
-        // Its window's stop, which follows, changes nothing more.
-        rig.controller.windowDidStop()
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func anInterruptionThatStandsAtTheEdgeKeepsNoGuest() throws {
-        let rig = try Rig()
-        rig.controller.audioInterruptionBegan()
         rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["hold", "quiesce(background)"])
+        rig.clearCalls()
         rig.controller.willEnterForeground()
-        rig.controller.audioInterruptionEnded()
-        _ = rig.effects.take()
-        rig.controller.didEnterBackground()
-        #expect(rig.controller.phase == .awaitingWindow)
+        rig.passTheLead()
+        #expect(!rig.calls.contains("hold"))
+        #expect(!rig.calls.contains("release"))
+        #expect(rig.calls.contains("compose(false)"))
     }
 
-    @Test func aConnectedCallKeepsNoGuest() throws {
+    @Test func aGuestThatIsPausedAtTheEdgeComposesNothing() throws {
         let rig = try Rig()
-        rig.controller.callConnected = { true }
+        rig.settings.mode = .pause
         rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["hold", "quiesce(background)"])
-    }
-
-    @Test func aLostRouteWhileWaitingForTheWindowPausesTheGuest() async throws {
-        let rig = try Rig()
-        rig.controller.didEnterBackground()
-        _ = rig.effects.take()
-        rig.controller.audioRouteLost()
-        #expect(rig.effects.take() == ["keep(false)", "hold", "quiesce(background)"])
-        #expect(rig.window.closes == 1)
-        // In front, a lost route keeps nothing that is not kept.
         rig.controller.willEnterForeground()
-        _ = rig.effects.take()
-        rig.controller.audioRouteLost()
-        #expect(rig.effects.take().isEmpty)
+        #expect(!rig.calls.contains { $0.hasPrefix("compose") })
     }
 
-    @Test func aWindowThatCannotShowPausesTheGuestAsBefore() throws {
-        let rig = try Rig(state: .none)
-        rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["hold", "quiesce(background)"])
-        #expect(rig.controller.phase == .paused)
-    }
-
-    @Test func aWindowThatIsUpAlreadyKeepsTheGuestWithoutAHold() async throws {
-        let rig = try Rig(state: .active)
-        rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["compose(true)", "flush", "trim(true)", "throttle(true)"])
-        #expect(rig.controller.phase == .window)
-    }
-
-    @Test func aGuestPausedForSpaceIsNotKept() async throws {
+    @Test func aGuestThatEndsBehindTheWindowIsHeldNoMoreAndToldNothing() throws {
         let rig = try Rig()
-        #expect(rig.controller.beginSpacePause())
         rig.controller.didEnterBackground()
-        #expect(rig.effects.take() == ["hold"])
-        #expect(rig.controller.phase == .paused)
-    }
-
-    @Test func aGuestThatEndsBehindTheWindowEndsTheStay() async throws {
-        let rig = try Rig()
-        await rig.intoTheWindow()
         rig.controller.guestDidEnd()
-        #expect(rig.controller.phase == .paused)
-        #expect(!rig.controller.isThrottled && !rig.controller.isTrimmed)
+        rig.clearCalls()
+        rig.passTheLead()
         rig.controller.willEnterForeground()
-        #expect(rig.effects.take().isEmpty)
-    }
-
-    @Test func thePhaseChangesAreTold() async throws {
-        let rig = try Rig()
-        var phases: [PauseController.Phase] = []
-        rig.controller.onPhaseChange = { [controller = rig.controller] in phases.append(controller.phase) }
-        await rig.intoTheWindow()
-        rig.controller.willEnterForeground()
-        #expect(phases == [.awaitingWindow, .window, .foreground])
+        #expect(!rig.calls.contains("hold"))
+        #expect(!rig.calls.contains("compose(false)"))
     }
 }
 

@@ -86,7 +86,8 @@ public:
     void clear() noexcept override {}
     void update(std::span<const std::uint8_t>, std::uint32_t, std::uint32_t,
         std::size_t, protocol::GpuFormat, std::uint32_t, std::uint32_t,
-        std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override
+        std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+        const FrameDescription&) override
     {
     }
     [[nodiscard]] VirglRenderer::Capset capset(std::uint32_t) const override
@@ -140,6 +141,12 @@ public:
     [[nodiscard]] int transferResource(bool, std::uint32_t, std::uint32_t,
         std::uint32_t, std::uint32_t, std::uint32_t,
         const VirglRenderer::Box&, std::uint64_t) noexcept override
+    {
+        return 0;
+    }
+    [[nodiscard]] int transferResourceFromBytes(std::uint32_t, std::uint32_t,
+        std::uint32_t, std::uint32_t, std::uint32_t,
+        const VirglRenderer::Box&, std::span<const std::uint8_t>) noexcept override
     {
         return 0;
     }

@@ -30,7 +30,7 @@ struct InstallRoomTests {
     @Test func theWordsSayWhatIsNeededAndAvailable() {
         let device = InstallRoom.Shortage.device(needed: 5 * Bytes.gib + 256 * Bytes.mib, free: 2 * Bytes.gib)
         #expect(device.message(device: "iPad")
-            == "There isn\u{2019}t enough free space on this iPad to install this app (5.25 GiB needed, 2 GiB available). Free up space in Settings \u{203A} General \u{203A} iPad Storage and try again.")
+            == "Installing needs 5.25 GiB free, and this iPad has 2 GiB. Free up space in Settings \u{203A} General \u{203A} iPad Storage.")
         let machine = InstallRoom.Shortage.virtualMachine(needed: 3 * Bytes.gib + 512 * Bytes.mib, free: 900 * Bytes.mib)
         // The machine's /data takes the device's free space, so the way out is on either side.
         #expect(machine.message(device: "iPad")

@@ -131,20 +131,12 @@ extension AppModel {
     /// admission and its refusals. A start that cannot begin leaves the pause
     /// ended and says what Start would say.
     func tryRootAgain() {
-        guard guest != nil else { return }
+        guard guest != nil, !jitCoordinator.startWaitsForStikDebug else { return }
+        rootActionCapture = guest?.root
         guest?.root.tryAgain()
         rootPeriod &+= 1
         persistNow()
         start(.normal)
-    }
-
-    /// The paused card's "Start in safe mode", for a release with KernelSU:
-    /// this start alone boots KernelSU with its modules off, through the Start
-    /// button's path, and the pause stays until the person tries root again or
-    /// turns it off.
-    func startRootSafeMode() {
-        guard rootAvailable, rootKind == .kernelSU else { return }
-        start(.normal, rootSafeMode: true)
     }
 
     /// The cards' close button, for the two that only inform.
@@ -154,6 +146,121 @@ extension AppModel {
         persistNow()
     }
 
+    // MARK: Start in safe mode
+
+    /// Whether Home offers "Start in safe mode": the guest boots with root
+    /// (switched on; a pause or a stopped start is answered by the start), the
+    /// release this copy carries has a safe mode for it (KernelSU's, its modules
+    /// off, or Android's under Magisk; `rootSafeModeAvailable`), and the plan
+    /// allows a start. Where the release has no support the action is absent,
+    /// not dimmed: only an update of the application brings it.
+    var rootSafeStartOffered: Bool {
+        guard rootAvailable, rootSafeModeAvailable, let guest, guest.root.on else { return false }
+        return plan.allowsStart(.normal)
+    }
+
+    /// The card's button. Under Magisk it asks first, as the alert says what
+    /// stays changed; KernelSU's safe mode holds for this start alone and
+    /// changes nothing after it, so it starts at once (`startRootSafeMode`).
+    func askSafeStart() {
+        guard rootSafeStartOffered, !jitCoordinator.startWaitsForStikDebug else { return }
+        if rootKind == .kernelSU {
+            startRootSafeMode()
+        } else {
+            rootSafeStartAlertShowing = true
+        }
+    }
+
+    /// "Start in safe mode" for a release with KernelSU: this start alone
+    /// boots KernelSU with its modules off, through the Start button's path,
+    /// and a pause stays until the person tries root again or turns it off,
+    /// so that a module can be removed in the KernelSU manager first.
+    func startRootSafeMode() {
+        guard rootAvailable, rootKind == .kernelSU, !jitCoordinator.startWaitsForStikDebug else { return }
+        rootActionCapture = guest?.root
+        start(.normal, safeMode: true)
+    }
+
+    /// The alert's Cancel.
+    func cancelSafeStart() {
+        rootSafeStartAlertShowing = false
+    }
+
+    /// The alert's Start: the start the Start button makes, with the root's
+    /// modules off (`AppModel.start`'s `safeMode`). It answers a pause as Try with root again does and a stopped
+    /// start as Start without root does, then goes through `start` (its
+    /// admission, its refusals, an unfinished update tried again).
+    func startSafely() {
+        rootSafeStartAlertShowing = false
+        guard rootSafeStartOffered, !jitCoordinator.startWaitsForStikDebug else { return }
+        rootActionCapture = guest?.root
+        switch guest?.root.attention {
+        case .failedStart: guest?.root.tryAgain()
+        case .stoppedStart: guest?.root.attention = nil
+        case .turnedOffAfterFailure, nil: break
+        }
+        rootPeriod &+= 1
+        persistNow()
+        start(.normal, safeMode: true)
+    }
+
+    // MARK: The rooted update notice
+
+    /// Whether Home's "Root is on" card stands under "System image updated"
+    /// for the update to `release`: the notice itself is up (a restored older
+    /// snapshot says the update itself), and the start that follows boots with
+    /// root, whose modules can hide what the update changes or keep Android
+    /// from starting. The close button keeps it away for that release.
+    func rootUpdateNoticeIsShown(to release: String) -> Bool {
+        guard updateNoticeIsShown, let guest else { return false }
+        return guest.bootsRooted(mode: .normal, releaseCarriesRoot: rootAvailable)
+            && guest.root.updateNoticeClosed != release
+    }
+
+    /// The card's close button, and a snapshot taken while it is up.
+    func closeRootUpdateNotice(for release: String) {
+        guard guest != nil, guest?.root.updateNoticeClosed != release else { return }
+        guest?.root.updateNoticeClosed = release
+        persistNow()
+    }
+
+    /// The card's "Take snapshot…": the Snapshots sheet, or the Profiles one
+    /// where there are profiles, opens and raises its own Take prompt once the
+    /// listing is read and Take is allowed.
+    func takeSnapshotBeforeRootedUpdate() {
+        snapshots.takeWhenReady = true
+        sheet = machines == nil ? .snapshots : .profiles
+    }
+
+    /// A snapshot was taken: the card that asked for one has nothing left to say.
+    func rootSnapshotTaken() {
+        guard case let .update(_, release) = plan, rootUpdateNoticeIsShown(to: release) else { return }
+        closeRootUpdateNotice(for: release)
+    }
+
+    // MARK: The Magisk app after Magisk's own uninstall
+
+    /// Whether a Magisk release's app could be put in again: root is on and
+    /// not paused, and the last start with root found the app absent and left
+    /// it out (`RootState.appAbsentKept`). Home has no row for it: the root it
+    /// offers is KernelSU's, whose manager is a seed of the release.
+    var rootAppReinstallOffered: Bool {
+        guard rootAvailable, rootKind == .magisk, let root = guest?.root else { return false }
+        return root.on && !root.paused && root.appAbsentKept
+    }
+
+    /// Reinstall: what the application remembers of the app is forgotten and
+    /// Android starts through the Start button's path, whose Magisk app step
+    /// then puts the official app in and opens it.
+    func reinstallMagiskApp() {
+        guard rootAppReinstallOffered, !jitCoordinator.startWaitsForStikDebug else { return }
+        rootActionCapture = guest?.root
+        guest?.root.forgetApp()
+        rootPeriod &+= 1
+        persistNow()
+        start(.normal)
+    }
+
     /// The report entry for a bug report. The ramdisk of the last boot is the
     /// record's: this run's when one has begun, the previous session's before.
     func rootReportEntry() -> BugReportArchive.Entry? {
@@ -161,8 +268,8 @@ extension AppModel {
         let lastBoot = currentRootRecord?.ramdisk ?? previousBootRamdisk
         let lastKernelSU = currentRootRecord?.kernelSU ?? previousBootKernelSU
         return RootReport.entry(
-            state: state, release: driver?.rootRelease, lastBoot: lastBoot, kernelSU: driver?.kernelSURelease,
-            lastKernelSU: lastKernelSU)
+            state: state, release: driver?.rootRelease, lastBoot: lastBoot, safeStart: lastStartWasSafe,
+            kernelSU: driver?.kernelSURelease, lastKernelSU: lastKernelSU)
     }
 }
 
@@ -189,6 +296,8 @@ extension AppModel {
     /// switch only sets the kernel's parameter.
     func runRootAppStep(kind: BootKind, installing: @escaping @MainActor () -> Void) async {
         guard let driver, driver.kernelSURelease == nil, let shell = driver.guestShell else { return }
+        // Android's safe mode would not open the app: the next boot has the step.
+        guard safeBootRun != bootRun else { return }
         guard bootedRooted, let release = driver.rootRelease, let state = guest?.root else {
             await runRootOffStep(driver: driver, shell: shell)
             return
@@ -204,6 +313,7 @@ extension AppModel {
             installing: { @MainActor [weak self] in
                 guard let self, self.bootRun == run, self.rootPeriod == period else { return }
                 self.rootAppInstalling = true
+                self.startTimeline?.reach(.rootApp, at: self.clock())
                 installing()
             },
             install: { [weak self] in
@@ -215,10 +325,16 @@ extension AppModel {
         guard bootRun == run, rootPeriod == period, !Task.isCancelled else { return }
         switch outcome {
         case .notNeeded:
+            // The guest could not say: what the last answer was stays.
             break
+        case .appPresent:
+            foundApp(absentKept: false)
+        case .absentKept:
+            foundApp(absentKept: true)
         case let .installed(learned):
             // Only the app's own bookkeeping is added to the state as it is now.
             guest?.root.adoptApp(from: learned)
+            guest?.root.appAbsentKept = false
             persistNow()
         case let .failed(learned):
             guest?.root.adoptApp(from: learned)
@@ -226,6 +342,14 @@ extension AppModel {
             rootAppInstalling = false
             alert = AppAlert(title: RootWords.appFailedTitle, message: RootWords.appFailedMessage)
         }
+    }
+
+    /// What the step found of the app, kept for Home's Magisk app row; saved
+    /// only when it changes.
+    private func foundApp(absentKept: Bool) {
+        guard guest?.root.on == true, guest?.root.appAbsentKept != absentKept else { return }
+        guest?.root.appAbsentKept = absentKept
+        persistNow()
     }
 
     /// Puts the release's Magisk app in the guest over the application's adb

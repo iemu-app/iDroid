@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import Foundation
+
+/// The resolutions of the guest's display a screen offers: native (one guest
+/// pixel to each pixel of the screen), half of it and a quarter of it, each
+/// side's pixels divided linearly. Native 3.0 gives 0.75, 1.5 and 3.0; native
+/// 2.0 gives 0.5, 1.0 and 2.0. The density is 160 dpi a point of scale
+/// (`GuestDisplayLayout`), so one Android dp is one point at every choice.
+///
+/// A choice is `.native` for the last of them and a factor for the rest, so
+/// what is stored follows the screen the application runs on.
+public struct ResolutionChoices: Equatable, Sendable {
+    /// Each choice's share of native, the least first.
+    public static let fractions = [0.25, 0.5, 1.0]
+    /// The index of half of native, the default of a low-memory device.
+    public static let halfIndex = 1
+
+    /// The screen's native scale, as `UIScreen.nativeScale` says it.
+    public let nativeScale: Double
+    /// Every choice's factor, the least first; the last is native's.
+    public let scales: [Double]
+
+    public init(nativeScale: Double) {
+        let native = nativeScale.isFinite && nativeScale > 0 ? nativeScale : 1
+        self.nativeScale = native
+        scales = Self.fractions.map { native * $0 }
+    }
+
+    public var count: Int { scales.count }
+    /// Whether there is anything to choose between.
+    public var hasChoice: Bool { scales.count > 1 }
+    public var nativeIndex: Int { scales.count - 1 }
+
+    /// The choice at `index`: `.native` for the last, else its factor.
+    public func scale(at index: Int) -> GuestDisplayScale {
+        index == nativeIndex ? .native : .factor(scales[index])
+    }
+
+    /// The index of the choice nearest `scale`; the lower one where two are
+    /// as near. Native is the last.
+    public func index(nearest scale: GuestDisplayScale) -> Int {
+        guard let wanted = scale.resolved(nativeScale: nativeScale) else { return nativeIndex }
+        var best = 0
+        for index in scales.indices where abs(scales[index] - wanted) < abs(scales[best] - wanted) - 1e-9 {
+            best = index
+        }
+        return best
+    }
+
+    /// `scale` as this screen has it: itself where it is a choice, else the
+    /// choice nearest it.
+    public func resolve(_ scale: GuestDisplayScale) -> GuestDisplayScale {
+        self.scale(at: index(nearest: scale))
+    }
+
+    /// What a choice is named for, when it is an end of the list: the end of
+    /// native is "Native" and the other is "Fastest". A single choice is
+    /// neither.
+    public enum End: Equatable, Sendable {
+        case native, fastest
+    }
+
+    public func end(at index: Int) -> End? {
+        guard hasChoice else { return nil }
+        if index == nativeIndex { return .native }
+        return index == 0 ? .fastest : nil
+    }
+}

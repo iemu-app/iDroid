@@ -31,6 +31,7 @@ constexpr std::uint64_t maximum_limit_mib = 1024ULL * 1024ULL;
 
 /* The launch option's value; zero until one is given. */
 std::atomic<std::uint64_t> option_limit_bytes{0};
+std::atomic<std::uint64_t> planning_limit_bytes{0};
 
 } // namespace
 
@@ -49,16 +50,20 @@ std::uint64_t parse_memory_limit_mib(const char *text) noexcept
 	return mib * mebibyte;
 }
 
-std::uint64_t configured_process_memory_limit_bytes() noexcept
+namespace {
+
+/* The limit a launch states by `option` (zero for none) or, failing that, the
+ * variable, and with `report` the once-only line on stderr for a variable that
+ * names no whole number of MiB. */
+std::uint64_t stated_limit(std::uint64_t option, bool report) noexcept
 {
-	if (const auto stated = option_limit_bytes.load(std::memory_order_relaxed);
-	    stated != 0)
-		return stated;
+	if (option != 0)
+		return option;
 	const char *text = std::getenv(memory_limit_variable);
 	if (text == nullptr || *text == '\0')
 		return 0;
 	const auto bytes = parse_memory_limit_mib(text);
-	if (bytes == 0) {
+	if (bytes == 0 && report) {
 		static std::atomic<bool> reported{false};
 		if (!reported.exchange(true))
 			std::fprintf(stderr,
@@ -67,6 +72,20 @@ std::uint64_t configured_process_memory_limit_bytes() noexcept
 				memory_limit_variable, text);
 	}
 	return bytes;
+}
+
+/* The limit the published launch option states, else the variable. */
+std::uint64_t configured_limit(bool report) noexcept
+{
+	return stated_limit(
+		option_limit_bytes.load(std::memory_order_relaxed), report);
+}
+
+} // namespace
+
+std::uint64_t configured_process_memory_limit_bytes() noexcept
+{
+	return configured_limit(true);
 }
 
 void set_configured_process_memory_limit(std::uint64_t bytes) noexcept
@@ -80,10 +99,37 @@ bool process_memory_limit_is_virtual() noexcept
 		configured_process_memory_limit_bytes() != 0;
 }
 
+std::uint64_t quiet_process_memory_limit_bytes() noexcept
+{
+	return resolve_process_memory_limit(
+		os_memory_limit_bytes(), configured_limit(false));
+}
+
+std::uint64_t prospective_process_memory_limit_bytes(
+	std::uint64_t option) noexcept
+{
+	return resolve_process_memory_limit(
+		os_memory_limit_bytes(), stated_limit(option, false));
+}
+
 std::uint64_t process_memory_limit_bytes() noexcept
 {
 	return resolve_process_memory_limit(os_memory_limit_bytes(),
 		configured_process_memory_limit_bytes());
+}
+
+void set_memory_planning_limit_bytes(std::uint64_t bytes) noexcept
+{
+	planning_limit_bytes.store(bytes, std::memory_order_relaxed);
+}
+
+std::uint64_t memory_planning_limit_bytes(bool quiet) noexcept
+{
+	const auto stated = planning_limit_bytes.load(std::memory_order_relaxed);
+	if (stated != 0)
+		return stated;
+	return quiet ? quiet_process_memory_limit_bytes() :
+		process_memory_limit_bytes();
 }
 
 } // namespace uml::platform

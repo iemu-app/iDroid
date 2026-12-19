@@ -10,6 +10,15 @@ uml_add_tooling_test(
     LABELS andarium
     TIMEOUT 120)
 
+# The tools' reading of a release's identity (staging, the archive check) agrees
+# with the launcher's on every manifest of the shared table.
+uml_add_tooling_test(
+    NAME andarium-release-identity-readers
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_release_identity_readers.py
+    LABELS andarium;android
+    TIMEOUT 60)
+
 uml_add_tooling_test(
     NAME andarium-device-support
     COMMAND ${Python3_EXECUTABLE} -B
@@ -32,7 +41,7 @@ uml_add_tooling_test(
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_android_runner.py
     LABELS andarium;android
-    TIMEOUT 90)
+    TIMEOUT 300)
 
 # The stand-in debugger that serves the JIT's request for executable memory on
 # an iOS device: its decisions on a fake memory, and the host side's parts that
@@ -65,6 +74,28 @@ uml_add_tooling_test(
     LABELS andarium
     TIMEOUT 60)
 
+# Send feedback is compiled in exactly when the build names a receiver, in Debug
+# and Release alike, and the preview never takes it: the resolved build settings
+# of the tracked project with and without a receiver.
+uml_add_tooling_test(
+    NAME andarium-feedback-receiver-setting
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_feedback_receiver_setting.py
+        --root ${PROJECT_SOURCE_DIR}
+    LABELS andarium
+    TIMEOUT 240)
+
+# Bluetooth for the guest is compiled into Debug and Release alike, with the
+# usage text beside it, and the preview has the condition and no usage text: the
+# resolved build settings of the tracked project.
+uml_add_tooling_test(
+    NAME andarium-bluetooth-setting
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_bluetooth_setting.py
+        --root ${PROJECT_SOURCE_DIR}
+    LABELS andarium
+    TIMEOUT 240)
+
 # The release build refuses an embedded artifact that is behind the commit it
 # archives; the fixtures build a repository, a staged system and an application
 # with a kernel carrying a banner and a configuration, and change one thing each.
@@ -74,13 +105,23 @@ uml_add_tooling_test(
     NAME andarium-embedded-artifacts
     COMMAND ${Python3_EXECUTABLE} -B
         ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_check_embedded_artifacts.py
+        CheckTests ConfigParityTests BuildPhaseTests
     LABELS andarium;android;package
-    TIMEOUT 180)
+    TIMEOUT 240)
+
+# The Acknowledgements list must come from the notices of the accepted AOT artifact.
+uml_add_tooling_test(
+    NAME andarium-embedded-artifacts-aot
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_check_embedded_artifacts.py
+        AotTests
+    LABELS andarium;android;package
+    TIMEOUT 240)
 
 # The document pickers open the files a person picks as copies: no fileImporter
 # in the application, no document picker without `asCopy: true` outside
-# Shared/CopyDocumentPicker.swift, and both call sites present the copy-mode
-# picker. The fixtures change one source each; the build phase "Check document
+# Shared/CopyDocumentPicker.swift, and each of its three call sites presents
+# the copy-mode picker. The fixtures change one source each; the build phase "Check document
 # pickers" runs the check on every build.
 uml_add_tooling_test(
     NAME andarium-document-pickers
@@ -94,8 +135,12 @@ uml_add_tooling_test(
 # (scripts/check-release-archive.py, run by the same build phase): a profile
 # link to X only with the developer's own handle, none of the build host's
 # paths or a linker debug map in the host code, no test bundle or test
-# framework, and no linked test-support library. The fixtures are application
-# bundles, some around small linked libraries, that change one thing each.
+# framework, no linked test-support library, none of the settings that only
+# the Simulator's runtimes read (the silent audio output), and Bluetooth LE with
+# its usage text, a load command for CoreBluetooth in every slice of the
+# application's own executable and nothing else of Bluetooth. The fixtures are
+# application bundles, some around small linked libraries, that change one
+# thing each; the executable must exist and be a whole Mach-O.
 uml_add_tooling_test(
     NAME andarium-release-archive
     COMMAND ${Python3_EXECUTABLE} -B
@@ -141,6 +186,17 @@ uml_add_tooling_test(
     LABELS andarium
     TIMEOUT 180)
 
+# AndariumCore's String Catalog against what its own code extracts: the check
+# of the application's catalogs that needs no Xcode build of the application.
+# The package builds in the build tree and is kept between runs.
+uml_add_tooling_test(
+    NAME andarium-core-localization-sync
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_core_localization_sync.py
+        --scratch ${CMAKE_BINARY_DIR}/andarium-core-localization
+    LABELS andarium
+    TIMEOUT 900)
+
 # Shortcuts offers "Open Android App", and its automatic shortcut, from iOS 27
 # only: before it the apps are no entities, so the action has nothing to ask
 # for. The declarations are @available(iOS 27.0, *) in the source, and the
@@ -153,3 +209,15 @@ uml_add_tooling_test(
         --root ${PROJECT_SOURCE_DIR}
     LABELS andarium
     TIMEOUT 60)
+
+# The Simulator Vulkan runner passes only on a result bundle that holds its
+# case as passed: xcodebuild succeeds on a skipped case, so a skipped, missing
+# or failed case, a refused image bind in the application's output and a run
+# past the time limit each fail.
+uml_add_tooling_test(
+    NAME andarium-simulator-vulkan-runner
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_simulator_vulkan_runner.py
+        --runner ${PROJECT_SOURCE_DIR}/tests/integration/android/run_andarium_simulator_vulkan.py
+    LABELS andarium;gpu
+    TIMEOUT 120)

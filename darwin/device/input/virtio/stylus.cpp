@@ -4,190 +4,139 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace uml::input::virtio {
 namespace {
 
-constexpr std::array<std::uint16_t, 2> buttonCodes {
-    protocol::buttonStylus,
-    protocol::buttonStylus2,
+constexpr double halfPi = std::numbers::pi / 2.0;
+/* An azimuth vector no longer than this has no direction. */
+constexpr double vanishingVector = 1e-6;
+/* What a contact of unknown force says, the middle of the range. */
+constexpr std::int32_t unknownContactPressure = 2048;
+
+bool finite(double value) noexcept
+{
+    return std::isfinite(value);
+}
+
+/* An angle in radians as the raw tilt of a reader that reads 5730 units to the
+ * radian, clamped to the axis. The clamp is made before the conversion, so
+ * nothing overflows the integer. */
+std::int32_t rawTilt(double radians) noexcept
+{
+    const double raw = std::clamp(
+        std::round(radians * protocol::stylusTiltResolution),
+        -static_cast<double>(protocol::stylusTiltMaximum),
+        static_cast<double>(protocol::stylusTiltMaximum));
+    return static_cast<std::int32_t>(raw);
+}
+
+struct Tilt final {
+    std::int32_t x {};
+    std::int32_t y {};
 };
 
-constexpr std::array<std::uint16_t, 6> axisCodes {
-    protocol::absoluteX,
-    protocol::absoluteY,
-    protocol::absolutePressure,
-    protocol::absoluteDistance,
-    protocol::absoluteTiltX,
-    protocol::absoluteTiltY,
-};
-
-protocol::InputEvent makeEvent(
-    std::uint16_t type,
-    std::uint16_t code,
-    std::int32_t value) noexcept
+/* A reader (Android's) decodes the two raw tilts to the angle from the normal
+ * acos(cos tx cos ty) and the direction atan2(-sin tx, sin ty). The stylus at
+ * altitude a toward the unit vector u leans the angle theta = pi/2 - a from the
+ * normal, which is reached when
+ *     sin tx = r ux and sin ty = r uy,
+ * with r = s sqrt(2 / (1 + sqrt(1 - 4 ux^2 uy^2 s^2))) and s = sin(theta);
+ * a raw tilt positive for the cap leaning to +x or +y is the convention both
+ * Linux and Android's decode share. */
+Tilt tiltOf(const StylusSample& sample) noexcept
 {
-    return {.type = type, .code = code, .value = value};
+    if (!finite(sample.altitude) || !finite(sample.azimuthX) ||
+        !finite(sample.azimuthY))
+        return {};
+    const double length = std::hypot(sample.azimuthX, sample.azimuthY);
+    if (!(length > vanishingVector))
+        return {};
+    const double ux = sample.azimuthX / length;
+    const double uy = sample.azimuthY / length;
+    const double theta = std::clamp(halfPi - sample.altitude, 0.0, halfPi);
+    const double s = std::sin(theta);
+    const double r = s *
+        std::sqrt(2.0 /
+                  (1.0 + std::sqrt(std::max(
+                             0.0, 1.0 - 4.0 * ux * ux * uy * uy * s * s))));
+    const double tx = std::asin(std::clamp(r * ux, -1.0, 1.0));
+    const double ty = std::asin(std::clamp(r * uy, -1.0, 1.0));
+    return {rawTilt(tx), rawTilt(ty)};
 }
 
-void buttonEvents(
-    HardwareReport& report,
-    std::uint32_t before,
-    std::uint32_t after)
+std::int32_t pressureOf(const StylusSample& sample) noexcept
 {
-    for (std::size_t index = 0; index < buttonCodes.size(); ++index) {
-        const std::uint32_t bit = 1U << index;
-        if (((before ^ after) & bit) != 0) {
-            report.events.push_back(makeEvent(
-                protocol::eventKey, buttonCodes[index],
-                (after & bit) != 0 ? 1 : 0));
-        }
-    }
+    if (sample.noForce || !finite(sample.force))
+        return unknownContactPressure;
+    const double scaled =
+        std::round(sample.force * protocol::stylusPressureMaximum);
+    return static_cast<std::int32_t>(std::clamp(
+        scaled, 1.0, static_cast<double>(protocol::stylusPressureMaximum)));
 }
 
-void endReport(HardwareReport& report)
+std::int32_t distanceOf(const StylusSample& sample) noexcept
 {
-    if (!report.events.empty())
-        report.events.push_back(makeEvent(
-            protocol::eventSynchronize, protocol::synchronizeReport, 0));
-}
-
-std::uint32_t fraction(double value, std::uint32_t maximum) noexcept
-{
-    if (!std::isfinite(value))
+    if (!finite(sample.distance))
         return 0;
-    return static_cast<std::uint32_t>(
-        std::lround(std::clamp(value, 0.0, 1.0) * maximum));
+    return static_cast<std::int32_t>(std::round(
+        std::clamp(sample.distance, 0.0, 1.0) * protocol::stylusDistanceMaximum));
 }
 
-std::int32_t tiltUnits(double radians) noexcept
+std::int32_t positionOf(double value) noexcept
 {
-    const auto units = std::lround(radians * protocol::stylusTiltResolution);
-    return static_cast<std::int32_t>(std::clamp<long>(
-        units, -protocol::stylusTiltMaximum, protocol::stylusTiltMaximum));
+    return static_cast<std::int32_t>(std::round(std::clamp(
+        value, 0.0, static_cast<double>(protocol::touchscreenAbsoluteMaximum))));
 }
 
 } // namespace
 
-StylusTilt stylusTilt(double altitude, double azimuth) noexcept
+std::optional<StylusReport> encodeStylus(const StylusSample& sample) noexcept
 {
-    if (!std::isfinite(altitude) || !std::isfinite(azimuth))
-        return {};
-    constexpr double right = std::numbers::pi / 2.0;
-    /* The pen's angle from the perpendicular, and its lean on each axis. */
-    const double tilt = right - std::clamp(altitude, 0.0, right);
-    const double across = std::cos(azimuth);
-    const double down = std::sin(azimuth);
-    /* Android reads the axes as angles a and b and reports the tilt
-     * acos(cos a cos b) and the orientation atan2(-sin a, sin b). With
-     * sin a = r cos(azimuth) and sin b = r sin(azimuth) the orientation is the
-     * pen's own, pointing from its far end to its tip, and the tilt is the
-     * pen's when (1 - r^2 cos^2)(1 - r^2 sin^2) = cos^2(tilt). That is
-     * r^2 = 2 sin^2(tilt) / (1 + sqrt(1 - sin^2(2 azimuth) sin^2(tilt))), with
-     * the root's argument written as a sum, which loses no precision for a
-     * pen that lies flat across a diagonal. */
-    const double sinTilt = std::sin(tilt);
-    const double cosTilt = std::cos(tilt);
-    const double twiceAcross = std::cos(2.0 * azimuth);
-    const double twiceDown = std::sin(2.0 * azimuth);
-    const double root = std::sqrt(twiceAcross * twiceAcross +
-        twiceDown * twiceDown * cosTilt * cosTilt);
-    const double r = std::sqrt(2.0 * sinTilt * sinTilt / (1.0 + root));
-    return {
-        .x = tiltUnits(std::asin(std::clamp(r * across, -1.0, 1.0))),
-        .y = tiltUnits(std::asin(std::clamp(r * down, -1.0, 1.0))),
+    if (!finite(sample.x) || !finite(sample.y))
+        return std::nullopt;
+    const bool tool = sample.inRange || sample.contact;
+    const bool hover = tool && !sample.contact;
+    const Tilt tilt = tiltOf(sample);
+
+    StylusReport report;
+    const auto append = [&](std::uint16_t type, std::uint16_t code,
+                            std::int32_t value) {
+        report.events[report.count++] = {type, code, value};
     };
-}
-
-std::uint32_t stylusPressure(double value) noexcept
-{
-    return fraction(value, protocol::stylusPressureMaximum);
-}
-
-std::uint32_t stylusDistance(double value) noexcept
-{
-    return fraction(value, protocol::stylusDistanceMaximum);
-}
-
-void Stylus::axis(HardwareReport& report, Axis axis, std::int32_t value)
-{
-    if (sent_[axis] == value)
-        return;
-    sent_[axis] = value;
-    report.events.push_back(
-        makeEvent(protocol::eventAbsolute, axisCodes[axis], value));
-}
-
-HardwareReport Stylus::update(const StylusSample& sample)
-{
-    using State = StylusSample::State;
-    if (sample.state == State::outOfRange)
-        return leave();
-    HardwareReport report;
-    const bool entering = state_ == State::outOfRange;
-    /* A pen coming into range states every axis, whatever an input device
-     * the guest made since holds. */
-    if (entering)
-        sent_ = {};
-    const bool touching = sample.state == State::touching;
-    const auto pressure = touching ?
-        std::clamp<std::uint32_t>(
-            sample.pressure, 1U, protocol::stylusPressureMaximum) :
-        0U;
-    const auto distance = touching ?
-        0U : std::min(sample.distance, protocol::stylusDistanceMaximum);
-    axis(report, axisX, static_cast<std::int32_t>(std::min(
-        sample.x, protocol::touchscreenAbsoluteMaximum)));
-    axis(report, axisY, static_cast<std::int32_t>(std::min(
-        sample.y, protocol::touchscreenAbsoluteMaximum)));
-    axis(report, axisPressure, static_cast<std::int32_t>(pressure));
-    axis(report, axisDistance, static_cast<std::int32_t>(distance));
-    axis(report, axisTiltX, std::clamp(
-        sample.tiltX, -protocol::stylusTiltMaximum,
-        protocol::stylusTiltMaximum));
-    axis(report, axisTiltY, std::clamp(
-        sample.tiltY, -protocol::stylusTiltMaximum,
-        protocol::stylusTiltMaximum));
-    if (entering)
-        report.events.push_back(
-            makeEvent(protocol::eventKey, protocol::buttonToolPen, 1));
-    if (touching != (state_ == State::touching))
-        report.events.push_back(makeEvent(
-            protocol::eventKey, protocol::buttonTouch, touching ? 1 : 0));
-    const auto buttons = sample.buttons & stylusButtonMask;
-    buttonEvents(report, buttons_, buttons);
-    state_ = sample.state;
-    buttons_ = buttons;
-    endReport(report);
+    append(protocol::eventKey, protocol::buttonToolPen,
+           tool && !sample.eraser ? 1 : 0);
+    append(protocol::eventKey, protocol::buttonToolRubber,
+           tool && sample.eraser ? 1 : 0);
+    append(protocol::eventKey, protocol::buttonTouch, sample.contact ? 1 : 0);
+    append(protocol::eventKey, protocol::buttonStylus,
+           tool && sample.button ? 1 : 0);
+    append(protocol::eventAbsolute, protocol::absoluteX, positionOf(sample.x));
+    append(protocol::eventAbsolute, protocol::absoluteY, positionOf(sample.y));
+    append(protocol::eventAbsolute, protocol::absolutePressure,
+           sample.contact ? pressureOf(sample) : 0);
+    append(protocol::eventAbsolute, protocol::absoluteTiltX, tilt.x);
+    append(protocol::eventAbsolute, protocol::absoluteTiltY, tilt.y);
+    append(protocol::eventAbsolute, protocol::absoluteDistance,
+           hover ? distanceOf(sample) : 0);
+    append(protocol::eventSynchronize, protocol::synchronizeReport, 0);
     return report;
 }
 
-HardwareReport Stylus::leave()
+std::array<protocol::InputEvent, stylusNeutralReportSize>
+stylusNeutralReport() noexcept
 {
-    using State = StylusSample::State;
-    HardwareReport report;
-    if (state_ == State::outOfRange)
-        return report;
-    buttonEvents(report, buttons_, 0);
-    if (state_ == State::touching) {
-        axis(report, axisPressure, 0);
-        report.events.push_back(
-            makeEvent(protocol::eventKey, protocol::buttonTouch, 0));
-    }
-    report.events.push_back(
-        makeEvent(protocol::eventKey, protocol::buttonToolPen, 0));
-    state_ = State::outOfRange;
-    buttons_ = 0;
-    endReport(report);
-    return report;
-}
-
-void Stylus::reset() noexcept
-{
-    state_ = StylusSample::State::outOfRange;
-    buttons_ = 0;
-    sent_ = {};
+    return {{
+        {protocol::eventKey, protocol::buttonToolPen, 0},
+        {protocol::eventKey, protocol::buttonToolRubber, 0},
+        {protocol::eventKey, protocol::buttonTouch, 0},
+        {protocol::eventKey, protocol::buttonStylus, 0},
+        {protocol::eventAbsolute, protocol::absolutePressure, 0},
+        {protocol::eventAbsolute, protocol::absoluteDistance, 0},
+        {protocol::eventSynchronize, protocol::synchronizeReport, 0},
+    }};
 }
 
 } // namespace uml::input::virtio

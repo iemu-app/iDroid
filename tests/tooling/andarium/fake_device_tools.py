@@ -18,8 +18,13 @@ error); ``FAKE_REPORT_LIST`` (``fail``, ``garbage``) and ``FAKE_REPORT_COPY``
 (``fail``, ``short``, ``rename``) break the listing and the copy, and a failure
 prints an invented report name on stderr. Other ``FAKE_*`` variables choose a
 failure: ADB (``never-ready``), CONSOLE (``silent`` after power off), AUTH
-(``missing`` line), FOCUS (``alert`` or ``stuck``), GUEST (``dies``) and
-LOCKED. ``FAKE_START_AFTER=TOOL:OTHER``
+(``missing`` line), AOT (``other-release``: the component is not entered;
+``silent``: no line about it), FOCUS (``alert`` or ``stuck``), GUEST (``dies``)
+and LOCKED. ``FAKE_LAUNCH_STATES`` lists the launch state of each ``am start -W``
+in order (COLD when the list ends or names none): HOT prints no
+``Displayed`` line, as a launch that resumes a running activity does on the
+guest, NONE prints no ``LaunchState`` line, and NOMARK reports COLD but logs
+no ``Displayed`` line. ``FAKE_START_AFTER=TOOL:OTHER``
 holds TOOL (``launch`` or ``iproxy``) back until OTHER has recorded itself,
 which fixes the order two concurrently started processes appear in
 ``commands.jsonl``; without it that order is the scheduler's. Nothing here
@@ -150,7 +155,9 @@ def info_details(arguments: list[str]) -> int:
     hardware = {} if udid == "none" else {"udid": udid}
     emit_json(arguments, json.dumps({"result": {
         "identifier": "00000000-0000-0000-0000-000000000000",
-        "properties": {"hardware": hardware}}}))
+        "properties": {"hardware": hardware},
+        "deviceProperties": {"name": os.environ.get(
+            "FAKE_DEVICE_NAME", "Fake iOS device")}}}))
     return 0
 
 
@@ -197,14 +204,47 @@ def launch(arguments: list[str]) -> int:
         name[len(CHILD):]: value
         for name, value in os.environ.items() if name.startswith(CHILD)
     }
-    record("launch", arguments, environment=environment)
     signal.signal(signal.SIGINT, lambda *_: terminate())
     signal.signal(signal.SIGTERM, lambda *_: terminate())
+    if diagnostic := os.environ.get("FAKE_DEVICE_DIAGNOSTIC"):
+        print(diagnostic, flush=True)
+    record("launch", arguments, environment=environment)
+    if refusal := os.environ.get("FAKE_GUEST_REFUSAL"):
+        print(refusal, flush=True)
+        while True:
+            time.sleep(0.1)
     print("Andarium thermal state: phase=start state=nominal uptime=2.0",
           flush=True)
     if os.environ.get("FAKE_AUTH") != "missing":
         print("Kernarium: ADB authorization is off for this launch",
               flush=True)
+    aot = os.environ.get("FAKE_AOT")
+    # A device console ends its lines with a carriage return and a line feed.
+    ending = "\r\n" if os.environ.get("FAKE_CONSOLE_EOL") == "crlf" else "\n"
+
+    def say(line: str) -> None:
+        sys.stdout.write(line + ending)
+        sys.stdout.flush()
+
+    if aot != "silent":
+        # The emulator's line about the component at its start: a launch that
+        # asks for none states no release; FAKE_AOT=other-release is a blob the
+        # booted release does not fit; FAKE_AOT=restart-refused enters it at the
+        # start and has the guest restarted, with another start's line, once
+        # the workload has run.
+        if environment.get("ANDARIUM_AOT") == "0":
+            say("Darwin AOT: not entered: the launch states no release")
+        elif aot == "other-release":
+            say("Darwin AOT: not entered: manifest digest differs "
+                "(blob 0123456789ab, booted ba9876543210)")
+        else:
+            say("Darwin AOT: entered release 20261121-los24-r29 "
+                "(blob 391176192 bytes, 60 libraries)")
+    if os.environ.get("FAKE_GUEST_LINE"):
+        # The guest's own console is relayed into the same stream: a line that
+        # carries the emulator's words behind the kernel's timestamp is the guest's.
+        say("[   12.345678][    T1] init: Darwin AOT: entered release 20261121-los24-r29 "
+            "(blob 391176192 bytes, 60 libraries)")
     focus = os.environ.get("FAKE_FOCUS")
     if focus:
         print("Andarium: application inactive", flush=True)
@@ -214,8 +254,22 @@ def launch(arguments: list[str]) -> int:
     if os.environ.get("FAKE_GUEST") == "dies":
         print("Andarium: runtime returned 1", flush=True)
         return 0
+    restarted = False
+    rewrite = None
     while not (STATE / "poweroff").exists():
+        if not restarted and (STATE / "workload-ran").exists():
+            restarted = True
+            rewrite = after_the_work(aot, say, ending)
         time.sleep(0.02)
+    if rewrite is not None:
+        # The run is reading the console while it waits for the runtime's end:
+        # another process then writes ordinary text, of the same length, over
+        # what it has read.
+        time.sleep(1.0)
+        path, begin, end = rewrite
+        with open(path, "r+b") as handle:
+            handle.seek(begin)
+            handle.write(b"#" * (end - begin - 1) + b"\n")
     if os.environ.get("FAKE_CONSOLE") == "silent":
         while True:
             time.sleep(0.1)
@@ -223,6 +277,77 @@ def launch(arguments: list[str]) -> int:
           flush=True)
     print("Andarium: runtime returned 0", flush=True)
     return 0
+
+
+RESTART_MARKER = "guest restarting (command 'shell', restart 1)"
+ENTERED_LINE = "Darwin AOT: entered release 20261121-los24-r29 (blob 391176192 bytes, 60 libraries)"
+BANNER_LINE = "[    9.000000][    T0] Linux version 6.18.1 (kernarium@host) #1 SMP"
+HELD_LINE = ("Kernarium: the restarted guest waits until the application releases its GPU "
+             "requests or resumes the guest")
+RELEASED_LINE = "Kernarium: the restarted guest may boot"
+ANSWERED_LINE = "Kernarium: restart 1: the new guest's console answers"
+
+
+def after_the_work(aot: str | None, say, ending: str):
+    """What the console shows once the measured work has run (FAKE_AOT):
+    ``restart-refused`` another start's line that refuses the blob;
+    ``restart-nothing`` the launcher's restart marker and nothing after it;
+    ``restart-half`` the marker and half a line; ``restart-entered`` the marker and
+    a line that enters it; ``restart-held`` the marker and the runtime's line that the
+    restarted guest waits (a restart the run ended while it was held),
+    ``restart-released`` and then that it may boot, ``restart-answered`` the marker and
+    that the new guest's console answers, with ``-half`` half a word of the line;
+    ``second-boot`` a kernel banner and no line, ``second-boot-entered`` a line and a
+    banner. FAKE_CONSOLE_MEDDLE then does what another process
+    may to the runner's held console file: ``truncate`` cuts out
+    what was written just now, ``replace`` rotates the file away and leaves one
+    that holds what it held before, ``append`` writes a refusal to it, and ``rewrite``
+    (returned to the caller, which does it once the run has been reading) writes
+    ordinary text of the same length over what was written just now."""
+    meddle = os.environ.get("FAKE_CONSOLE_MEDDLE")
+    if meddle:
+        (path,) = pathlib.Path(os.environ["FAKE_ARTIFACT_ROOT"]).glob("*/console.log")
+        snapshot = path.read_bytes()
+    lines = {
+        "restart-refused": ["Darwin AOT: not entered: the launch states no release"],
+        "restart-nothing": [RESTART_MARKER],
+        "restart-entered": [RESTART_MARKER, ENTERED_LINE],
+        "restart-held": [RESTART_MARKER, HELD_LINE],
+        "restart-released": [RESTART_MARKER, HELD_LINE, RELEASED_LINE],
+        "restart-answered": [RESTART_MARKER, HELD_LINE, RELEASED_LINE, ANSWERED_LINE],
+        "restart-answered-half": [RESTART_MARKER, HELD_LINE, RELEASED_LINE, ANSWERED_LINE],
+        "second-boot": [BANNER_LINE],
+        "second-boot-entered": [ENTERED_LINE, BANNER_LINE],
+        "restart-half": [RESTART_MARKER],
+    }.get(aot or "", [])
+    for line in lines:
+        say(line)
+    if aot in ("restart-half", "restart-answered-half"):
+        sys.stdout.write("Darwin AOT: entered rel" if aot == "restart-half" else "Darwin AO")
+        sys.stdout.flush()
+    if not meddle:
+        return None
+    # The runner now filters stdout through a pipe. Wait for the bytes the
+    # fake just emitted to reach the held file before changing that file.
+    before = len(snapshot)
+    end = before + sum(len((line + ending).encode()) for line in lines)
+    deadline = time.monotonic() + 5
+    while path.stat().st_size < end:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("the fake console did not reach the held file")
+        time.sleep(0.01)
+    if meddle == "truncate":
+        os.truncate(path, before)
+    elif meddle == "replace":
+        path.rename(path.with_suffix(".log.rotated"))
+        path.write_bytes(snapshot)
+    elif meddle == "append":
+        # Longer than what this tool writes after it, so that it is not written over.
+        with open(path, "ab") as handle:
+            handle.write(("Darwin AOT: not entered: " + "x" * 400 + "\n").encode())
+    elif meddle == "rewrite" and lines:
+        return path, before, end
+    return None
 
 
 def terminate() -> None:
@@ -233,7 +358,8 @@ def terminate() -> None:
 def iproxy(arguments: list[str]) -> int:
     record("iproxy", arguments)
     if os.environ.get("FAKE_IPROXY") == "fail":
-        print("no device found", file=sys.stderr)
+        print(os.environ.get("FAKE_DEVICE_DIAGNOSTIC", "no device found"),
+              file=sys.stderr)
         return 1
     port = int(arguments[-1].split(":")[0])
     with socket.socket() as listener:
@@ -251,6 +377,9 @@ def adb(arguments: list[str]) -> int:
         arguments = arguments[2:]
     never = os.environ.get("FAKE_ADB") == "never-ready"
     command = arguments[0]
+    diagnostic = os.environ.get("FAKE_DEVICE_DIAGNOSTIC")
+    if diagnostic and command == "logcat" and ("-d" in arguments or "-g" in arguments):
+        print(diagnostic)
     if command == "connect":
         print(f"{'failed to connect' if never else 'connected'} to "
               f"{arguments[1]}")
@@ -269,13 +398,28 @@ def adb(arguments: list[str]) -> int:
         (STATE / "pushed" / pathlib.PurePosixPath(arguments[2]).name
          ).write_bytes(source.read_bytes())
     elif command == "logcat":
-        if "-d" in arguments:
-            components = (STATE / "launched").read_text().split() \
-                if (STATE / "launched").exists() else []
-            for component in components:
+        launched = STATE / "launched"
+        launches = launched.read_text().splitlines() if launched.exists() else []
+        cleared = STATE / "logcat-cleared"
+        if "-c" in arguments:
+            # The log starts again after the launches so far.
+            cleared.write_text(str(len(launches)))
+        elif "-d" in arguments:
+            skip = int(cleared.read_text()) if cleared.exists() else 0
+            for launch in launches[skip:]:
+                component, state = launch.split()
                 package = component.split("/", 1)[0]
-                sys.stdout.write(LOGCAT.format(
-                    component=component, displayed=f"{package}/.Main"))
+                text = LOGCAT.format(
+                    component=component, displayed=f"{package}/.Main")
+                if state in ("HOT", "NOMARK"):
+                    # A resumed activity is started but never "displayed".
+                    text = "".join(line for line in text.splitlines(True)
+                                   if "Displayed" not in line)
+                sys.stdout.write(text)
+        elif "-g" in arguments:
+            for buffer in ("main", "system", "crash"):
+                print(f"{buffer}: ring buffer is 256 KiB (254 KiB consumed), "
+                      "max entry 5120 B, max payload 4068 B")
     elif command == "shell":
         return shell(arguments[1])
     return 0
@@ -319,6 +463,7 @@ def settings(words: list[str]) -> None:
 
 
 def shell(text: str) -> int:
+    diagnostic = os.environ.get("FAKE_DEVICE_DIAGNOSTIC")
     if text == "getprop sys.boot_completed":
         polls = STATE / "boot-polls"
         count = int(polls.read_text()) + 1 if polls.exists() else 1
@@ -357,12 +502,28 @@ def shell(text: str) -> int:
     elif text in ("reboot -p", "svc power shutdown"):
         (STATE / "poweroff").write_text(text)
     elif text.startswith("sh /data/local/tmp/"):
+        (STATE / "workload-ran").write_text(text)
+        time.sleep(0.5)
         print("workload ran")
+        if diagnostic:
+            print(diagnostic, file=sys.stderr)
         print(f"ANDARIUM_SCRIPT_EXIT:{os.environ.get('FAKE_SCRIPT_EXIT', 0)}")
-    elif text.startswith("am start -W -n "):
-        with (STATE / "launched").open("a") as launched:
-            launched.write(text.split()[-1] + "\n")
-        print("Status: ok\nTotalTime: 321")
+    elif text.startswith(("am start -W -n ", "am start -S -W -n ")):
+        component = text.split()[-1]
+        launched = STATE / "launched"
+        index = len(launched.read_text().splitlines()) if launched.exists() else 0
+        states = os.environ.get("FAKE_LAUNCH_STATES", "").split(",")
+        state = states[index] if index < len(states) and states[index] else "COLD"
+        with launched.open("a") as record_file:
+            record_file.write(f"{component} {state}\n")
+        if " -S " in text:
+            print(f"Stopping: {component.split('/', 1)[0]}")
+        print("Status: ok")
+        if diagnostic:
+            print(diagnostic)
+        if state != "NONE":
+            print(f"LaunchState: {'COLD' if state == 'NOMARK' else state}")
+        print("TotalTime: 321")
     elif text == "date +%s.%N":
         print("200.000")
     return 0

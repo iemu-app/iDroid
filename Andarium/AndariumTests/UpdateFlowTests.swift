@@ -19,12 +19,34 @@ final class StubDriver: RuntimeDriver {
 
     init(plan: StartPlan?) { self.plan = plan }
 
-    func create(_ guest: Guest, progress: @escaping @Sendable (Double) -> Void) async throws -> Guest { guest }
+    /// What Set Up would be refused over, as the folder's listing says.
+    var existingStorage: SetUpRefusal?
+    func setUpRefusal() -> SetUpRefusal? { existingStorage }
+    /// What Set Up fails with, as over files that are already there.
+    var createError: (any Error)?
+    func create(_ guest: Guest, progress: @escaping @Sendable (Double) -> Void) async throws -> Guest {
+        if let createError { throw createError }
+        return guest
+    }
+    private(set) var repaired: [Guest] = []
+    var repairError: (any Error)?
+    func repairSettings(_ guest: Guest) async throws -> Guest {
+        if let repairError { throw repairError }
+        repaired.append(guest)
+        return guest
+    }
     private(set) var erased = 0
     var eraseFails = false
+    /// The erase, once the files are gone, goes on only when this is false:
+    /// the time a real erase takes to delete the rest, in which a save would
+    /// write the guest back. Held at most ten seconds.
+    var eraseHeld = false
     func erase(progress: @escaping @Sendable (Double) -> Void) async throws {
         if eraseFails { throw InstanceError.refused("Nothing could be deleted.") }
         erased += 1
+        savedGuest = nil
+        let deadline = ContinuousClock.now + .seconds(10)
+        while eraseHeld, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     }
     /// Makes the next saves fail, as a full disk does.
     var saveError: (any Error)?
@@ -39,6 +61,9 @@ final class StubDriver: RuntimeDriver {
     /// What the data disk holds now; a test sets it as a run would.
     var diskUsedBytes: UInt64 = 0
     func measuredUsedBytes() -> UInt64 { diskUsedBytes }
+    /// The values that tell this installation apart, as a run's driver knows them.
+    var identifiers = GuestIdentifiers.none
+    func guestIdentifiers() -> GuestIdentifiers { identifiers }
     /// How many times the model asked to stop the start under way.
     private(set) var guestStops = 0
     func stopGuest() { guestStops += 1 }
@@ -103,6 +128,8 @@ final class StubDriver: RuntimeDriver {
     var rootApkURL: URL?
     var kernelSURelease: KernelSURelease?
     var guestShell: (any GuestShell)?
+    /// The runtime's port forwarding, as a test with it plays it (`PortForwardingModelTests`).
+    var portForwarding: (any PortForwardingSource)?
     /// The runtime's record of the run that was begun, as the test plays it.
     var sessionRecord: SessionRecord?
     /// The runtime's own record files, for a test that plays a relaunch
@@ -127,6 +154,9 @@ final class StubDriver: RuntimeDriver {
     /// What Settings' "When hot" told the driver, in order.
     private(set) var heatLimits: [Bool] = []
     func setHeatLimit(_ on: Bool) { heatLimits.append(on) }
+    /// How often the choice in force changed while a guest could be running.
+    private(set) var backgroundModeChanges = 0
+    func backgroundModeChanged() { backgroundModeChanges += 1 }
     /// What the Haptics switch told the driver.
     var haptics = true
     func setHaptics(_ on: Bool) { haptics = on }
@@ -163,7 +193,20 @@ final class StubDriver: RuntimeDriver {
         return memories[min(memoryAsked, memories.count - 1)]
     }
     var debuggerAttached = false
-    func jitDebuggerAttached() -> Bool { debuggerAttached }
+    /// How many times the attachment was read: where the JIT is not offered the
+    /// process is never probed.
+    private(set) var attachmentReads = 0
+    func jitDebuggerAttached() -> Bool {
+        attachmentReads += 1
+        return debuggerAttached
+    }
+    /// Answers that come first, in turn, before `jitAnswer`; a hook runs as the
+    /// preparation is asked, for a test that has a debugger come or go meanwhile.
+    var jitAnswersFirst: [JitAnswer] = []
+    var onPrepareJit: (() -> Void)?
+    /// Runs once as the answer is ready, after the debugger that served the
+    /// request left: for another to attach before the application reads it.
+    var afterPrepareJit: (() -> Void)?
     /// What the JIT preparation answers and what it was asked, in order. A
     /// debugger that serves the request has left once the answer is ready or
     /// disabled. A test can hold the preparation to have a start catch it.
@@ -171,12 +214,25 @@ final class StubDriver: RuntimeDriver {
     private(set) var jitAsked: [(wanted: Bool, shape: JitShape)] = []
     var holdsJit = false
     private var heldJit: CheckedContinuation<Void, Never>?
+    /// What a ready answer prepared the memory for, and whether that holds a
+    /// guest (the runtime's rule: by default the same shape).
+    private(set) var jitPrepared: JitShape?
+    var jitHolds: (JitShape, JitShape) -> Bool = { $0 == $1 }
     func prepareJit(wanted: Bool, shape: JitShape) async -> JitAnswer {
         jitAsked.append((wanted, shape))
         if holdsJit { await withCheckedContinuation { heldJit = $0 } }
-        let answer = wanted ? jitAnswer : .disabled
+        onPrepareJit?()
+        let answer = wanted ? (jitAnswersFirst.isEmpty ? jitAnswer : jitAnswersFirst.removeFirst()) : .disabled
         if answer == .ready || answer == .disabled { debuggerAttached = false }
+        if wanted, answer == .ready { jitPrepared = shape }
+        if let after = afterPrepareJit {
+            afterPrepareJit = nil
+            after()
+        }
         return answer
+    }
+    func jitMemoryFits(_ shape: JitShape) -> Bool {
+        jitPrepared.map { jitHolds($0, shape) } ?? false
     }
     func releaseJit() {
         heldJit?.resume()
@@ -221,6 +277,9 @@ final class StubDriver: RuntimeDriver {
     func createBugReport(update: @escaping @Sendable (BusyUpdate) -> Void) async throws -> URL {
         try await bugReport(update)
     }
+    /// The words about Bluetooth the driver gives the bug report; none for a driver with no session.
+    var bluetoothReport: BugReportArchive.Entry?
+    func bluetoothReportEntry() -> BugReportArchive.Entry? { bluetoothReport }
     var install: (@Sendable (@Sendable (BusyUpdate) -> Void) async throws -> Void) = { _ in }
     private(set) var installed = 0
     /// Whether each attempt carried the flag, in order.
@@ -273,13 +332,31 @@ final class StubDriver: RuntimeDriver {
     /// The change writes the list and then fails, leaving `accessibility_enabled`
     /// as it was: a write that stopped half way.
     var screenReaderChangeFailsAfterListWrite = false
+    /// Services that bind without asking to explore by touch (an accessibility
+    /// menu, say): turned on, they leave `touch_exploration_enabled` off.
+    var screenReaderServicesWithoutTouchExploration: Set<String> = []
+    /// The change's own report still shows a service asking to explore by touch
+    /// when the service that kept it on (TalkBack) is gone: the guest unbinds a
+    /// moment later, and a read after it says so.
+    var screenReaderReportLagsTouchExploration = false
+    /// The number (from 1) of the change that fails before it writes: a second
+    /// change of one request that cannot be made.
+    var screenReaderChangeThrowsAt: Int?
     /// What opening Android's settings does besides counting: wait, then fail.
     var accessibilitySettingsDelay = Duration.zero
     var accessibilitySettingsError: Error?
     struct ScreenReaderCall: Equatable {
         var on: Bool
-        var service: String
+        var services: [String]
+        init(on: Bool, services: [String]) {
+            self.on = on
+            self.services = services
+        }
+        init(on: Bool, service: String) { self.init(on: on, services: [service]) }
     }
+    /// Packages the guest does not have: a change that turns on one of their
+    /// services is refused and writes nothing, as the command does.
+    var screenReaderUninstalled: Set<String> = []
     private(set) var screenReaderReads = 0
     private(set) var screenReaderChanges: [ScreenReaderCall] = []
     private(set) var accessibilitySettingsOpened = 0
@@ -317,9 +394,16 @@ final class StubDriver: RuntimeDriver {
             return false
         }
     }
-    func changeScreenReader(_ on: Bool, service: String) async throws -> ScreenReaderState {
-        screenReaderChanges.append(ScreenReaderCall(on: on, service: service))
+    func changeScreenReader(_ on: Bool, services: [String]) async throws -> ScreenReaderState {
+        screenReaderChanges.append(ScreenReaderCall(on: on, services: services))
         guard await reachAndroid(after: screenReaderChangeDelay) else { throw CancellationError() }
+        if screenReaderChangeThrowsAt == screenReaderChanges.count {
+            screenReaderErrorsThrown += 1
+            throw AdbFailure(.io(EIO), activity: .screenReader)
+        }
+        if on, services.contains(where: { screenReaderUninstalled.contains(String($0.prefix { $0 != "/" })) }) {
+            throw ScreenReaderRefusal.notInstalled
+        }
         if let screenReaderError, !screenReaderChangeFailsAfterListWrite {
             screenReaderErrorsThrown += 1
             throw screenReaderError
@@ -333,19 +417,31 @@ final class StubDriver: RuntimeDriver {
         // was given, which is the guest's only if the guest still has that
         // variant.
         guard let current = screenReaderState else { throw AdbFailure(.io(EIO), activity: .screenReader) }
-        var enabled = current.enabledServices.filter { !ScreenReader.services.contains($0) }
-        if on { enabled.append(service) }
+        // The command takes TalkBack's components and the service out, and puts
+        // the service back where it turns on.
+        var enabled = current.enabledServices.filter { !ScreenReader.services.contains($0) && !services.contains($0) }
+        if on { enabled += services }
         if screenReaderChangeFailsAfterListWrite {
             screenReaderState = ScreenReaderState(
                 installedService: current.installedService, enabledServices: enabled,
-                accessibilitySetting: current.accessibilitySetting ?? !current.enabledServices.isEmpty)
+                accessibilitySetting: current.accessibilitySetting ?? !current.enabledServices.isEmpty,
+                touchExploration: current.touchExploration, bootCompleted: current.bootCompleted,
+                setupComplete: current.setupComplete)
             screenReaderErrorsThrown += 1
             throw screenReaderError ?? AdbFailure(.io(EIO), activity: .screenReader)
         }
+        // A service that asked to explore by touch binds with it; one that did
+        // not leaves it off.
+        let exploring = enabled.contains { !screenReaderServicesWithoutTouchExploration.contains($0) }
         let after = ScreenReaderState(
-            installedService: current.installedService, enabledServices: enabled, accessibilitySetting: !enabled.isEmpty)
+            installedService: current.installedService, enabledServices: enabled, accessibilitySetting: !enabled.isEmpty,
+            touchExploration: exploring, bootCompleted: current.bootCompleted, setupComplete: current.setupComplete)
         screenReaderState = after
-        return after
+        guard screenReaderReportLagsTouchExploration else { return after }
+        return ScreenReaderState(
+            installedService: after.installedService, enabledServices: after.enabledServices,
+            accessibilitySetting: after.accessibilitySetting, touchExploration: !enabled.isEmpty,
+            bootCompleted: after.bootCompleted, setupComplete: after.setupComplete)
     }
     func openAccessibilitySettings() async throws {
         accessibilitySettingsCalls += 1

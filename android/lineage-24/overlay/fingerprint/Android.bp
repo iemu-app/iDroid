@@ -3,7 +3,7 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-// The fingerprint sensor: the host's own biometrics, asked over vsock 5561.
+// The fingerprint sensor: the host's own biometrics, asked over vsock 5565.
 // The process also takes part in the shared secret negotiation
 // (ISharedSecret/fingerprint) that keys the MAC of its auth tokens.
 cc_binary {

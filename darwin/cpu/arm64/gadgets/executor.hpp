@@ -7,7 +7,6 @@
 #include "cpu/arm64/gadgets/guest_sampler.hpp"
 #include "cpu/arm64/gadgets/program.hpp"
 #include "cpu/arm64/gadgets/tlb.hpp"
-#include "cpu/execution_types.hpp"
 #include "memory/static_guest_memory.hpp"
 
 #include <array>
@@ -93,17 +92,6 @@ public:
 	{
 		return aot_selected_;
 	}
-	/* The run of the engine's block loop that AOT entries are made in
-	 * (engine_adapter.cpp): its interrupt token and instruction budget,
-	 * which rewritten code whose budget runs out asks about instead of
-	 * leaving (aot::Poll), and the instructions the loop counted in it
-	 * (note_aot_retired). Outside a run, or for a token with a callback,
-	 * rewritten code leaves at every spent budget. Defined only with
-	 * UML_AOT. */
-	void begin_aot_run(const ::uml::cpu::InterruptToken &interrupt,
-		std::size_t instruction_budget) noexcept;
-	void note_aot_retired(std::size_t instructions) noexcept;
-	void end_aot_run() noexcept;
 	/* run_block for an AArch32 task (a32/a32_builder.hpp): cpu.pc is an
 	 * A32 or T32 key (aarch32/guest_key.hpp) and every exit leaves it one.
 	 * Retirement, fault positions and ITSTATE follow the contract in
@@ -196,9 +184,6 @@ private:
 		CpuState &cpu, ::uml::memory::StaticGuestMemory &memory,
 		unsigned long generation, std::uint64_t code_changes,
 		std::uint64_t mapping_changes, std::size_t &executed);
-	/* Make aot_, its binder told the host features of build_options_.
-	 * Defined only with UML_AOT. */
-	void make_aot_state();
 	/* run_aot's engine step: the one instruction rewritten code left to the
 	 * engine, as run_trap_enabled_instruction runs it, from a cached
 	 * one-instruction program. Defined only with UML_AOT. */
@@ -300,6 +285,15 @@ namespace stress {
  * them to free: what a space's last holder frees after it. A holder that lets
  * go of a space nobody will run again does not add to it. */
 [[nodiscard]] std::uint64_t limbo_pushes() noexcept;
+/* Shard acquisitions for slot releases on the calling thread. */
+[[nodiscard]] std::size_t release_locks() noexcept;
+struct RetirementScan final {
+	std::size_t slots{};
+	std::size_t locked_slots{};
+	unsigned shards{};
+};
+/* Slab slots visited and occupied shards found since the last read. */
+[[nodiscard]] RetirementScan take_retirement_scan() noexcept;
 /* Renew a shared address space on every Nth body stored in it, 0 for never;
  * the variant starts at every 64th. */
 void set_renewal_period(unsigned stores) noexcept;

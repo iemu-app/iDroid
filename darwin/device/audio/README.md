@@ -1,199 +1,192 @@
 # Virtio Sound
 
 `UML::AudioDevice` serves Virtio device 25 over the common vhost-user
-transport. It exposes two 48 kHz signed-16-bit streams in one function group,
-which the guest driver presents as the two directions of PCM device 0: stereo
-playback, and capture of one or two channels. Mixer controls and jacks are not
-exposed. The device owns protocol validation and stream state; the host output
-belongs to a `PlaybackSink` and the captured audio to a `CaptureSource`.
+transport, exposing three 48 kHz signed-16-bit streams on guest PCM device 0:
+two stereo playback substreams and one 1- or 2-channel capture substream (no
+mixer controls or jacks). The device owns protocol validation and stream state;
+host output belongs to `PlaybackSink` and capture to `CaptureSource`.
 
-macOS and Android enable the service with `--audio`; Kernarium supplies it to
-every guest it runs.
+macOS and Android launchers enable it with `--audio`; Kernarium supplies it to
+every guest.
 
-## Timing
+## Streams
 
-The transport worker runs the device and polls one descriptor, which the
-device's `PeriodClock` owns. The clock is the only time base the device uses,
-so tests inject one and advance it by hand. The Apple output signals the worker
-from AVFAudio callbacks through a bounded completion ring, and the callback path
-does not allocate or lock. iOS owns `AVAudioSession` interruption and route
-recovery inside `ApplePlaybackSink`.
+| Stream id | Direction | The guest sees |
+| --- | --- | --- |
+| 0 | playback, first | playback substream 0 |
+| 1 | capture | capture substream 0 |
+| 2 | playback, second | playback substream 1 |
 
-## Output cycle
+Stream IDs are fixed; the two playback substreams share one transmit queue and
+channel map but maintain independent state, pacing, latency and host outputs.
+The second playback output is created lazily on first setup and torn down on
+device reset, so single-stream guests allocate only one audio-session client.
 
-While a stream plays, the host output runs at an IO cycle of a quarter of the
-guest's buffer, between 64 and 512 frames (`OutputCycle`): the output consumes
-a cycle at a time, so a guest with a short buffer keeps time to refill it, and
-a long buffer keeps the usual cycle. macOS sets the cycle on the output device
-for this process. iOS asks the audio session, which runs at the shortest cycle
-its clients ask for, rounded to one the hardware supports.
+## Playback
 
-## Playback pacing
+- **Timing and IO cycle.** The `uml-audio` transport worker runs at
+  user-initiated QoS on a single `PeriodClock` (injectable for tests); Apple
+  AVFAudio callbacks signal it via a lock-free bounded completion ring. While
+  playing, host IO cycle adapts to a quarter of the guest buffer within
+  `OutputCycle` bounds (`playback_output_cycle.hpp`).
+- **Pacing, latency and underruns.** When host output cannot play, the device
+  discards audio and paces completions on `PeriodClock` so the guest never sees
+  an I/O error. Completed periods report downstream output latency (plus any
+  cushion ahead; 0 when paced, muted or released) for `snd_pcm_delay()`.
+  `UnderrunWatch` counts dry-player gaps on the device thread as a process-wide
+  platform figure reported in session records
+  ([`../../runtime/session_record.hpp`](../../runtime/session_record.hpp)).
+- **Deferred release.** `PCM_RELEASE` returns queued periods immediately but
+  defers pausing the engine and releasing the iOS audio session for
+  `ReleaseDeferral::bound` (`release_deferral.hpp`) so rapid underrun recovery
+  reuses the active session; forced releases (`ReleaseDeferral::mustEndAtOnce`)
+  end immediately.
+- **iOS interruptions and recovery.** During system audio interruptions
+  `ApplePlaybackSink` mutes and paces completions on `MuteClock` without
+  stealing the session from an active app, sharing interruption state across
+  outputs via `interruption_record.hpp`. Stale engines from lost routes are
+  replaced and retried on a bounded schedule (`playback_output_recovery.hpp`).
+  A guest START that reaches an output in a restart wait requests an immediate
+  retry unless one is already in flight. Before iOS 27, an interruption the
+  system reports for a time the app was suspended mutes nothing.
+- **Route changes.** iOS posts route changes that leave the output as it was,
+  such as a category set again. One restarts an output that plays only when its
+  output ports or sample rate differ from those it started on
+  (`routeChangeRestartsOutput`); the engine's own configuration change always
+  restarts it. On iOS the restart runs like taking the session back: muted, on
+  another thread, while `MuteClock` completes the guest's periods.
+- **Log.** The sink logs every interruption and route-change notification with
+  what it carries, every start of the output with the session's IO cycle, and
+  every mute with the mutes so far by cause (`MuteLog`). Mutes within 10 s of a
+  recovery are not logged one by one; they are counted and reported together
+  at most once every 10 s.
 
-The guest's playback pointer advances with each completion, so the device must
-complete periods at the rate real playback would. When the host output cannot
-play, the device discards the data and completes each period one period of real
-time after the one before, on its `PeriodClock`. A start the output refuses
-does not fail the guest's `PCM_START`, and the guest never sees an I/O error
-from an output problem. A stopped stream holds its queued periods; a released
-stream returns every queued period at once, as the Virtio sound specification
-requires.
+## Background
 
-## Latency
+The host application sets background playback policy via `AudioBackground`
+(`audio_background.hpp`, runtime API `set_audio_background`), applied on the
+device thread to all playback outputs:
 
-A completed period's status reports, as the device latency, how long its sound
-still takes to be heard. The guest adds it to the frames it still has queued
-(ALSA's `snd_pcm_delay()`), so it never counts queued periods. A period the
-output consumed reports the output's own latency, including the IO cycle by
-which it reads ahead, measured whenever the output starts; a period nothing
-plays (paced, muted or released) reports 0.
+- `front`: releases the audio session on stream release (after deferred release).
+- `paused`: plays nothing, holds no session, and paces periods on `PeriodClock`
+  so iOS can suspend the app while the guest keeps writing.
+- `media`: retains the audio session across stream releases and standbys until
+  host hold, reset, failure or mode change with no stream, allowing background
+  restarts without reactivation. On iOS, when `set_audio_media_paused` is set
+  and the guest writes sustained digital silence, the engine rests while
+  keeping the session and restarts asynchronously on audible audio
+  (`playback_rest.hpp`).
 
-## Interruptions on iOS
+During a confirmed guest hold (`runtime/guest_hold_participant.hpp`), outputs
+behave as `paused` regardless of mode and acknowledge the hold once no session
+claim or activation thread remains active. Session claims are guarded against
+stale epochs, mode changes and holds (`output_claim.hpp`, `audio_session.hpp`).
 
-When the system takes the audio session (a call, Siri, another app's audio),
-`ApplePlaybackSink` mutes: nothing reaches the player, and the sink completes
-the guest's periods as `played` on the schedule the hardware would have kept
-(`MuteClock`), so the guest sees no pause and its clock keeps its rate. The sink
-takes the session back when the system recommends resuming or once no other app
-plays primary audio, and it never takes the session from an app that still
-plays. The interruption belongs to the session, not the stream: a stream that
-starts during one, or the guest suspending and resuming, joins the mute. Taking
-the session back runs on another thread while the mute clock goes on, so no
-guest write waits longer than its stream's buffer lasts.
+## Media cushion
 
-iOS 27 reports an interruption through the session becoming inactive, which
-carries an interruption context for the system's own, and the system's
-resumption recommendation. Earlier iOS reports both in
-`AVAudioSessionInterruptionNotification`, whose end carries the same advice in
-its options; a beginning it reports for a time the app was suspended mutes
-nothing. The sink and the microphone observe whichever the running system
-posts. The sink acts on interruption events in the order they arrived, an end
-that a later beginning overtook being skipped, and the microphone ignores a
-route change that began before an interruption did. The engine and player calls
-that report an error exist from iOS 27; earlier systems use the calls without a
-report, and a player that is not playing after its start is a failed start.
+For background media resilience, `set_audio_cushion` (runtime API 57; 0
+disables) and `audio_cushion_command` (`hold`, `resume`, `flush`) maintain a
+host-buffered playback cushion ahead of the guest on deep-buffer streams
+(`media_cushion.hpp`, built only in `media` mode when unheld):
 
-iOS posts route changes that leave the output as it was, such as a category or
-mode another part of the app sets again. A route change restarts an output that
-plays only when its output ports or sample rate differ from those it started
-on; the engine's own configuration change always restarts it. A restart runs
-like taking the session back: muted, on another thread, while the mute clock
-completes the guest's periods.
+- Early period completions keep the cushion filled while holding back the
+  oldest outstanding period so guest stalls do not underrun; reported latency
+  includes periods ahead so `snd_pcm_delay()` and `AudioTrack.getTimestamp`
+  track audible playback (after a host-held pause, `getTimestamp` may read
+  ahead until heard sound catches up).
+- Leaving `media` for `front` (or setting depth 0) drains the cushion smoothly
+  at half real time without a clock jump.
+- `hold` pauses playback while preserving the cushion and guest ring. When
+  the guest tears down its stream during a hold, a matching restart can adopt
+  the ahead sound for up to `MediaCushion::heldReleaseBound`. Behind the
+  screen, a hold applied after a deferred release or a hold that keeps only
+  the ring after a deferred stop drains the cushion allows a matching
+  restart without arming an expiry. `resume` continues playback and
+  `flush` drops buffered ahead audio.
 
-A released stream, or one set up again, keeps the session for 2 s, and a start
-within that time takes it over: a guest that recovers from an underrun stops,
-releases, prepares and starts its stream at once, and a session given back in
-between may not be given again while the app is not frontmost. A reset gives
-the session back at once.
+## Activity
 
-An engine made on an output route that was lost (the app spent time in the
-background) never starts again, so the sink replaces it. A start with no route,
-or with a session the system will not activate yet, plays muted and starts a
-fresh engine once a second for up to 15 s before it reports the output as
-unavailable, naming which of the two it waited for; an interruption ends that
-wait, and the wait begins again if the route is missing when the interruption
-ends.
+`AudioBackground` reports playback state changes to `set_audio_activity_callback`
+on the device thread and publishes an atomic state pair `(stream, silence)` for
+`get_audio_activity`:
 
-The sink logs every interruption and route-change notification with what it
-carries, every start of the output with the session's IO cycle, and every mute
-with the count of mutes so far by cause. A mute that begins within 10 s of a
-recovery is not logged on its own; those are counted and reported together at
-most once every 10 s.
+- `started`, `stopped` and `released` track the aggregate state of both
+  playback streams (most active wins; device reset unwinds active streams).
+- `silent` fires once every running stream has written `silenceFrames` (60 s)
+  of digital silence or idled while unheld; `sound` fires on the first audible
+  period on any running stream (`audio_background.hpp`).
+- System interruptions and route changes are not hub events; the application
+  observes them from iOS.
+
+## Limits
+
+- Guest media paused by an interruption resumes only on an iOS end notice with
+  "should resume"; automatic unmuting covers running streams only.
+- An in-flight `setActive` call has no wall-clock bound and may outlast a
+  concurrent pause, interruption or hold; if the sound thread cannot settle
+  within the hold budget, the hold fails and playback remains paused until
+  resume.
+- `SILENT`/`SOUND` reflect periods accepted by the device, up to one buffer
+  before output; up to 32 loader events may queue ahead of the main queue.
+- Host holds release playback clients only; an enabled microphone retains its
+  own claim on the shared session. A guest crash that freezes the sound thread
+  holds its claim until process exit.
 
 ## Capture
 
-While the guest records, the device completes one receive buffer per period of
-real time on its `PeriodClock`, from `PCM_START` on, whatever the capture source
-holds, so the guest's capture clock never depends on a source. A guest that
-falls behind loses the oldest audio. The `CaptureSource` fills the front of each
-period and leaves the rest zero, and it cannot fail a stream: one that cannot
-deliver audio returns nothing and the guest records silence. The default source
-is silent, which is what the Android audio policy's built-in microphone needs
-to open input streams.
+While recording, the device completes one receive buffer per period on
+`PeriodClock` regardless of source readiness; late guests drop oldest audio,
+and unavailable sources deliver silence (the default source is silent).
 
 ## Microphone
 
-The product records from the host microphone only when the user turns the
-Microphone setting on. Off is the default: the guest records silence, nothing
-reads or opens the microphone, and no permission prompt can appear.
+Host microphone capture is off by default: the guest records silence and no
+permission prompt can appear.
 
-- `MicrophoneSwitch` holds the setting and the system's permission behind it
-  (`UML::MicrophoneAuthorization`). Only the user's act of turning the setting
-  on, `enable()`, can show the system prompt; `restore()` carries an earlier
-  choice into a new run and never asks. A denied or not-yet-asked microphone is
-  the same silence as an off one.
-- `MicrophoneCaptureSource` runs the `MicrophoneInput` only while the guest
-  records and the switch is active, so the system's recording indicator is lit
-  only while a guest listens, and while the switch's standby holds: a camera of
-  the guest is in video mode (`CameraDeviceOptions::onVideoMode`), which is
-  when the guest is about to record and the system needs time to open the
-  microphone. Standby opens the input before the guest starts (mono until a
-  recording has said otherwise, opened again if the recording asks for other
-  channels). The guest's start is a boundary (`CaptureRing::restart`): what the
-  ring held, what the sample-rate converter holds (`MicrophoneTap` resets it),
-  a buffer the audio thread received before it and writes after it, and the
-  frames of a buffer that began before it are dropped, so the recording begins
-  with audio captured after the start, not with sound from before it, and keeps
-  what the audio thread writes while the start is made. It
-  changes neither the setting nor the permission, and it closes with video mode
-  unless the guest is recording. The indicator is lit, and a Bluetooth headset
-  is on the hands-free profile, from the open to the close, not from the
-  recording's start to its end. An application that records with no preview is
-  in video mode if it asks for the picture stabilized, as Android's record
-  template does; one that records without asking opens the microphone when it
-  starts, as before.
+- `MicrophoneSwitch` (`microphone_switch.hpp`) guards the setting and
+  `UML::MicrophoneAuthorization`. Only user-triggered `enable()` may prompt;
+  `restore()` preserves prior choice without prompting.
+- `MicrophoneCaptureSource` runs `MicrophoneInput` only while recording or
+  during camera video-mode standby (`CameraDeviceOptions::onVideoMode`), so the
+  recording indicator lights only when listening or in standby. Recording start
+  resets the capture ring and resampler (`CaptureRing::restart`) so pre-start
+  audio is never recorded.
 - The source reports to the switch what the guest's recording gets
   (`MicrophoneSwitch::reportCapture`): idle, the microphone, or silence (the
-  setting off, the permission not granted, a microphone that does not
-  start), once for each change, and idle when it goes away under a recording
-  guest; standby alone is no recording. The switch's one observer
-  (`setCaptureObserver`) hears the capture in force when it is set, which is
-  how the Kernarium runtime's microphone state reaches an application.
-- On iOS the microphone never takes the audio session from an app that plays or
-  records, such as a call. The session is shared with the output
-  (`audio_session.hpp`); macOS has no audio session.
-- The shared session's category is set only when the plan or the session's
-  reported settings changed.
-- While the guest records, a connected Bluetooth headset is the input, over the
-  hands-free profile (full bandwidth where the headset supports high-quality
-  recording), and the headset's output moves to that profile too, at telephone
-  quality where it has no better, until the recording stops. Playback alone
-  keeps the playback category and A2DP (`audio_session_category.hpp`). A route
-  change under a recording, a headset connecting or leaving, builds the
-  microphone's engine again on the same session, and the output restarts on the
-  new route and measures its latency again.
+  setting off, no permission, a microphone that does not start), once per
+  change; standby alone is no recording. The switch's one observer
+  (`setCaptureObserver`) is how the Kernarium runtime's microphone state
+  reaches an application.
+- On iOS, the microphone shares `audio_session.hpp` with playback, never steals
+  the session from another active app, and switches to play-and-record with
+  Bluetooth hands-free (high-quality recording where supported) only while
+  recording, returning to playback/A2DP afterwards (`audio_session_category.hpp`).
+  Route changes rebuild the input engine and remeasure output latency.
 
-macOS enables it with `--audio-input=host` (`silent` is the default): the
-launcher turns the switch on at start, which is when macOS asks, on behalf of the
-app that started it. Kernarium's Microphone setting is described in
-[`../../../Kernarium/README.md`](../../../Kernarium/README.md).
+macOS enables host capture with `--audio-input=host` (default `silent`).
+Kernarium's setting is in [`../../../Kernarium/README.md`](../../../Kernarium/README.md).
 
 ## Null output
 
-`--audio-output=null` selects a sink that plays nothing: every period is
-discarded and paced as above. A conformance campaign uses it so that tone-playing
-tests make no sound. `host` is the default.
+`--audio-output=null` (default `host`) discards audio while keeping real-time
+pacing, cushion holds, activity events and host holds without touching the host
+audio session. iOS Simulator runtimes (never device runtimes) select the null
+output when `KERNARIUM_AUDIO_OUTPUT=null`
+([`Kernarium/README.md`](../../../Kernarium/README.md#automation-runs)).
 
 ## Tests
 
-`virtio-sound-protocol`, `virtio-sound-microphone` (over fakes, never opening
-the microphone or showing a prompt), `audio-mute-clock`, `audio-output-cycle`,
-`audio-session-category` (the session's category and options),
-`guest-virtio-sound-suspend` (a guest suspended under a playing and a paused
-stream, see [`../../../kernel/common/README.md`](../../../kernel/common/README.md))
-and `guest-virtio-sound-delay` (a guest's `snd_pcm_delay()` against when its
-last period completes) cover the device. `UML_TEST_APPLE_AUDIO=ON` adds
-`apple-audio-playback`, `apple-audio-interruption` (on iOS 27, and
-`apple-audio-interruption-ios26` on iOS 26, the floor) and
-`guest-virtio-sound-delay-host` (see
-[`../../../docs/testing.md`](../../../docs/testing.md)); a real interruption on
-a device comes from Kernarium's `AudioInterrupter` test application (see
-[`../../../Kernarium/README.md`](../../../Kernarium/README.md)).
+Unit: `virtio-sound-protocol`, `virtio-sound-microphone`,
+`audio-background-hold`, `audio-mute-clock`, `audio-output-recovery`,
+`audio-output-cycle`, `audio-interruption-record`, `audio-underrun`,
+`audio-service-thread`, `audio-session-category`, `audio-output-rest`,
+`audio-media-cushion`, `audio-media-cushion-device`. Integration:
+`guest-virtio-sound-suspend`, `guest-virtio-sound-delay`,
+`guest-virtio-sound-two-streams`. Hardware (`UML_TEST_APPLE_AUDIO=ON`,
+[`../../../docs/testing.md`](../../../docs/testing.md)): `apple-audio-playback`,
+`apple-audio-interruption`, `apple-audio-interruption-ios26`,
+`guest-virtio-sound-delay-host`, plus Kernarium's `AudioInterrupter` app.
 
-The real microphone is checked by hand, because granting access is the user's
-act: start a guest with `--audio-input=host`, answer the prompt, and record in
-the guest (`tinycap` on Android, `arecord` on Linux). The recording indicator
-lights while the guest records and goes out when it stops; with the setting off,
-or access denied, the capture is silence at the same rate. A Bluetooth headset
-is checked the same way on an iPhone or iPad, connected before and during the
-recording.
+Verify the real microphone manually (`--audio-input=host`, record with
+`tinycap`/`arecord`, check indicator and Bluetooth headset transitions on
+iOS).

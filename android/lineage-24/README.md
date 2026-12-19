@@ -1,153 +1,128 @@
 # LineageOS 24 UML guest producer
 
-This directory owns the standalone LineageOS 24 guest producer for Darwin UML.
-LineageOS 24.0 is Android 17: its tree is the AOSP `android-17.0.0_r1` release
-with LineageOS's forks of the projects it changes. The exact source identity and
-product name live in [`metadata/lineage.env`](metadata/lineage.env). The guest
-kernel is not owned here: it is the mainline kernel line built with its Android
-overlay, described in
+This directory owns the standalone LineageOS 24 (Android 17, AOSP
+`android-17.0.0_r1` plus LineageOS forks) guest producer for Darwin UML. Exact
+source identity and product name live in
+[`metadata/lineage.env`](metadata/lineage.env). The guest kernel is owned by
 [`../../kernel/mainline-6.18`](../../kernel/mainline-6.18/README.md#android-product).
 
-The producer runs locally on an x86_64 Linux builder. Repository scripts accept
-builder-local paths only; transport, machines, accounts, and credentials are
-outside this repository.
+The producer runs locally on an x86_64 Linux builder with builder-local paths
+only; transport, hosts, accounts, and credentials stay outside this repository.
 
 ## Producer boundary
 
-`build/prepare-sources.sh` is the only producer command allowed to use the
-network; it pins the Android source and the guest Mesa source. Patching,
-builds, verification, image assembly, and publication are offline (a `build/make` topic,
-route `p0002`, keeps `lunch` from calling LineageOS's network-reading
-`roomservice.py`).
+`build/prepare-sources.sh` is the only producer command allowed to access the
+network; patching, builds, verification, image assembly, and publication are
+offline (`p0002` keeps `lunch` from calling `roomservice.py`).
 
-The producer has three independent outputs: the `lineage_andarium` target files
-of the configured build variant (with the kernel-less `init_boot` image and no
-recovery); one static GPT guest disk containing the boot ramdisk; and a compact
-rootfs release installed by Apple consumers. Use the scripts under
-`build/` in that order; each script's `--help` is the canonical interface.
-
-The kernel is an input, not an output: the `android-6.18` artifact the Mac
-builds with `kernel/mainline-6.18/build/build-kernel.sh --product android` and
-publishes with `publish-artifact.py --product android`. The build, the disk
-assembly and the release publisher take it with `--kernel-artifact` and verify
-it against the tracked mainline source. A release ships its kernel files
-unchanged, and updating the artifact never republishes the GPT or invalidates a
-guest bundle.
+The producer produces three outputs using scripts under `build/` (each script's
+`--help` owns its interface): `lineage_andarium` target files (with kernel-less
+`init_boot` and no recovery), one static GPT system disk, and a compact
+rootfs release for Apple consumers. The `android-6.18` kernel artifact is an
+input (`--kernel-artifact`), verified against the tracked mainline source and
+shipped unchanged; updating the kernel never republishes the GPT or invalidates
+a guest bundle.
 
 ## Source and patch ownership
 
-- `metadata/` pins the Android source: `base-manifest.xml` pins every Repo
-  project and `lineage.env` records the snapshot and the product identity.
-- `patches/projects.tsv` maps each changed project from its exact base to its
-  final tree. The generated series under `patches/projects/` are the only
-  maintained modifications to upstream projects; a route (`pNNNN`) is one
-  project's series.
-- `overlay/` owns the complete `device/kernarium/andarium` product tree and is
-  synchronized as one verified unit.
-- `third_party/mesa-venus/` and `third_party/meson2hermetic/` pin the guest
-  Mesa source and the Soong-port converter, each with its own series.
-- `tools/` holds the regenerators, verifiers and release tools; `support/`
-  holds the tracked disk, release and instance policies.
+- `metadata/`: pinned Repo manifest (`base-manifest.xml`), snapshot/product
+  identity (`lineage.env`), Magisk pin (`magisk.env`), and accepted release/AOT
+  descriptors.
+- `patches/projects.tsv` and `patches/projects/`: generated per-project series
+  (`pNNNN` routes), the only maintained modifications to upstream projects.
+- `overlay/`: the `device/kernarium/andarium` product tree, synchronized as one
+  verified unit.
+- `third_party/`: pins for guest Mesa (`mesa-venus/`) and Soong conversion
+  (`meson2hermetic/`), each with its own series.
+- `tools/` and `support/`: regenerators, verifiers, release tools, and tracked
+  disk/release/instance policies.
 
-Every series uses the shared [`scripts/patch_series.py`](../../scripts/patch_series.py)
-format and is identified by the tree it produces: replay applies it to the
-pinned base and requires the final tree recorded in `projects.tsv` or the owning
-`metadata.env`. Never edit generated patch files; amend clean Git topic branches
-and run the matching regenerator under `tools/`.
+Every series uses [`scripts/patch_series.py`](../../scripts/patch_series.py)
+and is identified by its final tree. Never edit generated patch files; amend
+clean topic branches and run the matching regenerator under `tools/`.
 
 ## Android product
 
 The product is `lineage_andarium` (brand and manufacturer iDroid, model
-`iDroid Emu`, device `andarium`; lunch target `lineage_andarium-cp2a-user`):
-the Cuttlefish base with LineageOS's `common_full_tablet_wifionly` chain on top.
-`overlay/lineage_andarium.mk` sets the LineageOS switches and names what the
-product leaves out, chiefly the Cuttlefish virtual hardware that has no Darwin
-UML implementation. `Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and
-`UML vCPU`, which joined are the host's name for its virtual CPU.
+`iDroid Emu`, device `andarium`; lunch target `lineage_andarium-cp2a-user`),
+built on Cuttlefish plus LineageOS's `common_full_tablet_wifionly` chain with
+absent Cuttlefish hardware excluded in `overlay/lineage_andarium.mk`.
+`Build.SOC_MANUFACTURER` and `SOC_MODEL` are `iDroid` and `UML vCPU`, which
+joined are the host's name for its virtual CPU.
 
-- **ABIs.** By default 64-bit only: `arm64-v8a`, with one zygote (`zygote64`),
+- **ABIs.** By default 64-bit only: `arm64-v8a` with one zygote (`zygote64`),
   and an application whose native libraries are all 32-bit does not install.
   When the product sets `UML_ANDROID_MULTILIB` (the iDroid build option
   `ABI_32BIT_APPS`, through `vendor/idroid/config/variables.mk`), the board adds
-  the arm second architecture (ARMv8-A, Cortex-A53, softfp) and the Cuttlefish
-  topic of route `p0001` the multilib core: the ABIs are `arm64-v8a`,
-  `armeabi-v7a` and `armeabi`, in that order (`zygote64_32`). Daemons, HALs and
-  the ramdisks stay 64-bit (`IGNORE_PREFER32_ON_DEVICE`); applications, the
-  secondary zygote and the libraries they load, Mesa's GLES, EGL and Vulkan
-  drivers and the graphics mapper among them, also have 32-bit builds. The
-  secondary zygote does not start at boot: `tools/kernarium_zygote_secondary.rc`
-  defines it disabled, a oneshot that restarts nothing, init.rc does not start
-  it (route `p0045`), and the system server starts it the first time a process
-  needs a 32-bit ABI and stops it once no process it forked is left
-  (`ro.zygote.secondary_on_demand`, route `p0007`). `build/build-aosp.sh` and
-  the target-files verifier hold a build to the configuration its iDroid
-  `build-config.txt` records, and with neither the record nor the option a
-  build is the 64-bit-only product. The host AOT rewrites A64 code only, and the
-  engine runs 32-bit code. The kernel runs 4 KiB pages, as every arm64 guest
-  does. ABI support does not lower the minimum installable target SDK; test an
-  older APK with `adb install --bypass-low-target-sdk-block`. Route `p0048`
-  (bionic) allows the old 32-bit `getdents` system call (ARM 141) in the
-  application seccomp policy, which a 32-bit process inherits: the one line of
-  the allowlist that Android 17 dropped; nothing else of the policy changes.
+  the arm second architecture and route `p0001`'s multilib core: the ABIs are
+  `arm64-v8a`, `armeabi-v7a` and `armeabi` (`zygote64_32`); daemons, HALs,
+  ramdisks and WebView renderers (`p0007`) stay 64-bit. The 32-bit zygote and
+  the 32-bit WebView relro file then start only when a package needs the 32-bit
+  ABI: `system_server` asks init by property, waits without the zygote lock for
+  a bounded time, preloads it before its first connection is published, and
+  gives it the settings it missed (`p0007`, `p0037`); while the 32-bit zygote
+  first starts, other app starts wait for it. `build/build-aosp.sh` and the
+  target-files verifier hold a build to the configuration its iDroid
+  `build-config.txt` records; with neither the record nor the option a build is
+  the 64-bit-only product. The host AOT rewrites A64 code only, and the engine
+  runs 32-bit code. `p0036` keeps 32-bit `getdents` (ARM 141) in the app
+  seccomp allowlist. ABI support does not lower the minimum installable target
+  SDK (`adb install --bypass-low-target-sdk-block` for older APKs).
+- **Compiler target.** The 64-bit native code and ART's compiler (boot image,
+  preopted code, the on-device compiler and the JIT) target ARMv8.2-A with LSE
+  atomics and the dot product, which the virtual CPU runs natively, and ask
+  for no pointer authentication, branch targets, memory tagging, SVE or
+  half-precision arithmetic (the engines run half precision natively only on
+  hosts that have it, and the AOT rewriter steps out on it). The ARMv8.2-A
+  target also admits LOR and DPB encodings, which the guest neither implements
+  nor advertises; compilers do not emit them on their own. The board names the
+  architecture variant, keeps CPU variant `cortex-a53` and names ART's feature
+  list (`overlay/BoardConfig.mk`; a `build/make` topic of route `p0002` reads
+  it); `build/build-aosp.sh` checks the list in the generated dexpreopt config
+  before anything compiles, and the target-files verifier checks the vendor
+  properties against the boot images' recorded features and the native code's
+  atomics. The 32-bit side is unchanged.
 - **Applications.** Settings, a home screen, Files, Package Installer and the
-  LineageOS WebView. There is no browser, app store or
-  install restriction, no microG, and no Google apps, services or closed-source
-  Google code; open-source components built from source are allowed and are the
-  ones listed here. The two prebuilt files under `root/` ([Root files](#root-files))
-  are admitted too: the official Magisk release the pin names, unmodified, and
-  the `init_boot` Magisk's own patcher makes from it. Applications that need
-  absent hardware or LineageOS cloud services are excluded by name in the
-  product makefile, and the build and the verifier assert that list. So are the
-  ones the host stands in for: the gallery (Andarium moves the photos and videos
-  Android saves to the device's photo library), the PDF and media viewers (the
-  device's Quick Look opens what Android views), the calendar, the calculator,
-  the backup app (the guest's data lives in the host application's
-  container), the keyboard, the camera application ([Camera](#camera)), the SMS
-  application, the screen reader and the speech engine
-  ([Accessibility](#accessibility)); iDroid's
-  host services application carries the host's input method, camera and voices.
-  Android's accessibility menu and easter egg are left out too: the platform
-  logo screen that Settings' Android version row opens does without the egg.
-- **Signature spoofing.** The image ships no Google or microG software, and
-  no guest interface names Google's services; Andarium names them only to say
-  that they are left out on purpose ([No Google
-  apps](../../Andarium/README.md#runtime)). LineageOS's restricted
-  spoofing is on in the `user` build as well as in debuggable ones (route
-  `p0007`): only `com.google.android.gms` and `com.android.vending`, signed with
-  microG's own key and carrying Google's certificate as their `fake-signature`
-  meta-data, present that certificate, and nothing else does. It has no
-  setting, permission or API.
-- **Settings.** Settings is the stock application apart from route `p0009`,
-  which removes the pages for hardware the product lacks (the Connected devices
-  entry, the Bluetooth developer option, the media output switcher, and the
-  hearing, Bluetooth pairing, telephony, biometric and USB pages) and hides the
-  Wi-Fi hotspot, wireless display and System update pages and Display's Screen
-  timeout (`config_show_screen_timeout`).
-- **Hardware not advertised.** Telephony and messaging, NFC, UWB, Thread, face
-  biometrics, secure element, USB, Bluetooth and Trusty; the vibrator only on a
-  device with haptics ([Haptics](#haptics)) and the cameras only as the host has
-  them ([Camera](#camera)). The host's position is declared on every device
-  ([Location](#location)). SecureElement is kept but not persistent
-  (route `p0024`): nothing starts it at boot, and the first `SEService` client
-  that binds it starts it. TelephonyProvider is kept and answers applications'
-  SMS and carrier queries with empty results; without TeleService it requests
-  `MANAGE_APP_OPS_MODES` itself (route `p0034`), and `config_sms_capable` stays
-  false, as LineageOS's Wi-Fi-only tablet overlay sets it.
-- **Diagnostics.** A `user` image needs no guest root for diagnostics: the
-  host-captured console, UML's mconsole and tracefs at `/sys/kernel/tracing`
-  cover them. Only what these cannot reach needs a `userdebug` build with `su`.
+  LineageOS WebView; no browser, app store, install restriction, microG, or
+  Google apps, services or closed-source Google code (open-source components
+  built from source and the pinned unmodified files under
+  [Root files](#root-files) are admitted). Applications that need absent
+  hardware or LineageOS cloud services are excluded by name in the product
+  makefile, and the build and the verifier assert that list. So are the ones
+  the host stands in for: the gallery, the PDF and media viewers, the
+  calendar, the calculator, the backup app, the keyboard, the camera
+  application ([Camera](#camera)), the SMS application, the screen reader and
+  the speech engine ([Accessibility](#accessibility)); iDroid's host services
+  application carries the host's input method, camera and voices. Android's
+  accessibility menu and easter egg are left out too.
+- **Signature spoofing.** The image ships no Google or microG software, and no
+  guest interface names Google's services. LineageOS's restricted signature
+  spoofing is enabled in `user` builds (`p0007`): only
+  `com.google.android.gms` and `com.android.vending` signed with microG's key
+  and carrying Google's certificate metadata present that certificate; no
+  setting or API is exposed.
+- **Settings.** Stock Settings minus pages for absent hardware (`p0009`):
+  Bluetooth developer/pairing/hearing/media-output, telephony, biometric, USB,
+  hotspot, wireless display, System update, and Display's Screen timeout.
+  Connected devices and Bluetooth appear only when the host passes Bluetooth LE
+  ([Bluetooth](#bluetooth)).
+- **Hardware not advertised.** Telephony and messaging, NFC, UWB, Thread,
+  biometrics, secure element, USB, and Trusty; Bluetooth, haptics, and cameras
+  appear only when the host enables them, and the host's position is declared
+  on every device ([Location](#location)). SecureElement is kept
+  non-persistent (route `p0024`), starting on demand for `SEService` clients.
+  TelephonyProvider is kept and answers applications' SMS and carrier queries
+  with empty results; without TeleService it requests `MANAGE_APP_OPS_MODES`
+  itself (`p0034`), and `config_sms_capable` stays false.
+- **Diagnostics.** A `user` image uses host console, UML mconsole, and tracefs
+  rather than guest root; only work beyond those needs `userdebug`.
 
 ### Build variants
 
-`LINEAGE24_BUILD_VARIANT` in `metadata/lineage.env` is `user` or `userdebug`;
-lunch, the target-files verifier, the release manifest and the accepted-release
-descriptor all follow it. `user` is the default and the only variant that is
-signed, published or accepted. It keeps the stock shell privilege boundary: no
-`su`, no `adb root`, `ro.debuggable=0`, no permissive SELinux domain, and the
-verifier rejects debug-only payload, debuggable applications and the in-tree
-test applications. `userdebug` carries `su`, is debuggable, keeps the AOSP test
-keys and is never re-signed. Each variant builds in its own output directory and
-`build-aosp.sh` refuses the other one ([Release signing](#release-signing)).
+`LINEAGE24_BUILD_VARIANT` in `metadata/lineage.env` selects `user` (default,
+the only signed/published/accepted variant: no `su`, no `adb root`,
+`ro.debuggable=0`, enforcing SELinux, no test apps) or `userdebug` (debuggable,
+AOSP test keys, never re-signed). Each variant uses its own output directory.
 
 ### First boot and provisioning
 
@@ -191,339 +166,196 @@ first page while it has room, then on the later pages in order (route `p0010`).
 
 ### Accessibility
 
-The image has no screen reader and no speech engine of its own. The host's
+The image has no screen reader and no eSpeak NG of its own. The host's
 VoiceOver and its other assistive technologies read and drive Android through
 Android's own accessibility tree: iDroid's host services application carries an
 accessibility service that exports the tree of every window and performs what
 the host asks, and it lists that service in `enabled_accessibility_services`
 only while the host asks ([Andarium's VoiceOver](../../Andarium/README.md#runtime)).
-Android's text-to-speech service is the host services application's, which
-speaks with the host's voices. The product leaves the accessibility menu out,
-and the target-files verifier refuses it, TalkBack and a speech engine in the
-image.
+Android's text-to-speech speaks with the host's voices
+([Speech engine](#speech-engine)). The product leaves the accessibility menu
+out, and the target-files verifier refuses it and TalkBack in the image.
 
 ### Motion sensors
 
-The product installs Android's AIDL multi-HAL service and a motion sub-HAL
-(`overlay/sensors/`) advertising an accelerometer and a gyroscope with
-continuous delivery and 10 ms minimum periods. Andarium supplies samples only
-while an application uses the sensor, on a device that has it. The sub-HAL
-accepts a single stream on vsock port 5556 from host CID 2 (no guest-originated
-source) and tells the host which sensors are active.
-`overlay/sensors/motion_protocol.hpp` and
-`Andarium/AndariumCore/Sources/AndariumCore/MotionStream.swift` own the wire
-format. Axes match the mounted virtual display, Core Motion acceleration is
-multiplied by -9.80665, and events carry the guest's `CLOCK_BOOTTIME` at receipt:
-a live input path, not a synchronized recording. Andarium's
-[scene policy](../../Andarium/README.md#devices) describes windowed operation.
+`overlay/sensors/` provides an AIDL multi-HAL motion sub-HAL exposing an
+accelerometer and gyroscope (10 ms minimum period) over a single host-only
+connection on vsock port 5556 (CID 2; wire in
+`overlay/sensors/motion_protocol.hpp` and `MotionStream.swift`). Axes match the
+virtual display with guest `CLOCK_BOOTTIME` timestamps
+([scene policy](../../Andarium/README.md#devices)).
 
-When the launch passes `androidboot.kernarium.orientation=1`, the sub-HAL also
-lists an on-change, non-wake-up `TYPE_DEVICE_ORIENTATION` sensor, and the window
-manager follows the host's orientation as a rotation proposal that Android's own
-policy (auto-rotate, the foreground application's requested orientation) still
-decides on; the sub-HAL gives the framework the host's last orientation when it
-enables the sensor, and Android keeps its rotation until the host has said one.
-Without the argument the sub-HAL does not list the sensor and Android judges the
-accelerometer, as before. The host sends its current
-orientation at the start of each connection whose control frames say the guest
-has the sensor (`overlay/sensors/motion_protocol.hpp` has the frames).
+Optional launch flags:
 
-When the launch passes `androidboot.kernarium.compass=1` (a host with a
-magnetometer), the sub-HAL also lists a continuous `TYPE_MAGNETIC_FIELD` sensor
-(20 ms to 1 s) fed with the host's field in the device's frame, with the host's
-accuracy as the event's status, and says so in a 20-byte "ANC3" control frame;
-the framework declares `android.hardware.sensor.compass` from the same property
-(the `SystemConfig` topic of route p0007 reads the vendor's `kernarium_compass`
-permission directory only then). The property is supplied only by an application
-that speaks the 20-byte request, and forcing it for an older application is
-unsupported. Without the argument the image lists no magnetometer, declares no
-compass and ends the connection on a magnetic field record, as before.
+- `androidboot.kernarium.orientation=1`: exposes `TYPE_DEVICE_ORIENTATION` so
+  window rotation follows host orientation proposals under Android policy.
+- `androidboot.kernarium.compass=1`: exposes `TYPE_MAGNETIC_FIELD` and declares
+  `android.hardware.sensor.compass` (`p0007` `SystemConfig`), using the 20-byte
+  `"ANC3"` control frame.
 
 ### Haptics
 
-The vibrator exists only on a device with haptics. The host passes
-`androidboot.product.hardware.sku=haptics` for one (Android's ODM SKU, which
-`Build.ODM_SKU` reports). The ODM manifest of that SKU
-(`overlay/vibrator/manifest_haptics.xml`, named by `ODM_MANIFEST_HAPTICS_FILES`
-in `overlay/BoardConfig.mk`) is the only place that declares
-`android.hardware.vibrator` `IVibrator/default`, and the service's init script
-starts it for that SKU alone. Without the SKU nothing is declared or started,
-and Android sees no vibrator.
-
-`overlay/vibrator/` is the vendor AIDL HAL (version 4). It offers amplitude
-control, the predefined effects CLICK, DOUBLE_CLICK, TICK, THUD, POP,
-HEAVY_CLICK and TEXTURE_TICK, the nine composition primitives (up to 128 per
-composition, delays up to 1 s) and completion callbacks; the framework's
-intensity settings are applied before the HAL. Envelope (PWLE) effects,
-frequency control, audio-coupled haptics, always-on effects and vendor effects
-are unsupported and not advertised. The HAL fixes the durations it reports
-(`haptics_effects.hpp`) and completes each callback at the declared time whether
-or not a host is connected; the host's Core Haptics player decides what fills
-them. The HAL listens on vsock port 5557 and accepts only host CID 2; a later
-connection replaces an earlier one. It sends each frame without waiting and shuts
-a connection down when a frame does not go whole. `overlay/vibrator/haptics_protocol.hpp`
-and `Andarium/AndariumCore/Sources/AndariumCore/HapticsProtocol.swift` own the
-wire format, which the golden frames in `tests/unit/andarium/fixtures` pin.
+The vibrator exists only when the host passes
+`androidboot.product.hardware.sku=haptics`, which selects ODM manifest
+`overlay/vibrator/manifest_haptics.xml` and starts the vendor AIDL `IVibrator`
+v4 HAL (`overlay/vibrator/`). It listens on vsock port 5557 (CID 2; wire in
+`overlay/vibrator/haptics_protocol.hpp` and `HapticsProtocol.swift`, pinned by
+golden frames in `tests/unit/andarium/fixtures`), supports amplitude control,
+predefined effects, composition primitives, and fixed-duration completion
+callbacks, and omits PWLE, frequency control, audio-coupled, always-on, and
+vendor effects.
 
 ### Location
 
-The host's position is the guest's GNSS receiver: `/dev/gnss0`, a Kernarium
-Virtio device that the guest kernel registers in Linux's GNSS class
-([stream contract](../../darwin/device/gnss/README.md)). Every device declares
-`android.hardware.location` and `android.hardware.location.gps` and the vendor
-manifest declares `android.hardware.gnss` `IGnss/default` (version 7), with no
-SKU: the node exists on every device, and the host reports no fix while it has
-no position to give. ueventd gives the node to `gps`.
-
-`overlay/gnss/` is the vendor AIDL HAL. It opens the node at the framework's
-`start()`, which powers the receiver on the host, and closes it at `stop()`; it
-reads the NMEA epochs and reports a location once for each newer fix, at the
-interval `setPositionMode` gave. A location carries the fix's own UTC time and
-its age, the ellipsoidal altitude (sea level altitude plus the geoid separation,
-or none when either is missing), and the accuracies, speed and bearing only
-when the host knew them. The HAL declares no capability, so the framework
-schedules fixes slower than every 10 s itself, and it answers every extension a
-real receiver offers that this one cannot (satellites, measurements, navigation
-messages, batching, geofencing, assistance data, antenna information,
-corrections) with `EX_UNSUPPORTED_OPERATION`. The satellite list is always
-empty, and nothing the framework injects (time, locations, assistance data) is
-used. A fix never sets the clock or the time zone.
-
-A fix the host marked approximate (iOS's reduced accuracy) is reported as a GNSS
-fix at least 2000 m uncertain with no altitude, speed or bearing, whatever the
-stream carries, and the NMEA sentences an application can listen to are
-rewritten to the same. A listener gets nothing of an epoch the host ended with
-a no-fix sentence after its position sentences had been taken (the host
-withdrew the position half way): none of it was vetted. An application that
-holds only the coarse permission gets Android's own coarse location of the fix.
-
-A session holds a system-suspend wakelock from `start()` to `stop()`. A guest
-that suspends itself with its display off is woken once an epoch while the
-receiver is open, and without the lock it would suspend and wake every second
-for as long as a client listens. The lock belongs to the HAL's process, so it
-goes with the HAL, and it holds back only Android's own autosuspend.
-
-The HAL never calls the framework from an entry point or under one of its own
-locks: every announcement, status and report is posted to the HAL's one
-reporter thread, which makes the calls in the order posted, so a framework
-thread that holds a lock of its own while it calls the HAL cannot wait on a HAL
-thread that waits for it, and no entry point waits for a delivery. A callback's
-announcement and every status are never dropped: they reach the callback they
-were posted for, in one order across callbacks, even if the HAL is closed or
-the callback replaced first, and a `start()` is refused while 64 sessions'
-statuses are still undelivered. A session's `engine_on` and `session_begin`
-come before its first location and its `session_end` and `engine_off` after the
-last. Locations, sentences and satellite reports may be dropped: a session's
-queued ones go when it is restarted, or the HAL is closed or its callback
-replaced, and only the newest 64 are kept when the framework is slow.
-
-`overlay/gnss/nmea.hpp` and `location_policy.hpp` hold the parsing and the
-rules, `gnss_engine.hpp` the session, `gnss_reporter.hpp` the calls to the
-framework and `gnss_hal.hpp` the state behind the AIDL entry points, with no
-Android dependency; the `gnss-hal-*` unit tests read the host writer's own
-epochs through them.
-`tests/integration/android/location/` is a probe application for the candidate
-image, never installed in a release.
+`/dev/gnss0` (Virtio GNSS, [stream contract](../../darwin/device/gnss/README.md))
+backs vendor AIDL `IGnss/default` v7 (`overlay/gnss/`), declared on every
+device with `android.hardware.location` and `android.hardware.location.gps`.
+The HAL powers `/dev/gnss0` from `start()` to `stop()`, holds an autosuspend
+wakelock during sessions, reports NMEA epoch fixes (never setting clock or time
+zone, and downgrading host-approximate fixes to >= 2000 m uncertainty with no
+altitude/speed/bearing), and answers unsupported hardware extensions
+(satellites, raw measurements, ephemeris, geofencing, batching) with
+`EX_UNSUPPORTED_OPERATION`. Non-blocking reporter-thread and queue mechanics
+live in `overlay/gnss/*.hpp` (tested by `gnss-hal-*` unit tests).
 
 ### Thermal
 
-The thermal HAL tells Android how hot the host is. `overlay/thermal/` is the
-vendor AIDL HAL, which replaces the AOSP example HAL (its APEX is not
-installed); the vendor manifest declares `android.hardware.thermal`
-`IThermal/default` on every device. Its one SKIN sensor follows the severity
-the host application last sent (NONE to CRITICAL), and stays at NONE until a
-host connects. The HAL never reports EMERGENCY or SHUTDOWN, whatever the host
-sends, and keeps its severity when the host link drops.
-`overlay/thermal/thermal_protocol.hpp` and
-`Andarium/AndariumCore/Sources/AndariumCore/ThermalProtocol.swift` own the wire,
-which the golden frames in `tests/unit/andarium/fixtures` pin.
-
-From SEVERE on, Android holds the display's render rate to 30 Hz, and at
-MODERATE to 60 Hz; the display mode does not change. The host application sends
-MODERATE only while a 120 Hz run is held to 60 Hz (Low Power Mode, or a screen
-that shows under 100 frames a second), so a 60 Hz run never meets it. The
-target-files verifier requires each point's range to be exactly one minimum
-and one maximum, and the thermal runner checks both ends of the vote. The map is the vendor default display
-configuration (`/vendor/etc/displayconfig/default.xml`, from `overlay/config/`),
-which the display topic of route `p0007` makes a display with no map of its own
-use.
-`tests/integration/android/run_android_thermal.py` drives the stream on a
-candidate image.
+`overlay/thermal/` replaces AOSP's example thermal HAL with vendor AIDL
+`IThermal/default` exposing one `SKIN` sensor driven by the host
+(`overlay/thermal/thermal_protocol.hpp` and `ThermalProtocol.swift`, golden
+frames in `tests/unit/andarium/fixtures`), capped at `CRITICAL` (never
+`EMERGENCY` or `SHUTDOWN`). `/vendor/etc/displayconfig/default.xml` (`p0007`)
+caps display render rate to 60 Hz at `MODERATE` and 30 Hz from `SEVERE`
+upwards without changing display mode (`tests/integration/android/run_android_thermal.py`).
 
 ### High-refresh display
 
-When the display the host shows is a 120 Hz mode, the launch passes
-`androidboot.kernarium.high_refresh=1` and the virtual display's one mode is
-120 Hz (its EDID). Android needs no other input: with one mode it renders at the
-mode's rate, picks a lower render rate for content that asks for one, and holds
-it to 60 Hz or 30 Hz at the thermal points above. Nothing in the image reads the
-property; the mode carries the rate. A 60 Hz host passes neither and behaves as
-before.
+For a 120 Hz host display, the launch passes
+`androidboot.kernarium.high_refresh=1` and exposes a single 120 Hz EDID mode;
+Android renders at the mode rate and steps down per content or thermal cap.
+
+### Display edges
+
+To keep system bars and apps clear of host notches, camera islands, rounded
+corners, and home indicators, the host writes a shape request to global setting
+`kernarium_display_edges` and reads status from `sys.kernarium.edges.state`
+(images carrying the helper set `ro.kernarium.display_edges=1`, manifest flag
+`display_edges`; vectors in `tests/unit/andarium/fixtures/edges-golden.txt`).
+
+`KernariumEdges` (`overlay/edges/`, privileged `system_ext` app in domain
+`kernarium_edges`, exempted from battery saver) validates requests against the
+active display, applies them via fabricated `android` overlays (`edges_a` /
+`edges_b`), verifies display geometry, rolls back and quarantines failures, and
+rate-limits overlay churn (`EdgesEngine.java` and `EdgesJobService.java` own
+retry, recovery-timer, state-file, and rate-limit mechanics; force-stopping the
+app disables updates until the next boot). `p0007` makes `CutoutSpecification`
+treat malformed cutout paths as no cutout instead of crashing `system_server`,
+and syncs fabricated overlay files in `Idmap2Service` before enabling them.
+
+Images with `ro.kernarium.display_edges_boot=1`
+(manifest boot option `edges`) accept `androidboot.kernarium.edges=<value>`
+(`1/<W>x<H>/<top>/<bottom>/<rt>/<rb>/<pad>`), applied in
+`OverlayManagerService` (`p0007`) before the launcher starts with a crash-loop
+guard (`/data/system/kernarium_edges_boot`, status in
+`sys.kernarium.edges.boot`); `KernariumEdges` adopts the boot shape once
+settled, and `p0010` updates Launcher3 taskbar insets when a cutout changes.
+Launcher3 extends its swipe region by the cutout safe inset on the gesture edge,
+and SystemUI's back gesture ends above the bottom one (`p0007`).
+Tests: `android17-edges-helper` (`tests/tooling/android/test_edges_helper.py`)
+and `tests/integration/android/run_android_edges.py`.
+
+### Speech engine
+
+`android.kernarium.speech` appears as **iOS voices** and is available during
+Direct Boot; the image leaves engine selection to Android and the user. In
+Android user 0 it uses eligible host voices through `kernarium_speech_relay`
+on vsock port 5564. The image carries no eSpeak NG, so the engine has no local
+voice for secondary users and profiles. The image advertises the
+protocol major through `ro.kernarium.speech` and the release manifest's
+`android.speech`. The [wire fixture](../../tests/unit/andarium/fixtures/speech-golden-frames.txt)
+pins the protocol. The engine's settings button in Android opens a read-only
+page that describes it.
+
+Without eSpeak NG there is no fallback for unsupported languages, an
+unavailable host or unfinished speech. Deadlines use guest uptime, and the
+engine records counts without speech text.
+The [speech proof test](../../tests/integration/android/speech/README.md)
+checks the engine on an enforcing Android image.
 
 ### Game controllers
 
-The host application's game controllers are HID devices of the guest.
-`kernarium_gamepad` (`overlay/gamepad/`) is a vendor daemon that init starts at
-boot on every device, in a domain of its own. It listens on vsock port 5558,
-accepts only host CID 2, and creates a device through `/dev/uhid` for each
-controller the host describes: the node Android's Bluetooth stack uses for a
-paired controller, so the kernel's own driver for that device binds it and
-Android applies its stock key layout. The relay knows no controller family; the
-identity, the descriptor and the meaning of every report are the host's, so a
-fix to one ships in an application update. It moves the host's input reports
-into the device and the driver's output and feature requests (rumble, lights,
-calibration) back to the host.
+`kernarium_gamepad` (`overlay/gamepad/`) starts at boot,
+listens on vsock port 5558 (CID 2; wire in `gamepad_protocol.hpp` and
+`GamepadProtocol.swift`), and exposes up to eight host controllers as
+`/dev/uhid` devices so kernel HID drivers and Android key layouts bind them.
+All controller descriptors and report semantics stay on the host; reconnecting
+recreates devices (`android-gamepad`,
+[`tests/integration/android/gamepad`](../../tests/integration/android/gamepad/README.md)).
 
-There is one device per controller, at most eight at a time. A connection that
-ends, or a host that connects again, removes every device, and the host creates
-its controllers again after the relay's `HELLO`. A driver request that the host
-cannot get is answered with `EIO` at once, so a driver never waits out uhid's
-five seconds. Writes to the host never block: a frame that does not go whole
-shuts the connection down. With no controller the relay only waits.
-`overlay/gamepad/gamepad_protocol.hpp` and
-`Andarium/AndariumCore/Sources/AndariumCore/GamepadProtocol.swift` own the wire
-format, which the golden frames in `tests/unit/andarium/fixtures` pin.
-`tests/integration/android/run_android_gamepad.py` (`android-gamepad`) plays the
-host against a booted release; its probe app is
-[`tests/integration/android/gamepad`](../../tests/integration/android/gamepad/README.md).
+### Bluetooth
+
+Bluetooth is active only when the launch passes
+`androidboot.kernarium.bluetooth=1` (manifest boot option `bluetooth`), exposing
+Bluetooth LE central mode (GATT only; no pairing, classic Bluetooth, audio,
+SCO, or ISO). Without it no Bluetooth features, service, HAL, or Settings pages
+are active.
+
+The stock `com.android.bt` APEX runs over vendor AIDL
+`IBluetoothHci/default` (`overlay/bluetooth/`, vsock port 5561, CID 2; wire in
+`bluetooth_wire.hpp` and `BluetoothWire.swift`, timeouts and state machine in
+`hal_core.hpp`). With the property, `SystemConfig` (`p0007`) loads
+`permissions/kernarium_bluetooth/` (enabling Bluetooth features and Settings'
+Connected devices/Bluetooth component overrides) and `kernarium_bluetooth.rc`
+enables GATT only. `BluetoothComponentReset` (`p0009`) resets the seven
+Settings components to default on `PRE_BOOT_COMPLETED` after image updates;
+pairing, device picker, hearing, audio sharing, media output, Bluetooth
+developer pages, and the "Pair new device" rows stay unavailable.
 
 ### Camera
 
-The host's cameras are the guest's. The camera device (Virtio ID 65533, the
-video device's camera function) gives each camera a V4L2 capture node and a
-metadata node, and the emulated camera HAL of `hardware/google/camera` (route
-`p0030`) takes the cameras, their frames, stills, RAW and per-frame metadata
-from them and writes the controls back. Its provider is the lazy service
-`android.hardware.camera.provider@2.7-service-google-lazy`
-(`ICameraProvider/internal/0`, declared once in the vendor manifest). A
-system_ext init file restarts it, for a layout with cameras, whenever
-cameraserver starts: cameraserver lists only a provider that has registered,
-nothing else starts a lazy AIDL provider, and init drops a property trigger on
-cameraserver's status in a vendor file. The provider exits when cameraserver
-holds no camera, and init starts it again through its interface line when an
-application opens a camera or the torch. A provider crash while cameraserver
-holds it leaves the guest without cameras until cameraserver starts again.
-The image expects the driver to register the camera
-nodes as `/dev/video10` and above; the codec nodes stay in `video0` to
-`video9`, which the HAL never opens. The HAL's rules (the wire, camera IDs,
-controls, Exif, concurrency) are the headers of `overlay/camera/hal/`, which
-the HAL includes and the `andarium-camera-*` unit tests compile without
-Android. The image has no camera application: an application that asks for a
-photo or a video gets the host's camera through iDroid's host services
-application, and the HAL serves the applications that use Camera2 or CameraX. A
-CameraX recording goes on across the camera's loss and reopening (the HAL's
-report that the host ended the camera's video), and its clip holds the gap.
-The host publishes each back lens as a camera of its own and no zoom camera,
-and a phone's cameras are the wide lens "0", the front camera "1", the ultra
-wide "3" and the telephoto "4".
+Host cameras arrive on Virtio camera (ID 65533;
+[`../../kernel/common/video/README.md`](../../kernel/common/video/README.md#camera-device-id-65533))
+at `/dev/video10`+ and are served by the lazy Google emulated camera HAL
+(`hardware/google/camera`, `p0030`; rules in `overlay/camera/hal/` tested by
+`andarium-camera-*`), restarted via a `system_ext` init trigger whenever
+`cameraserver` starts. The image has no camera application: an application
+that asks for a photo or a video gets the host's camera through iDroid's host
+services application, and the HAL serves applications that use Camera2 or
+CameraX. The host publishes each back lens as a camera of its own and no zoom
+camera; a phone's cameras are the wide lens "0", the front camera "1", the
+ultra wide "3" and the telephoto "4".
 
-The image states no camera feature of its own. The host composes a camera
-layout from the cameras it has and passes its name as
-`androidboot.product.vendor.sku`; the vendor permission directory
-`sku_<layout>/` declares the features that layout earns, and an init trigger on
-the name selects the media profiles file that matches its size caps. The set is
-closed, and `tools/camera_layouts.py` is its only source
-(`overlay/camera/generated/layouts.tsv` lists every layout with its dimensions
-and fallbacks):
+The host selects a closed camera feature/media-profile layout via
+`androidboot.product.vendor.sku=<layout>`; [`tools/camera_layouts.py`](tools/camera_layouts.py)
+is the single source of the layout matrix, fallback order, and generated files
+under `overlay/camera/generated/` (no layout declares `camera.level.full`).
+Blocked camera sessions assert `SW_CAMERA_LENS_COVER=1` on the side-key device
+so Android holds the hardware privacy toggle without showing an unblock prompt
+(`p0007` `SensorPrivacyService`). When the host ends video on backgrounding,
+`camera_session.hpp` fails encoder sessions with `ERROR_REQUEST` +
+`ERROR_DEVICE` and silently reopens non-encoder streams; `camera_plan.hpp`,
+`camera_crop.hpp`, `camera_streams.hpp`, and `camera_exif.hpp` own synthesized
+sizes, crop/zoom, idle stream shutdown, Exif, and RAW metadata. Smoke test:
+`tests/integration/android/run_android_camera.py` (`android-camera`,
+`android-camera-restart`).
 
-- `none` (no camera), `front` (a front camera) and `front-manual` (a front
-  camera with manual sensor control);
-- `bf-<small|large>[-flash][-manual[-raw]][-concurrent][-front2160]`, a back
-  and a front camera: `small` caps video at 1080p, `large` at 4K; `flash` is
-  the back flash, `manual` manual sensor control, `raw` RAW capture (only with
-  `manual`), `concurrent` streaming both cameras at once (cameras "0" and "1"
-  in one set the host streams together, both meeting the guaranteed concurrent
-  stream sizes), and `front2160` the front camera's video at 2160p (only with
-  `large`).
+### Clipboard
 
-That is 39 layouts. A host whose combination the image lacks takes the nearest
-by dropping dimensions in this order: concurrent, RAW, front 2160p, flash,
-large to small, manual; then `front`, then `none`. The layouts differ in
-features and media profiles and never in HALs: there is no manifest per layout,
-and none declares `android.hardware.camera.level.full`.
+The clipboard bridge starts when the boot argument
+`androidboot.kernarium.clipboard=1` is present. Releases with the relay's
+init service advertise the `clipboard` boot option. The framework monitor
+(`p0007`) bridges literal text and HTML for the eligible foreground full
+user and uses Android's clipboard propagation rules for profiles.
 
-A session started with Camera off lists the same cameras and delivers black
-frames. The image expects the always-registered side-key device (1af4:0002) to
-report `SW_CAMERA_LENS_COVER` in every boot that has cameras, as 1 while the
-host blocks them and 0 while they are live, and its command line's
-`androidboot.kernarium.camera_cover=follows` lets the host switch both during a
-boot; opening the cover starts no camera app. While it is 1 Android holds the
-camera's hardware toggle, and the sensor privacy service shows no reminder
-(dialog or notification) for the blocked camera, because the Unblock it would
-offer cannot lift a hardware toggle. A
-combined camera and microphone reminder becomes the microphone's. The service's
-`SensorPrivacyService` topic of route `p0007` does this, the framework overlay
-leaves the `config_sensorUseStartedActivity*` strings at the platform's
-defaults, and `android-camera` ([testing](../../docs/testing.md#android))
-checks it. The host also sends black frames while it interrupts a camera, and
-the HAL passes them on as frames of the camera. When the host ends the video of a
-camera (the application left the foreground while the guest had a video stream
-open on it), the camera's video buffers fail under a black, interrupted record
-for as long as the guest keeps the stream, and the HAL decides by the session's
-streams (`camera_session.hpp`). A session with a stream whose consumer is a
-video encoder is over: the request that met the loss fails with every output
-buffer returned as an error and an `ERROR_REQUEST` (the camera service returns a
-request's buffers only for a request it was told failed), the HAL reports
-`ERROR_DEVICE` once besides, the requests it still holds drain as
-`ERROR_REQUEST` without the frame source, and the opened session answers every
-later request, flush and configuration with the internal error (a flush first
-ends what the session holds as failed requests); a close succeeds. Any other
-session is told nothing: the HAL closes the camera's video streams between
-requests, which ends the host's loss, and opens them again with the next
-request. The rules have limits: the camera service
-refuses further work on a device in its error state, so a client that reaches the
-HAL after `ERROR_DEVICE` talks to the provider directly, and there a configuration
-is refused by the HAL, which reaches the client as an illegal-argument answer and
-leaves no capture session behind, so a flush after it returns OK; and a
-session closed while it still holds requests returns their buffers as errors
-without a request error for each, and a flush notifies the errors of the requests
-it holds in the order it reaches them, which can precede the request in the
-sensor. Output sizes the host lacks that
-CTS and the camera API require (standard JPEG sizes, 3840x2160 where that is the
-largest video mode, which is the recording size of the large tier, the YUV sizes
-of every smaller JPEG, 1920x1440 and 1280x720 for a concurrent camera) are cut
-from the smallest native video mode that covers them, scaled in the HAL and, for
-a JPEG, encoded there; the 3840x2160 one is cut from the mode of that size, so
-it asks the host for nothing a stream of that mode does not, and it is listed
-only when the camera's stills reach that size. A request whose
-outputs the host refuses or does not deliver within the HAL's deadline (3 s,
-15 s for a request with a still) is a failed request (`ERROR_REQUEST`, which
-Camera2 and CameraX report as a failed capture); a request that loses only some
-of its outputs reports `ERROR_BUFFER` for those. `BURST_CAPTURE` is never
-declared. A camera lists the keys it honours: the frame duration and the black
-level lock only with `MANUAL_SENSOR`, the AF regions only with autofocus, and no
-camera lists the tone map mode or curves or states the available tone map modes
-(the templates carry no tone map key). Every result carries the scene mode
-(`DISABLED`) and, with `MANUAL_SENSOR`, the black level lock. A result states
-the crop region its centred camera applies (`camera_crop.hpp`: the requested
-size centred in the active array, clamped to the array and to the smallest size
-the maximum digital zoom allows, which is the array over that zoom; the whole
-array when the request has none), because the camera service joins the zoom
-ratio and that residual region again in the result. The HAL's session layer has
-divided the region by the ratio before the camera sees it and multiplies the
-result's back, so the camera's rule has no ratio in it. A video output
-that stays configured but leaves the requests has its host stream closed after
-half a second and two requests without a still; a request that takes a still
-counts for nothing and starts the count again for every open video output, so
-a still, or a queue of stills and other captures, never closes the stream of a
-preview waiting behind it (the host would close and reopen its capture session
-when no other stream, still or torch holds it open; `camera_streams.hpp`, which
-states the two limits of the rule). An output that leaves the configuration closes with the
-reconfiguration. The Exif focal length in 35 mm film follows from the camera's
-stated focal length and physical sensor size and is left out where the camera
-states no size (`camera_exif.hpp`). A camera that states RAW
-(a lens whose colour data the host has learned) also states the lens shading
-map modes OFF and ON, which the stock device info requires of a RAW camera: it
-refuses the camera at boot otherwise, and the camera is never listed again. It
-states the hot pixel map modes OFF and ON and returns an empty hot pixel map for
-ON, since the host hands over no list of defective pixels, and it states that
-its lens shading is not applied to the RAW data (the host copies the platform's
-Bayer pixels as they are and the shading map it returns is all ones; whether
-the platform's own data is corrected is known only from a device). The
-candidate's smoke test is
-`tests/integration/android/run_android_camera.py` (`android-camera`; its
-restart mode, `android-camera-restart`, boots again over a lens's colour data
-and expects the same cameras).
+The relay (`overlay/clipboard/`) pairs system_server with host CID 2 on
+vsock port 5562. The target-files verifier checks the startup condition,
+socket labels and SELinux grants. Rooted guests are outside the protection.
+
+The relay's optional `--peer-type` selects the peer's SELinux type at any MLS
+level, `--peer-app` with that type accepts application UIDs from any Android
+user, and `--hold-host` keeps the newest host connection while waiting for a
+guest peer without a replacement deadline. The clipboard uses none of these
+options.
 
 ### Networking
 
@@ -582,155 +414,73 @@ checks what an application sees on a running guest in each mode.
 
 ### Audio, settings and lock screen defaults
 
-The vendor audio policy exposes one built-in microphone, the Virtio sound
-capture stream. The product declares `android.hardware.microphone` permanently,
-and the host decides whether the stream carries silence (the default) or its
-microphone. It also declares `android.software.midi`, which starts MidiService
-for applications' virtual MIDI devices; there is no USB or Bluetooth MIDI
-transport. The primary output has a 5 ms HAL buffer, so AudioFlinger gives it a
-fast mixer, and its writer runs at `SCHED_FIFO` priority 3 and writes straight
-into an ALSA ring of four such periods (route `p0005` and the
-`ro.hardware.audio.tinyalsa.*` vendor properties); the boot command line lowers
-the Virtio sound driver's minimum period to 5 ms for it. The output reports its
-position from its ALSA device, less the frames in the ring and the latency the
-host reports for its output (route `p0005`). It counts the frames its ALSA write
-took: a write that fails, as writes do while the host holds the sound, reports
-no frame, so the position never runs ahead of the device; its fast mixer drops
-such a buffer, as before (route `p0005`). The input's ALSA read alone
-paces its I/O thread, and the frames its client takes keep to real time: a read
-waits for its frames until a short slack after the last of them is due and makes
-the missing ones up then, so that a stall of the device leaves the audio of a
-recording as long as its timestamps span. The count may lead the clock by that
-slack at most and the frames beyond are dropped; with the host's capture credit
-capped a stall causes none, they are stale backlog or come from a device faster
-than the clock. A long interruption of the whole process is not caught up: the
-clock starts again and the interruption stays a gap in the timeline of the
-audio, as it does in the video (the read that it stopped holds at most one
-buffer of silence), and a reader that is late during a stall of the device
-leaves a gap of its own. The input's position keeps its client's count and
-reports the time its last frame was due, or the time of the reply when that is
-too old (route `p0005`). A low-latency AAudio stream with a data callback that
-leaves its capacity unspecified starts with a two-burst buffer and grows it by
-one burst per underrun until the app sets a size (route `p0028`). The default
-audio HAL's APEX holds every effect but the sound eraser, whose library,
-TensorFlow Lite runtime and models it leaves out, and the effects configuration
-does not list it (route `p0005`; the verifier checks both). A Virtio
-battery device reports the Apple host's percentage and charging state; on iOS
-the percentage is `UIDevice.batteryLevel`, which moves in 5% steps, so the
-guest's does too, and the Mac's is exact.
-The guest never shows a lock screen and Settings offers no screen lock: the
-framework overlay's `config_disableLockscreenByDefault` disables it whatever the
-stored setting says. The host app gates the guest instead (with the device
-owner's authentication, when the user turns that on). Every user's screen lock
-is nevertheless automatic (`config_automaticScreenLock`, route `p0007`): once a
-user's storage is first unlocked, LockSettingsService sets a random password
-that it alone knows and keeps in its own storage, and verifies it whenever the
-user starts, so the device is secure for the keys and apps that require a
-screen lock. The password protects nothing at rest, so the software Gatekeeper
-signs it with an HMAC rather than stretching it with scrypt (route `p0005`); a
-guest that a release before r56 set up cannot unlock and is created again. Nothing can
-change or remove it, the power menu offers no lockdown, and BiometricPrompt offers no
-screen lock to fall back on; the
+The vendor audio policy exposes one built-in Virtio microphone
+(`android.hardware.microphone`, carrying silence unless host capture is
+enabled) and `android.software.midi` (virtual MIDI only). Playback uses a 5 ms
+`SCHED_FIFO` primary fast-mixer output and a 2048-frame `deep_buffer` output
+across Virtio sound's two playback substreams (`p0005`; `p0028` sets initial
+AAudio callback capacity to two bursts and grows on underrun; timestamp and
+real-time capture pacing details live in `p0005` and
+[`../../darwin/device/audio/README.md`](../../darwin/device/audio/README.md)).
+The primary playback PCM stays running when its ring empties.
+Virtio battery reports host level and charging state (5% steps on iOS).
+The default audio HAL's APEX leaves the sound eraser effect out (`p0005`).
+
+The guest never shows a lock screen and Settings offers no screen lock
+(`config_disableLockscreenByDefault`, `ro.lockscreen.disable.default`); the
+host app gates the guest instead. Every user's screen lock is nevertheless
+automatic (`config_automaticScreenLock`, `p0007`): once a user's storage is
+first unlocked, LockSettingsService sets a random password that it alone knows
+and verifies it whenever the user starts, so keys and apps that require a
+screen lock work; the software Gatekeeper signs it with an HMAC (`p0005`).
+Nothing can change or remove it, the power menu offers no lockdown, Settings
+confirms the screen lock as none (`p0009`), and the
 [fingerprint sensor](#fingerprint-sensor) satisfies keys bound to the screen
-lock. A request for the screen lock alone has no prompt to answer it. Settings
-confirms the screen lock as none and offers no screen lock to choose (route
-`p0009`); an app's request to confirm it (`KeyguardManager`) asks the
-fingerprint sensor, passes when the host has no biometrics, and fails when
-they are locked out.
+lock; an app's `KeyguardManager` confirmation asks the fingerprint sensor,
+passes when the host has no biometrics, and fails when they are locked out.
+
 
 ### Keyboard and mouse
 
-The host's keyboard and mouse are three virtio-input devices of the guest. They
-exist from boot and are plugged into Android only while the host reports the
-hardware: "Kernarium Hardware Keyboard" (1af4:0003), "Kernarium Mouse" (1af4:0004:
-the wheels, and relative motion while an app captures the pointer) and
-"Kernarium Pointer" (1af4:0005: the absolute position, which places Android's
-cursor). A fourth, "Kernarium Stylus" (1af4:0006), is the host's pen, plugged
-once the person uses one; Android reads it as a touchscreen with a stylus and
-needs no file for it. The ids and names are permanent, because Android keys a keyboard layout
-and its settings to a device's identity. The host sends key positions and never
-characters, so Android's own layout, key repeat and Caps Lock apply, and every
-key goes to Android.
+Host input exposes permanent Virtio-input identities (`1af4:0003` Hardware
+Keyboard, `1af4:0004` Mouse, `1af4:0005` Pointer, hot-plugged on demand, plus
+always-present `1af4:0002` side keys with a five-key layout, and `1af4:0006`
+Stylus (an Apple Pencil on iPads, absent on other hosts); config in
+`overlay/input/` and host contract in
+[`../../darwin/device/input/README.md`](../../darwin/device/input/README.md)).
+"Show on-screen keyboard" defaults to off (migrated once for older guests by
+`kernarium_keyboard_default.sh`). `p0022` toggles mouse `LED_MISC` during
+pointer capture so the host captures its pointer. Product init defines no
+`bugreport` keychord (enforced by verifier).
 
-`overlay/input/` holds the configuration Android reads for them from
-`/vendor/usr`. The keyboard and the mouse are external, as USB devices are, so a
-key or a click wakes the screen; the pointer follows the display's orientation.
-None of the three has a key layout of its own: Android picks one for the
-keyboard from the language of the input method, asks when it cannot, and keeps
-the user's choice. The side-key keyboard (1af4:0002: Power, Volume Up and Down,
-Back, Home and Wakeup) has a layout of those six keys alone, so Android no longer counts
-it as a full keyboard that is always attached. The verifier requires each file's
-content.
-
-Android hides its on-screen keyboard while a hardware keyboard is attached
-unless "Show on-screen keyboard" is on, and the product's default is off (the
-SettingsProvider overlay): the keyboard shows until the host's keyboard is
-attached. SettingsProvider writes a default only when it first creates a guest's
-settings, so a guest that an older release created holds 1. Once boot completes,
-`kernarium_keyboard_default` (`overlay/tools`, a script in a core domain of its
-own) turns a stored 1 off, once; its marker property records that it has looked,
-so a person who turns the setting on afterwards keeps it on. The setting has no
-history that tells the old default from a person's choice of 1, so a 1 chosen
-earlier is turned off once as well.
-
-Android never turns its screen off by itself (the SettingsProvider overlay's
-`def_screen_off_timeout` is `INT_MAX`): the device the guest runs on decides
-when it sleeps. IDroidHost reports whether something keeps the screen on (an
-app's window or wake lock, PowerManager's screen timeout policy) as
+Android never turns its screen off by itself (`def_screen_off_timeout` is
+`INT_MAX`): the host device decides when it sleeps. iDroid's host services
+report whether something keeps the screen on (an app's window or wake lock) as
 `screen.keep_on`, and the host keeps its device awake only while it does.
-"Stay awake" while charging is off, as on a phone; once boot completes
-`kernarium_screen_default` (`overlay/tools`, in a core domain of its own) turns
-it off, once, under its own marker, in a guest that an older release created
-with it on. The side-key keyboard maps
-`KEY_WAKEUP` to WAKEUP, which the host sends for a touch on a screen that is
-off.
-
-While an app holds pointer capture, Android lights the LED_MISC of a cursor
-device that advertises it, and puts it out when the capture ends; the mouse is
-that device, and the host reads the LED to take hold of its own pointer for the
-guest. A device without the LED sees no change. It is a topic of route `p0022`
-(`frameworks/native`), and the verifier requires its dump line in
-`libinputflinger.so`.
-
-init starts a service on a keychord whenever its keys are down together on any
-input device, so typing would fire one: the product's `bugreport` service has
-none (Cuttlefish's was A and B), and the verifier refuses a keychord in the
-product's init script. Bug reports are taken over adb.
+"Stay awake" while charging is off (`kernarium_screen_default` turns it off
+once in a guest an older release created with it on), and the side-key device
+maps `KEY_WAKEUP` to WAKEUP, which the host sends for a touch on a screen that
+is off.
 
 ### Debugging and adb
 
-Fresh settings databases keep Developer options and USB debugging off, and
-`ro.adb.secure` keeps the build type's value (route `p0001`). adbd listens on
-TCP port `ro.boot.kernarium.adb_port` (5555 by default) and vsock port 5555 and
-retains the stock authorization prompt.
-Three immutable launch properties, which adbd reads itself (route `p0011`),
-carry host-owned choices that bundle command lines may not override:
+Developer options and USB debugging default to off; `ro.adb.secure` follows the
+build variant (`p0001`). `adbd` listens on TCP port `ro.boot.kernarium.adb_port`
+(5555 by default) and vsock 5555 and honors three host-controlled launch
+properties (`p0011`):
 
-- `ro.boot.kernarium.adb_auth` can disable the authorization check for host-side
-  diagnostics: iOS fixes it to one (only the automation runtime lets a test
-  launch turn it off, with ADB over TCP on loopback,
-  [`../../Kernarium/README.md`](../../Kernarium/README.md#automation-runs)), the
-  standalone macOS product fixes it to zero.
-- `ro.boot.kernarium.adb_tcp` is 0 when the launch offers no ADB over TCP, as
-  in the iOS release: adbd then listens on `vsock:5555` alone.
-- `ro.boot.kernarium.adb_key` is the adb public key the host application
-  authorizes for the boot; adbd accepts it whatever the user's setting. Its type
-  is `kernarium_adb_key_prop` (`overlay/sepolicy/system_ext/private`), which no
-  application may read: the other two are `bootloader_prop`, readable by every
-  application, and a key that is unique to an installation would identify it.
-  adbd reads it and init sets it; dumpstate can read it too, so a bug report
-  that the user shares can carry the key.
+- `ro.boot.kernarium.adb_auth`: `1` on iOS (automation runtime may disable on
+  loopback, [`../../Kernarium/README.md`](../../Kernarium/README.md#automation-runs)),
+  `0` on standalone macOS.
+- `ro.boot.kernarium.adb_tcp=0`: disables ADB over TCP (vsock only, used by
+  iOS Release).
+- `ro.boot.kernarium.adb_key`: host-authorized adb public key, restricted to
+  `kernarium_adb_key_prop` (readable by `adbd` and `dumpstate`, never apps).
 
-The user's debugging setting stays meaningful while adbd remains the host's
-channel: route `p0007` records the setting in `persist.sys.usb.config` and
-restarts adbd instead of stopping it, and route `p0011` refuses every key but the
-host's, with no prompt, while USB and wireless debugging are both off. `adb root`
-is refused at once on a `user` build whatever the authorization policy, with
-AOSP's answer for a production build (route `p0011`). Route `p0011` also makes adbd
-refuse an `adb reverse` whose device side is a vsock socket, the socket family of the
-host-to-guest channels, or a descriptor adbd already holds. SELinux stays enforcing in
-both variants. `tests/integration/android/run_android_adb_debugging.py`
-qualifies this contract.
+Toggling user debugging restarts `adbd` rather than stopping it (`p0007`), and
+while user debugging is off `adbd` accepts only the host key (`p0011`). `p0011`
+also refuses `adb root` on `user` builds and refuses `adb reverse` targeting
+vsock or inherited descriptors (`run_android_adb_debugging.py`).
 
 The keys adbd trusts besides the host's are the lines of `/data/misc/adb/adb_keys`,
 whoever added them. Route `p0007` makes that file the authority over the
@@ -741,38 +491,24 @@ removing a key ends its sessions. The guest's host services expose them as
 
 ### Framework and CTS behaviour
 
-Framework, policy and CTS fixes are patch topics under `patches/projects/`
-(each topic's commit message states its reason) or overlay files that the
-verifier requires; the vendor SELinux additions live in `overlay/sepolicy/`. The
-product uses software KeyMint and gatekeeper, enforcing SELinux policy, no
-`system_other` image and no loadable modules or DLKM partitions. These CTS
-outcomes are known and not defects of the image:
+Framework, policy, and CTS fixes live in `patches/projects/` and `overlay/`.
+The product uses software KeyMint/gatekeeper, enforcing SELinux, no
+`system_other`, and no modules/DLKMs. Known non-defect CTS outcomes:
 
-- LineageOS's restricted networking default is kept; a CTS run sets
-  `restricted_networking_mode` to 0 when the guest starts.
-- `HostsideVpnTests#testAutomaticOnOffKeepaliveModeClose`, `...NoClose` and
-  `#testDownloadWithDownloadManagerDisallowed` fail on LineageOS's netd, which
-  does not let traffic explicitly bound to a VPN network fall through to the
-  underlying network as AOSP does: a socket bound to a split-tunnel VPN cannot
-  reach the internet, and the DownloadManager's address lookup returns no data.
-- Tests that reboot the device cannot pass where reboots are disabled, as they
-  must be when the emulator exits on reboot.
+- LineageOS `restricted_networking_mode` stays on by default (CTS runs set 0).
+- `HostsideVpnTests#testAutomaticOnOffKeepaliveModeClose`, `...NoClose`, and
+  `#testDownloadWithDownloadManagerDisallowed` fail on LineageOS netd's
+  split-tunnel VPN fallback behavior.
+- Device-reboot CTS tests cannot pass when the emulator exits on reboot.
 - `JobSchedulingTest#testAnr_*` and `SurfaceSyncGroupTests#testProcessCrash`
-  assume a smaller `hw_timeout_multiplier` than a multiplier of 5.
-- dEQP's `deqp:testercore` can abort at exit on a destroyed mutex (an upstream
-  exit race with no effect on any result), and the EGL `get_frame_timestamps`
-  cases need a quiet host.
-- HEVC 4K decoding at 60 frames per second and 32-bit encoding at the largest
-  sizes miss the published point
+  assume `hw_timeout_multiplier < 5`.
+- Upstream dEQP `deqp:testercore` exit-race abort and quiet-host requirement
+  for EGL `get_frame_timestamps`.
+- HEVC 4K60 decode and largest 32-bit encode performance points
   ([hardware video](#hardware-video-encoding-and-decoding)).
-- The measurement, satellite and navigation message cases of
-  `CtsLocationGnssTestCases` and `VtsHalGnssTargetTest` fail: the host's
-  position has no satellites, raw measurements or ephemeris, and the product
-  declares `android.hardware.location.gps` regardless.
-- DocumentsUI (Files) on a smallest width of 720 dp or more can throw an
-  `IllegalStateException` from AppCompat's `CascadingMenuPopup` while its
-  overflow menu changes during the popup's exit transition; real tablets share
-  this upstream defect, and there is no product fix.
+- `CtsLocationGnssTestCases` / `VtsHalGnssTargetTest` satellite, raw
+  measurement, and navigation-message cases (absent from host position).
+- Upstream DocumentsUI `CascadingMenuPopup` `IllegalStateException` at >= 720 dp.
 
 ### Boot, memory and time
 
@@ -836,9 +572,9 @@ outcomes are known and not defects of the image:
   the runtime overlays they replace.
 - Init starts the zygote before it loads the BPF programs, and the loader runs
   beside the rest of the boot: netd's one-shot setup and netd follow once it
-  has exited (routes `p0045` and `p0003`). Init runs no vold checkpoint step
+  has exited (routes `p0037` and `p0003`). Init runs no vold checkpoint step
   (the fstab asks for none), no cleanup of a virtualization service, no
-  BoringSSL self test (route `p0045`; the product leaves the self tests out)
+  BoringSSL self test (route `p0037`; the product leaves the self tests out)
   and no ART boot step. The vendor init script starts KeyMint at `post-fs`,
   ahead of keystore2. apexd mounts each preinstalled EROFS APEX from its file
   rather than through a loop device: route `p0046` lets
@@ -846,7 +582,7 @@ outcomes are known and not defects of the image:
   host verifies the partitions it serves, decide without dm-verity. An APEX
   mounted from its file has no vbmeta check, and apexd makes no loop or dm
   device ahead for it. The guest activates only its preinstalled APEXes
-  (`apexd.config.preinstalled_only`, routes `p0045` and `p0046`): init keeps one
+  (`apexd.config.preinstalled_only`, routes `p0037` and `p0046`): init keeps one
   mount namespace, apexd mounts every APEX once, before `/data`, and an APEX
   install is refused. The package manager keeps the signing details of the
   preinstalled APEXes in its parse cache, and the WebView provider declares
@@ -940,100 +676,40 @@ outcomes are known and not defects of the image:
 
 ### Time zone
 
-A new guest starts on GMT and the platform has no automatic time zone, so the
-host application passes the zone it is in at every start
-(`androidboot.kernarium.timezone`, an IANA name the runtime has checked; the
-standalone macOS launcher passes none). `kernarium_time_zone.sh` applies it with
-`cmd alarm set-timezone` at boot completion, but only while nobody in the guest
-has chosen a zone: it replaces a zone only if that is the one it applied last
-(marker `persist.sys.kernarium.timezone_applied`), so a zone picked in Android
-stays.
+The host passes `androidboot.kernarium.timezone` (validated IANA name; omitted
+by the standalone macOS launcher). At boot completion, `kernarium_time_zone.sh`
+applies it via `cmd alarm set-timezone` only if the current zone matches the
+last zone it applied (`persist.sys.kernarium.timezone_applied`), preserving
+user-chosen zones.
 
 ### Launcher applications
 
-Andarium's Add to Home Screen puts an Android application's icon on the iOS Home
-Screen, so the host asks the guest which applications have a launcher entry, with
-their labels and icons, and has one started. The image carries one command for
-both, `kernarium_apps` (`overlay/app_shortcuts`, a Java tool that `app_process`
-starts, installed on system_ext), and one application that
-draws, `KernariumIcons` (`overlay/app_icons`). The command runs as the adb shell
-user, holds no permission of its own and writes nothing: no file, property or
-setting. It reads the labels (string resources) and nothing else of an application's
-resources: it opens no image, drawable or icon file, and `icons` only asks the
-renderer for each picture and relays a PNG it has checked. It builds the framework's
-system assets for the labels itself, without the static
-overlays that target the framework (their idmaps come from `idmap2`, which the
-shell domain may not execute), and falls back to the framework's own
-initialisation when that is not possible. Reading any resources initialises the
-framework's display metrics, which read `qemu.sf.lcd_density` and fall back
-when the shell domain may not: the policy's one line for the tool
-(`overlay/sepolicy/system_ext/private/kernarium_apps.te`) is a `dontaudit` of
-that read, so no call draws a denial and the shell domain gains no permission.
+`kernarium_apps` (`overlay/app_shortcuts/`, `system_ext` Java shell tool, no
+permissions, read-only) and `KernariumIcons` (`overlay/app_icons/`, unprivileged
+`system_ext` app rendering icons in an isolated service via
+`content://com.kernarium.icons`, verified by `check_icons_app`) power Andarium's
+Add to Home Screen.
 
-- **Renderer.** `KernariumIcons` (`com.kernarium.icons`) is an ordinary application of
-  system_ext: signed with the default key, in `app/` and not `priv-app/`, with no
-  launcher entry, no permission, no network, no backup, and no SELinux rule of its
-  own (its processes run as `untrusted_app` and `isolated_app`). Its one provider
-  (`content://com.kernarium.icons`) only brokers: the platform lets the shell user
-  and the system in (`ACCESS_CONTENT_PROVIDERS_EXTERNALLY`) and the provider
-  refuses any other uid again. It binds its one service, which runs in an isolated
-  process, and that process opens the target application's package files and
-  runtime overlays and draws the icon (a fixed density, day mode and locale, so
-  that a key is one picture); the PNG comes back to the tool through the provider. The shell
-  user cannot bind a service, so the tool reaches the provider through the activity
-  manager, for the user it listed the applications for, and takes only the image's own
-  provider (package, exact class, system application), checked at every acquisition.
-  A worker that dies or hangs costs the one icon (it is `error`, never
-  retried at a smaller size) and the next icon is drawn by a fresh one; a provider
-  that does not answer a call is no renderer at all. An image
-  without the renderer, or with another package's provider for its authority, fails
-  `icons` with status 1 and one line, and the tool's
-  other commands are unaffected. Each start of the isolated process leaves one
-  audit record, AOSP's own and tagged with its bug note: a denied `getattr` of the
-  application's data directory, which has no effect. `check_icons_app` in
-  `tools/verify-target-files.py` holds the package to this description.
+Verbs: `digest`, `list`, `icons` (192x192 PNGs checked by `PngCheck.java`), and
+`launch` (`cmd activity start-activity` on current launcher entries only).
+Grammar, sanitization, timeouts, size bounds, and exit codes (0/1/2/64) live in
+`overlay/app_shortcuts/` and `overlay/app_icons/` (`run_android_app_shortcuts.py`).
+Kept compatible across releases: CLI verbs, framing, grammar, bounds, and
+statuses (the tool-to-renderer IPC ships as one image unit).
 
-- **Entries.** One entry is a launcher activity of the foreground user: enabled for
-  that user (the package manager's own answer, so an alias the manifest disables
-  and `pm enable` enabled counts), exported, handling `MAIN` with `LAUNCHER`,
-  asking for no permission the shell user lacks. Its identity is `package/activity`, which an update or a
-  reinstall keeps. The grammar of both names (ASCII, at most 255 bytes each) is
-  the one place that says what the tool lists, takes and passes to a process.
-- **Commands.** `digest` prints a header block whose digest changes with the set
-  of entries, their versions and update times (a built-in application that was never
-  updated also carries the image's build time, an input of its own: its files carry one
-  fixed time), the foreground user and Android's language (it opens no application's
-  resources); `list` prints the
-  block and one row per entry with the label in Android's language list (read for one
-  fixed configuration, so the list is its only input), a built-in flag and an icon key; `icons` answers one PNG record (192 by 192, adaptive
-  icons composed from their layers with no mask, drawn for a fixed density, day mode
-  and locale so that a key is one picture) for each of up to eight components, with
-  its length and SHA-256; labels and icons come from the application's effective
-  resource files for the user (splits, shared libraries and overlays); the tool
-  passes on only a PNG whose signature, header (with its checksum), dimensions
-  (the size asked), 8-bit RGB or RGBA, non-interlaced layout and 96 KiB bound it has
-  checked, and an icon whose picture fails the check is `error`; `launch` starts exactly one entry as a
-  launcher's tap does, by running `cmd activity start-activity` with separate
-  arguments, and refuses (status 2) anything that is not an entry now.
-  A change of the set is noticed by comparing digests, and an icon is fetched only when
-  its key changed.
-- **Bounds.** A label is made safe (no control, separator, bidirectional or
-  invisible format character) and cut to 80 code points, and cleaned only as far as
-  the cut needs; one that cannot be read or does not fit in memory is listed under its
-  package name and costs no other entry; at most 8 entries per
-  package, 1024 rows, 8 icons per call, 96 KiB per PNG, 20 s before no further icon is
-  started and 7 s for one icon's request in the renderer (its queue, bind and drawing together: a drawing that
-  hangs or exhausts memory, which its isolated process contains, is `error` for that icon
-  alone) within 8 s of the tool's own, after which the renderer is taken as not there; every answer is under 1 MiB, and a command
-  that fails prints nothing on standard output and one line of the tool's own words
-  on standard error. A question without an answer (the foreground user, a
-  permission, the configuration) fails the command: there is no substitute.
-  The exit statuses are 0 done, 1 failure, 2 refused, 64 usage.
-- **Kept by a later release.** The command's name, verbs, answer framing, grammar,
-  bounds and statuses; an older image has no command (the shell's status 127) and
-  the host does not offer the feature. The renderer's authority, request and answer
-  are between the tool and the application of one image, which ship together. `tests/integration/android/run_android_app_shortcuts.py`
-  qualifies it ([testing](../../docs/testing.md#android)).
+### Media sessions
+
+`kernarium_media` (`overlay/media_bridge/`, `system_ext` Java shell tool,
+advertised by `ro.kernarium.media_bridge=1` / manifest `media_bridge`) bridges
+Android's active media session and transport controls over stdin/stdout when
+the host runs `kernarium_media serve 1` as adb shell (using shell's
+`MEDIA_CONTENT_CONTROL`, no persistent service or wakelock).
+
+Protocol frames, field/size/rate bounds, artwork scaling/deduplication, toggle
+handling, and exit codes (0/1/2/64) are owned by `overlay/media_bridge/` and
+`tests/unit/andarium/fixtures/media-bridge-golden-frames.txt`
+(`run_android_media_bridge.py`). Kept compatible across releases: CLI, framing,
+bounds, and exit statuses.
 
 ### Branding and diagnostics
 
@@ -1060,12 +736,13 @@ presentation is `VK_ANDROID_native_buffer`. hwui draws with Skia's Vulkan
 pipeline (`androidboot.hardware.guest_hwui_renderer=skiavk`, which vendor init
 copies to `debug.hwui.renderer`). The host side of this stack is in
 [`../../docs/graphics.md`](../../docs/graphics.md#android-guest-requirements).
+Early-init sets `debug.mesa.vn.perf=no_async_mem_alloc` so host GPU budget
+refusals return `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead of aborting.
 
-The Android guest allocates Venus memory synchronously: vendor init sets
-`debug.mesa.vn.perf=no_async_mem_alloc` at early-init, before any process that
-loads the driver starts, so a host GPU budget refusal reaches the application
-as `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead of aborting it. The verifier requires
-the setting and that applications, SurfaceFlinger and the shell may read it.
+The boot command line is the sole writer of graphics HAL properties, OpenGL ES
+version, and `androidboot.lcd_density` (verifier rejects vendor copies;
+launchers always pass density). Touch uses fixed 0..32767 coordinates (10
+contacts on iOS, single pointer on VNC).
 
 The boot command line is the only writer of the three graphics HAL selections,
 the OpenGL ES version and `androidboot.lcd_density`; every launcher passes the
@@ -1093,47 +770,48 @@ properties or init scripts set the property or whose `services.jar` lacks the
 topic. Status bar content keeps `rounded_corner_content_padding` from the
 screen's edges (`overlay/overlay`).
 
-`third_party/mesa-venus/` pins the source as three independent inputs: the
-upstream Mesa revision, the guest Vulkan series under
-[`../../tools/rootfs/vulkan/`](../../tools/rootfs/vulkan/README.md), and the
-Android port series (the generated Soong port and the few source changes only
-Android needs). A guest replay assigns new commit identities each time, so the
-guest half is pinned by tree. The HAL and the host renderer must speak the same
-Venus protocol revision: a change to the protocol series or the Vulkan-Headers
-pin needs a regenerated codec (`tools/generate-mesa-venus-port.py protocol`), a
-port replay and a new release, and `tools/verify-mesa-venus-source.py` refuses a
-pin that differs from its owner. The Android hardware buffer handle type that a
-swapchain needs arrives with the guest Vulkan epoch pinned in
-`third_party/mesa-venus/metadata.env`.
+`third_party/mesa-venus/` pins upstream Mesa, the guest Vulkan series
+([`../../tools/rootfs/vulkan/`](../../tools/rootfs/vulkan/README.md)), and the
+Android Soong port series; changing Venus protocol or Vulkan-Headers requires
+regenerating codecs (`tools/generate-mesa-venus-port.py protocol`), verified by
+`tools/verify-mesa-venus-source.py`. The verifier requires
+`MESA_VENUS_UPSTREAM_RELEASE` to name the release of the `mesa` row in
+`tools/rootfs/vulkan/sources.tsv`; `MESA_VENUS_GUEST_EPOCH` is a label for the
+guest series pin (its tree) and is not compared.
 
 The product declares OpenGL ES 3.2 (`androidboot.opengles.version=196610`),
-`android.hardware.opengles.aep` and `android.software.opengles.deqp.level`
-132776705, the level at which every EGL, GLES2, GLES3 and GLES31 dEQP list of
-the Android 17 CTS passed whole on both ABIs. A declared level makes the CTS run
-every list dated up to it, so the verifier pins the level and requires the
-extension pack, and a platform update that moves the `latest` level file fails
-verification until its new lists pass.
+`android.hardware.opengles.aep`, and pinned `opengles.deqp.level` 132776705
+(verified against Android 17 CTS on both ABIs). It declares Vulkan 1.4 (`level`
+1, `compute` 0) with no `vulkan.deqp.level` until Vulkan dEQP must-pass lists
+pass (enforced by verifier). Known limit: `vkMapMemory` on host-visible
+hardware buffers fails with `VK_ERROR_MEMORY_MAP_FAILED` because gralloc uses a
+classic 3D resource; `VK_KHR_external_memory_fd` and
+`VK_EXT_external_memory_dma_buf` map and share blobs normally (checked by
+`kernarium_vk_*` / `kernarium_ahb_*` tools in `overlay/tools/`).
 
-The product declares Vulkan 1.4 (`level` 1, `compute` 0) and deliberately no
-`android.software.vulkan.deqp.level`: the driver has not been qualified against
-Android's Vulkan dEQP must-pass list, and the verifier refuses a declaration
-until those lists pass. One gap is known: `vkMapMemory` of host-visible memory
-exported as a hardware buffer fails with `VK_ERROR_MEMORY_MAP_FAILED`, because
-gralloc backs such a buffer with a classic 3D resource that Venus refuses to map
-by design. Memory an application shares as a file descriptor is not that case:
-the driver offers `VK_KHR_external_memory_fd` and `VK_EXT_external_memory_dma_buf`
-(the opaque-fd and dma-buf handle types) next to the hardware buffer extensions,
-and host-visible memory exported as either is a blob that maps, imports and is
-read by the GPU. `overlay/tools` ships pass-or-fail checks of the presentation
-and buffer paths (`kernarium_vk_present`, `kernarium_vk_ahb_import`, which
-covers both ways of sharing memory, and the `kernarium_ahb_*` and
-`kernarium_egl_configs` programs).
+`gralloc.minigbm` backs a GPU-only `R8G8B8_UNORM` hardware buffer (texture,
+render target or overlay usage) with the four-byte X format, since the host has
+no 24-bit pixel format, and reports every 24-bit buffer that the CPU, a camera
+or a video codec touches as unsupported (`kernarium_ahb_rgb888`). The guest
+Vulkan driver refuses such a buffer, since the renderer has no 24-bit image: its
+image-format query and its hardware-buffer format properties say so.
+
+Where the host renders them, apps get 10-bit (`RGBA_1010102`) and half-float
+(`RGBA_FP16`) EGL window and pbuffer configs and Vulkan images and swapchains,
+and EGL advertises `EGL_EXT_pixel_format_float`. A request that an 8-bit config
+satisfies gets that one first, and neither wide config is recordable or a
+framebuffer target. The screen stays 8-bit SDR: neither format is scanned out,
+so Android composes such windows itself. A CPU read of such a window through
+an `AImageReader` locks the buffer with its producer's fence without ending the
+process; the NDK offers no plane of a 10-bit one (`kernarium_wide_render_targets`).
+An image reader, NDK or Java, gives an `RGBA_FP16` image one plane of 8 bytes a
+pixel (`kernarium_wide_render_targets`, `kernarium_image_reader`).
 
 ## Fingerprint sensor
 
 `android.hardware.biometrics.fingerprint-service.andarium`
 (`overlay/fingerprint`) is a strong rear fingerprint sensor that stands for the
-host's biometrics. It listens on vsock port 5561 (host CID 2 only): the host
+host's biometrics. It listens on vsock port 5565 (host CID 2 only): the host
 says whether it can authenticate the device owner, with a digest of its enrolled
 set, and answers each authentication that an application or BiometricPrompt
 starts; the keyguard's never reach it. The sensor has one template exactly while
@@ -1186,28 +864,17 @@ on the device and the video is in the display like any other layer.
 
 ## Hardware video encoding and decoding
 
-The host's VideoToolbox encoders and decoders reach the guest as V4L2 stateful
-devices (Virtio video, [`darwin/device/video`](../../darwin/device/video/README.md))
-and the product exposes them through Codec2. The vendor service
-`android.hardware.media.c2-service-v4l2` of `external/v4l2_codec2` (route
-`p0018`, which also adds the HEVC component) serves AVC and HEVC encoders and
-AVC, HEVC and VP9 decoders beside the software `c2.android.*` components;
-MediaCodec chooses the hardware decoders first. The VP9 decoder lists Profile 0
-and, where the host's hardware decodes it, Profile 2 (10-bit), which is shown
-as 8-bit as HEVC Main 10 is. A VP9 stream of 12 bits or of 4:4:4 or 4:2:2 is
-refused by the hardware decoder, so a player that picks the first VP9 decoder
-without stating the profile (Media3, for a WebM or MP4 file) reports a playback
-error; AV1, which the host does not decode, stays with the software decoder.
-Encoder parameters come from the device, and a capability the device does not
-list is not advertised. HDR content is shown as SDR because the host has no
-P010 sampler.
-
-`overlay/config/media_codecs_c2.xml` is the product's one vendor codec list. Its
-performance points, the encoder floors, the instance limits and pixel rates, and
-the service's SELinux and seccomp additions are required by the target-files
-verifier, which also refuses a hardware decoder beyond the three. Qualification is
-opt-in
-([`../../docs/testing.md`](../../docs/testing.md#android)).
+Host VideoToolbox codecs attach via Virtio video
+([`darwin/device/video`](../../darwin/device/video/README.md)) and expose
+Codec2 hardware AVC/HEVC encoders and AVC/HEVC/VP9 decoders via
+`external/v4l2_codec2` (`p0018`) alongside software `c2.android.*` codecs
+(hardware decoders preferred; AV1 stays software; HDR renders as SDR).
+The V4L2 encoders use the framework's picture-size colour defaults for each
+aspect the client leaves unspecified.
+Unsupported VP9 profiles (12-bit, 4:2:2, 4:4:4) fail on the hardware decoder.
+`overlay/config/media_codecs_c2.xml` owns performance points and limits,
+checked by `verify-target-files.py` (opt-in qualification in
+[`../../docs/testing.md`](../../docs/testing.md#android)).
 
 ## Host audio codecs
 
@@ -1261,7 +928,7 @@ requires exactly one SDK sandbox package, and it defines the AdServices
 permissions. Without the AdServices application the SDK sandbox reports itself
 disabled, and the system server does not start the personalization system
 service (`ro.system_settings.service.odp_enabled`). Bluetooth, UWB with
-ranging, device lock and NFC ship their APIs the same way: routes `p0037`,
+ranging, device lock and NFC ship their APIs the same way: routes `p0051`,
 `p0042`, `p0043` and `p0044` leave out their applications, JNI stacks and stack
 configuration, and Cuttlefish's NFC overlays go with them. Their services wait
 for features the image does not declare; the device lock controller's
@@ -1274,13 +941,11 @@ server stops at a split permission no package defines. The verifier requires
 the jars, the SDK sandbox application and the switch, and refuses another
 application, a native library or a module's stack files in those APEXes.
 
-Android suspends itself when the screen is off and nothing holds a wakelock, and
-this machine's adb host arrives over the network, which only briefly wakes a
-suspend ([kernel](../../kernel/common/README.md#suspend-wake-and-the-management-console)).
-adbd's `p0011` topic therefore sets `sys.kernarium.adb.host_connected` while it
-has an adb host, and product init holds Cuttlefish's `suspend_blocker` wakelock
-for it. The wakelock holds back only Android's own autosuspend: a suspend the
-host requests through the management console still suspends the guest.
+To keep adb connected across idle screen-off, `p0011` sets
+`sys.kernarium.adb.host_connected` while an adb host is attached and product
+init holds `suspend_blocker` against Android autosuspend (host mconsole suspend
+still suspends the guest,
+[kernel](../../kernel/common/README.md#suspend-wake-and-the-management-console)).
 
 ## Static disk and boot contract
 
@@ -1346,7 +1011,7 @@ the 1 MiB bootloader message that Android reads and writes through
 libbootloader_message as it would a partition. Its type, `kernarium_misc_file`
 ([`kernarium_misc.te`](overlay/sepolicy/system_ext/private/kernarium_misc.te)),
 is writable by init, uncrypt and vold alone. The host makes both folders and the
-message without labels, and init.rc (route `p0045`) labels `/metadata` and
+message without labels, and init.rc (route `p0037`) labels `/metadata` and
 `/metadata/misc` before any other early-init action, as AOSP's init.rc labels
 `/data` at post-fs-data. The host acts on the message before each start, a
 factory reset and RescueParty's request among it; how it makes, empties and
@@ -1364,33 +1029,20 @@ ext4 checker or resizer, and the build makes no metadata or userdata image.
 
 `support/release/release-manifest.schema.json` defines the compact rootfs
 release. It binds the system disk and its layout, boot ranges, command line,
-target-file support, source provenance and, when the release has them, its
-[root](#root-files) and its [seeds](#seeds). The Android section records the
-security patch level and the build number (`ro.build.version.incremental`),
-which a release sets to its release number (`build-aosp.sh --build-number N`:
-`r26` is 26 and `r10000` is 10000, up to ten digits), and so does every proof
-build or rebuild of that release. The host orders releases by it and refuses a
-downgrade ([Guest instance storage](#guest-instance-storage)). The checked
-`metadata/accepted-release.env` selects one reviewed release without recording
-a builder path.
+target-file support, source provenance (`outer.input_trees` covering every
+path marked `input` in [`support/release/input-paths.tsv`](support/release/input-paths.tsv);
+unclassified files fail `lineage24-release-inputs`) and, when the release has
+them, its [root](#root-files) and its [seeds](#seeds). The Android section
+records the security patch level and the build number
+(`ro.build.version.incremental`), which a release sets to its release number
+(`build-aosp.sh --build-number N`), and so does every proof build or rebuild
+of that release. The host orders releases by it and refuses a downgrade
+([Guest instance storage](#guest-instance-storage)).
+`metadata/accepted-release.env` selects the reviewed release without builder
+paths, and [`scripts/check-embedded-artifacts.py`](../../scripts/check-embedded-artifacts.py)
+verifies it against archived commits.
 
-The manifest also records, as `outer.input_trees`, the Git object ID of every
-path that [`support/release/input-paths.tsv`](support/release/input-paths.tsv)
-marks `input`: the overlay, product configuration, patch series, route table,
-support files, base manifest and the producing tools, each with its reason in
-the list. An object ID follows content, so it survives a history rewrite and a
-builder that works from an exported snapshot; the publisher takes it from the
-clean checkout it runs in. The accepted descriptor repeats the IDs
-(`LINEAGE24_ACCEPTED_INPUT_TREES`), and `install-release.py --print-acceptance`
-prints the whole descriptor for a candidate. Andarium's Release configuration
-compares them with the commit it archives
-([`scripts/check-embedded-artifacts.py`](../../scripts/check-embedded-artifacts.py)).
-Verifier-only tools, documentation and tests are excluded, and a tracked file
-under this directory that the list does not classify fails
-`lineage24-release-inputs`. A release of schema 6 predates the IDs and records
-none, so the check refuses it as unverifiable.
-
-After copying a reviewed candidate to the workstation, install it with:
+Install a reviewed release on the workstation:
 
 ```sh
 android/lineage-24/tools/install-release.py \
@@ -1423,23 +1075,13 @@ and keeps the accepted release, whose root the new kernel must carry
 
 ### Release signing
 
-Every `user` build is signed with one private key set that never enters the
-repository, a log or a release; there is no unsigned publication and no key
-generated per build. `tools/publish-release.py --signing-keys DIR` takes the
-unsigned target files and `DIR`, a directory owner-only (no group or other
-access) that the caller deletes; the tool copies no key and refuses to sign any
-other variant. It signs in a private work directory with the AOSP
-`sign_target_files_apks`, assembles the system disk from the signed archive, and
-deletes the work directory whether or not signing succeeded. `--disk-dir`,
-`--mkbootfs`, `--mkbootimg` and `--first-boot-artifacts` are required.
-
-The signed archives name the release certificate `keys/releasekey.x509.pem`
-(`verify-target-files.py --signed` checks it), so no build-host path or temporary
-name enters a release. Signing fails when any file stays signed with a key
-outside `DIR`, and the tool requires the system's `otacerts.zip` to trust the
-release certificate and no public AOSP or LineageOS certificate. A presigned file keeps its upstream signature and is named in the
-build receipt. The key directory, its backup and the transfer to the builder are
-the maintainer's responsibility.
+Every `user` release is signed with one maintainer-managed private key set kept
+outside the repository, logs, and releases (no unsigned publication, no
+per-build keys). `tools/publish-release.py --signing-keys DIR` requires an
+owner-only key directory, refuses non-`user` variants, signs in a private work
+directory deleted unconditionally afterwards, rewrites release certificates to
+`keys/releasekey.x509.pem` (`verify-target-files.py --signed`), and requires
+`otacerts.zip` in system to trust only the release certificate.
 
 ### Root files
 
@@ -1529,6 +1171,13 @@ seeds record (`LINEAGE24_ACCEPTED_SEEDS_SHA256`: its digest, or `none`), and
 `scripts/check-embedded-artifacts.py` ties the staged and the packaged `seeds/` to
 the installed accepted release's, file for file.
 
+Passing `androidboot.kernarium.safe_mode=1` on a run's first boot maps to
+`ro.sys.safemode` (`overlay/tools/kernarium_safe_mode.rc`, manifest boot option
+`safe_mode`), Android's own safe mode, which starts no app the person
+installed; a Magisk root also turns its modules off. KernelSU's safe mode is the
+host-private `hostpriv.ksu=safe`
+([host-private boot parameters](../../darwin/README.md#host-private-boot-parameters)).
+
 ### Superseded releases
 
 After a replacement release is validated, remove the superseded Android build,
@@ -1572,7 +1221,7 @@ command line carries `androidboot.kernarium.host_media=1`
 (`tools/boot_android.py --host-media`, a boot request's
 `android_host_media_path`). vold mounts the
 share over `/data/media/0` as soon as it prepares the user's storage (route
-`p0036`; only vold may create the directory), owned by `media_rw` and labelled
+`p0050`; only vold may create the directory), owned by `media_rw` and labelled
 `media_rw_data_file`, before emulated storage comes up. darwinfs keeps the inode
 flags and project IDs vold sets and, like the data folder, folds no case, and
 the share's files are the host's: the mount is coherent (close-to-open, names
@@ -1593,9 +1242,10 @@ that a host application writes at the same time is not supported.
 
 A guest instance is the writable half of a guest: a directory holding the data
 folder `data/` and the metadata folder `metadata/`, with the bootloader message
-`misc` in it ([Guest storage](#guest-storage)); `identity.json`, the
-installation's own serial number and eth0 address, which the host makes when it
-makes the data folder; and `instance.json`, which records the release the
+`misc` in it ([Guest storage](#guest-storage)); `identity.json` and
+`identity.json.bluetooth`
+([installation identity](../../darwin/device/block/README.md#installation-identity)),
+which the host makes when it makes the data folder; and `instance.json`, which records the release the
 instance was last started with. How the host makes and keeps them is in
 [`darwin/device/block`](../../darwin/device/block/README.md). The system disk
 is not part of an instance. An instance of an older release that has only a
@@ -1627,14 +1277,9 @@ implementation, `BuildNumber.legacyRange` in AndariumCore, and
 | an unfinished update, same build | retry with its snapshot kept, restore, or reset |
 | an unfinished update, newer build | restore the pre-update snapshot, then update directly to the newer build |
 
-The Andarium app adds one rule that the reference implementation and the
-vectors do not carry: an unsigned proof image (a manifest whose `acceptance` is
-`unsigned-proof`) never updates an instance that has data, and an instance a
-proof created never updates to another system. Both are refused as a mismatch,
-also when a proof and a signed release share a release ID, and Erase is the way
-out; Set up does not replace such files either. The record
-of an instance a proof created is schema 2 with `unsigned_proof` true, which a
-reader of schema 1 refuses, and a signed release's record stays schema 1.
+Andarium additionally isolates unsigned proof images (`acceptance=unsigned-proof`,
+instance record schema 2): they never update populated instances and instances
+they create never update to another system (Erase is the way out).
 
 An update is finished when the host first sees the guest reach
 `sys.boot_completed`: the pending update is cleared and the snapshot deleted. A
@@ -1697,7 +1342,12 @@ Producer verification covers pinned source/patch identity, target files, VINTF,
 SELinux policy, executable alignment, module exclusion, partition layout, boot
 ramdisks, and release inventory. Runtime boot, persistence, factory reset, graphics,
 input, networking, connected-device memory limits, and application compatibility
-are separate Apple-product gates.
+are separate Apple-product gates. The
+[overlay sepolicy checker](tools/check-overlay-sepolicy.py) enforces Android's
+vendor and ODM property namespaces before the policy build.
 
-Historical boot, ART, memory, and topology experiments are summarized in
+Producer checks cover source/patch identity, target files, VINTF, SELinux,
+alignment, module exclusions, partition layout, ramdisks, and release
+inventory; runtime gates are owned by Apple products. Historical boot, ART,
+memory, and topology work lives in
 [`../../docs/optimization-history.md`](../../docs/optimization-history.md).

@@ -8,14 +8,20 @@ the contract, the disk policy, the layout file and the fstab, is in the
 [Android README](../../../android/lineage-24/README.md#static-disk-and-boot-contract)
 and its [guest storage](../../../android/lineage-24/README.md#guest-storage);
 this README is what the host guarantees about them. The macOS launcher
-(`darwin/app/macos/android17_main.cpp`) and the Kernarium runtime
-(`Kernarium/Runtime`) call the library and nothing else touches a guest's
-storage. The library also owns the launcher-set display density and the
-hardware timeout multiplier rule (3 from six vCPUs, 5 below), and it refuses a
-release argument that sets either, apart from the legacy multiplier `=5`,
-which it drops.
+(`darwin/app/macos/android17_main.cpp`) and the
+[Kernarium runtime](../../../Kernarium/README.md) call the library and nothing
+else touches a guest's storage. `UML::ImageBoot` makes the persistent data disk
+of an image boot (below).
 
-## The layout file
+The library also owns launcher-set display density, the hardware timeout
+multiplier (3 from six vCPUs, 5 below), the safe start, the display cutout
+argument (`androidboot.kernarium.display_cutout=`, all in `android_boot.hpp`)
+and the display edges argument (`androidboot.kernarium.edges=`,
+`android_display_edges.hpp`, golden vectors in
+`tests/unit/andarium/fixtures/edges-golden.txt`). A release's
+command line may not carry those prefixes, except legacy
+`androidboot.hw_timeout_multiplier=5` and `androidboot.serialno=umlandroid17`,
+which `readKernelCommandLine` drops.
 
 `readLayout` and `parseLayout` read a release's `guest/partition-layout.json`
 (schema 3: the system disk alone) with a strict parser that applies the same
@@ -28,9 +34,10 @@ such.
 ## Partition table
 
 `buildGpt` builds all of the system disk's metadata from a size and a
-partition list, and `verifyGpt` compares the disk's metadata byte for byte with
-what the layout implies, so a disk another tool touched is not a disk of this
-layout. Payload bytes are never read at boot; the installer verified them.
+partition list, and the tables of the disks the host makes (below);
+`verifyGpt` compares the disk's metadata byte for byte with what the layout
+implies, so a disk another tool touched is not a disk of this layout. Payload
+bytes are never read at boot; the installer verified them.
 
 ## Instance folders
 
@@ -130,6 +137,52 @@ because the launcher's arguments follow the release's. The host's own messages
 never contain the values (the session record masks the serial number, the adb
 key and the time zone the kernel echoes); what the guest itself reports, such
 as an Android bug report, carries them as on any Android device.
+
+A companion `identity.json.bluetooth` (`<identity>.bluetooth`, schema 1) keeps
+the Bluetooth controller's address and the peers' address salt for the host
+application alone; the guest never receives them. It is bound to `serialno` and
+made again when it is absent, invalid or another serial number's, without
+changing `identity.json`. A link, a file past the bound or another
+installation's identity file at that name is never overwritten; a start that
+cannot keep its values uses values for that run only. `prepareInstallation`
+refuses a start whose identity or Bluetooth file is one of the start's folders,
+disks or boot images, the other file or the lock (`rejectIdentityNameClash`),
+before it touches anything.
+
+## Folders locked with Andarium's key store
+
+A guest locked with Andarium's key store is Andarium's alone to start.
+`inspectGuestFolder` (`android_identity.hpp`) reports what the directory that
+holds a data folder holds: a `keystore.json` or `keystore-` file in any letter
+case, and whether `instance.json` is absent (no entry at all), a record of the
+tools' own schemas (1 or 2), or anything else (a link to nothing included). The
+policy is the launcher's: the macOS Android launcher refuses the directories of
+the data folder and of the identity file the launch names, as named and where
+their links lead, unless they hold no key store file and no record or a record
+of the tools, before it validates the release or prepares, reads or writes
+anything. `tests/support/android/key_store_refusal_cases.txt` holds the cases
+it is tested against.
+
+## Sparse GPT disks and the image data disk
+
+`sparse_gpt_disk.hpp` is the one writer of a persistent disk the host makes:
+create, grow, validate and prepare a sparse GPT file of whole GiB, parametrised
+by what the disk is. The data disk of an image boot (`image_data_disk.hpp`,
+`UML::ImageBoot`) is such a disk.
+
+An image data disk has one data partition with the marker that tells
+the guest's init to format it. The GPT partition name is `kernarium-data` for
+layout 2 and `kernarium-data-v<number>` for other layouts. The host checks the
+layout before any writes. The host never formats such a disk:
+one that is not exactly this layout is an error, a larger request grows the
+disk and its partition on a volume that supports file cloning, and a smaller
+one keeps the disk as it is. A volume without cloning refuses growth with the
+disk unchanged. While a guest runs, a full host volume holds its disk I/O until
+space returns
+([kernel contract](../../../kernel/common/README.md#block-devices-and-filesystems)).
+Layout 2 is byte-compatible with the disks
+`tools/rootfs/steam-x86_64/boot.py` makes
+(`tests/unit/block/data-disk-golden`).
 
 ## Exactly the release's storage
 

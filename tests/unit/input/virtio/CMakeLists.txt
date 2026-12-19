@@ -20,14 +20,6 @@ uml_add_unit_test(NAME virtio-input-hardware
     COMMAND uml_virtio_input_hardware_tests
     LABELS input)
 
-# The stylus: the tilt Android reads back, the pen's reports, and the device
-# beside the others, plugged, registered and kept across a run's boots.
-add_executable(uml_virtio_input_stylus_tests stylus_tests.cpp)
-target_link_libraries(uml_virtio_input_stylus_tests PRIVATE UML::VirtioInput)
-uml_add_unit_test(NAME virtio-input-stylus
-    COMMAND uml_virtio_input_stylus_tests
-    LABELS input)
-
 # What the macOS launcher's --hardware-input does with a display's keys and
 # pointer: the plug policy, the buttons, the wheels and the unplug.
 add_executable(uml_virtio_input_bridge_tests hardware_bridge_tests.cpp)
@@ -62,3 +54,19 @@ target_link_libraries(uml_virtio_input_queue_release_tests
     PRIVATE UML::VirtioInput)
 uml_add_unit_test(NAME virtio-input-queue-release
     COMMAND uml_virtio_input_queue_release_tests LABELS input)
+
+# The guest's stylus: its configuration, the encoder from a sample of the
+# host's pen to a report (position, pressure, tilt, hover distance, tool and
+# button) and what the queue owes the guest at a reset and an overflow.
+add_executable(uml_virtio_input_stylus_tests stylus_tests.cpp)
+target_link_libraries(uml_virtio_input_stylus_tests PRIVATE UML::VirtioInput)
+uml_add_unit_test(NAME virtio-input-stylus
+    COMMAND uml_virtio_input_stylus_tests LABELS input)
+
+# The scripted stylus and touchscreen source of the test launchers: what a
+# script compiles to, its refusals, the player's timing and the driver.
+add_executable(uml_virtio_input_script_tests script_tests.cpp)
+target_link_libraries(uml_virtio_input_script_tests PRIVATE
+    UML::VirtioInputScript)
+uml_add_unit_test(NAME virtio-input-script
+    COMMAND uml_virtio_input_script_tests LABELS input)

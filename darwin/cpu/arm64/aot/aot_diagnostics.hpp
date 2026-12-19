@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
-#include "cpu/arm64/aot/aot_runtime.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +15,18 @@
  * none of this. The counters are fixed atomics bumped by the vCPU thread; the
  * report is written by a thread of its own to DARWIN_UML_AOT_REPORT
  * (a few times a second), so no vCPU thread does file I/O or allocates. */
+namespace uml::cpu::arm64::aot {
+class Binder;
+} // namespace uml::cpu::arm64::aot
+
 namespace uml::cpu::arm64::aot::diagnostics {
+
+/* The units (libraries, boot images and test fixtures, each with an index in
+ * the blob) the report keeps counters for. A unit past it would run uncounted
+ * and show as never entered, so a diagnostics build that rewrote more than
+ * this stops (aot/CMakeLists.txt reads this number) and the differential test
+ * checks again. */
+inline constexpr std::size_t library_slots = 128;
 
 /* The number of library instances a binder (one per executor thread) holds
  * before it replaces the oldest, as the runtime was built: tests that need
@@ -42,11 +51,15 @@ struct Stats final {
 	std::uint64_t refill_failures{};
 	std::uint64_t cross_hits{};
 	std::uint64_t cross_misses{};
-	std::array<std::uint64_t, 5> refusals{};
+	std::array<std::uint64_t, 6> refusals{};
 	/* Instructions the largest single entry ran (measured by counting each
 	 * one, not estimated from the budget) and nanoseconds spent verifying
 	 * instances. */
 	std::uint64_t max_retired{};
+	/* The most entries one dispatch's series took, and the most budget a
+	 * series used up (instructions in a counting build, steps included). */
+	std::uint64_t max_series_entries{};
+	std::uint64_t max_series_instructions{};
 	std::uint64_t verify_nanos{};
 	/* Instructions the engine ran for rewritten code, and the nanoseconds
 	 * that took in all (the engine's side of a step, entry to return). */
@@ -62,6 +75,24 @@ struct Stats final {
 	std::uint64_t mops_slow{};
 	std::uint64_t mops_fault{};
 	std::uint64_t mops_illegal{};
+	/* Page-crossing accesses performed in the refill thunk's frames. */
+	std::uint64_t cross_done{};
+	std::uint64_t svc_exits{};
+	/* Runs of accesses off one base, those that would cross a page and their
+	 * members, in a layout that counts them (rewrite.py --count-runs); in
+	 * one that counts tags (--count-tags) the same three fields hold the
+	 * accesses, the tagged ones and the changes between tagged and
+	 * untagged. */
+	std::uint64_t run_leaders{};
+	std::uint64_t run_crossings{};
+	std::uint64_t run_members{};
+	/* One entry in sixteen is timed by the thread's CPU time: how many were,
+	 * the longest in nanoseconds, and how many took over 50 and 500
+	 * microseconds. */
+	std::uint64_t entry_timed{};
+	std::uint64_t entry_nanos_max{};
+	std::uint64_t entry_over_50us{};
+	std::uint64_t entry_over_500us{};
 	/* What binder lookups answered: hit, uncovered, not_ready, poisoned,
 	 * unverified, no_entry, stale, mutable_page. */
 	std::array<std::uint64_t, 8> finds{};
@@ -111,15 +142,10 @@ struct Stats final {
 	/* The libraries the rewriter left to the engine because their entry
 	 * table could not be formed (the blob header's count). */
 	std::uint64_t libraries_refused{};
-	/* Spent budgets that asked the host (CrossTable::poll) and went on, and
-	 * the ones that left: for the run's budget, the interrupt token, the
-	 * executor's renewal ask, the address space's sequences. */
-	std::uint64_t polls_continued{};
-	std::array<std::uint64_t, 4> polls_left{};
 };
 
 /* Why the engine, not rewritten code, ran the block of a dispatch: an
- * instruction the dispatcher would enter was not entered. The first five are
+ * instruction the dispatcher would enter was not entered. The first six are
  * the refusals and the retry rule of the executor, the next seven what the
  * binder's lookup answered (FindResult), then an entry that retired nothing. */
 enum class EngineReason : unsigned {
@@ -129,6 +155,7 @@ enum class EngineReason : unsigned {
 	sp_misaligned,
 	fp_environment,
 	short_entry,
+	store_tracking,
 	not_ready,
 	uncovered,
 	poisoned,
@@ -140,40 +167,6 @@ enum class EngineReason : unsigned {
 	count,
 };
 
-/* How an entry ended: the generator's reason and, for a branch, what the
- * cross table the entry ran with says of the target. */
-enum class ExitKind : unsigned {
-	budget,
-	step,
-	/* A verified page of an instance the table holds, at a word with an
-	 * entry: rewritten code could have gone on there (an indirect branch
-	 * does; a direct branch to another library leaves). */
-	resumable,
-	/* An instance the table holds, on a page not verified yet. */
-	unverified,
-	/* An instance the table holds, at a word without an entry (a method a
-	 * partial library leaves out, or a word no function covers). */
-	no_entry,
-	/* No instance the table holds: code the blob does not have, or a
-	 * library instance the address space has not bound yet. */
-	outside,
-	count,
-};
-
-/* The entry that just ended, with the table it ran with: counted by kind and
- * by whether the target is the guest's link register (a return), and a
- * branch's target kept with its words for the exit sample file
- * (DARWIN_UML_AOT_REPORT_EXITS, the guest sampler's format with the kind in
- * the bucket field and the return flag in the thread field). */
-void note_exit(const CrossTable &table, const CpuState &cpu, Reason reason,
-	::uml::memory::StaticGuestMemory &memory,
-	unsigned long generation) noexcept;
-/* The executor's first lookup after an exit: whether it entered rewritten
- * code again at once or left the PC to the engine. */
-void note_after_exit(bool entered) noexcept;
-/* The instruction word the engine ran for rewritten code (a step). */
-void note_step_word(std::uint32_t word) noexcept;
-
 /* The dispatch that starts at `pc` ends with the engine running the block
  * there, for `reason`; the guest instructions it runs are counted by
  * note_engine_run, on the page's cover as the binder knows it now (a long
@@ -182,8 +175,11 @@ void note_step_word(std::uint32_t word) noexcept;
 void note_engine_dispatch(const Binder &binder, unsigned long generation,
 	std::uint64_t pc, EngineReason reason) noexcept;
 void note_engine_run(std::uint64_t instructions) noexcept;
-/* A dispatch ended: how many lookups it made and how many entries it took. */
-void note_dispatch(unsigned finds, unsigned enters) noexcept;
+/* A dispatch ended: how many lookups it made, how many entries it took and
+ * the budget those entries and the engine's steps in it used up (instructions
+ * in a counting build). */
+void note_dispatch(unsigned finds, unsigned enters,
+	std::uint64_t instructions) noexcept;
 /* The reason the last lookup of this thread that found no entry gave. */
 [[nodiscard]] EngineReason find_reason() noexcept;
 

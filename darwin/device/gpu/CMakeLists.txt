@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 function(uml_configure_gpu_component target)
+    cmake_parse_arguments(PARSE_ARGV 1 _gpu_component "" "SOFTWARE_RENDERER" "")
+    if(NOT DEFINED _gpu_component_SOFTWARE_RENDERER)
+        set(_gpu_component_SOFTWARE_RENDERER
+            $<BOOL:${UML_GPU_SOFTWARE_RENDERER}>)
+    endif()
     uml_declare_architecture_target(${target} device)
     target_include_directories(${target} PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PROJECT_SOURCE_DIR}/darwin/device/vhost_user
         ${PROJECT_SOURCE_DIR}/kernel/common/gpu)
-    # Whether the host GL provider is a CPU rasterizer without Vulkan: the
-    # iOS Simulator's. The product's prefix decides it, so every component of
-    # one configuration, test variants included, agrees.
+    # Whether the host GL provider is a CPU rasterizer: the iOS Simulator's,
+    # whose Vulkan driver is lavapipe. The product's prefix decides it, so
+    # every component of one configuration agrees, except the one software
+    # test variant below.
     target_compile_definitions(${target} PRIVATE
-        UML_GPU_SOFTWARE_RENDERER=$<BOOL:${UML_GPU_SOFTWARE_RENDERER}>)
+        UML_GPU_SOFTWARE_RENDERER=${_gpu_component_SOFTWARE_RENDERER})
 endfunction()
 
 # Keep the renderer, display, protocol device, transport, and in-process
@@ -91,6 +97,37 @@ target_link_libraries(uml_gpu_renderer PRIVATE
     "-framework Metal"
     "-framework QuartzCore")
 add_dependencies(uml_gpu_renderer uml_dependency_prefix_verify)
+
+# Test support: the renderer of a host that cannot render to the 10-bit and
+# half-float formats, for the boot that checks a guest then offers neither.
+# virgl_renderer.cpp is compiled again with its capability query renamed to the
+# hook beside it; linked as objects, it takes the place of the archive's copy.
+# The product launchers link uml_gpu_renderer alone.
+if(UML_TARGET_MACOS AND (UML_BUILD_UNIT_TESTS OR UML_BUILD_INTEGRATION_TESTS OR
+                         UML_ANDROID_WIDE_RENDER_TARGETS_RELEASE))
+    add_library(uml_gpu_withheld_render_caps_test OBJECT
+        withheld_render_caps_test.cpp)
+    uml_configure_gpu_component(uml_gpu_withheld_render_caps_test)
+    target_link_libraries(uml_gpu_withheld_render_caps_test PUBLIC
+        UML::ThirdPartyVirglrenderer)
+    add_dependencies(uml_gpu_withheld_render_caps_test
+        uml_dependency_prefix_verify)
+
+    add_library(uml_gpu_renderer_withheld_caps_test OBJECT virgl_renderer.cpp)
+    uml_configure_gpu_component(uml_gpu_renderer_withheld_caps_test)
+    target_compile_definitions(uml_gpu_renderer_withheld_caps_test PRIVATE
+        VIRGL_RENDERER_UNSTABLE_APIS
+        virgl_renderer_fill_caps=uml_testing_virgl_renderer_fill_caps)
+    target_link_libraries(uml_gpu_renderer_withheld_caps_test PUBLIC
+        UML::GpuContextIdleTracker)
+    target_link_libraries(uml_gpu_renderer_withheld_caps_test PRIVATE
+        UML::GpuDeviceMemoryPool
+        UML::GpuFreedMemoryWatch
+        UML::ThirdPartyVirglrenderer
+        UML::HostGpuMemory)
+    add_dependencies(uml_gpu_renderer_withheld_caps_test
+        uml_dependency_prefix_verify)
+endif()
 
 set(_uml_gpu_display_sources
     display_geometry.cpp
@@ -177,12 +214,25 @@ uml_configure_gpu_component(uml_gpu_display_layer_list)
 target_link_libraries(uml_gpu_display_layer_list PUBLIC UML::Descriptor)
 target_link_libraries(uml_gpu_display_layer_list PRIVATE UML::VideoPictureIndex)
 
+# The colour blocks the display's EDID carries when it has a wide-colour or HDR
+# capability; see edid_colour.hpp.
+add_library(uml_gpu_edid_colour STATIC edid_colour.cpp)
+add_library(UML::GpuEdidColour ALIAS uml_gpu_edid_colour)
+uml_configure_gpu_component(uml_gpu_edid_colour)
+
+# What only the test launcher `uml-darwin-android17-colour-test` adds: the
+# display colour it states with `--display-colour=`. No product links it.
+add_library(uml_gpu_colour_test_options STATIC colour_test_options.cpp)
+add_library(UML::GpuColourTestOptions ALIAS uml_gpu_colour_test_options)
+uml_configure_gpu_component(uml_gpu_colour_test_options)
+
 add_library(uml_gpu_protocol_device STATIC virtio_gpu_device.cpp)
 uml_configure_gpu_component(uml_gpu_protocol_device)
 target_link_libraries(uml_gpu_protocol_device PUBLIC
     uml_gpu_renderer
     uml_gpu_display
     UML::GpuDisplayLayerList
+    UML::GpuEdidColour
     UML::GpuMemoryPressure)
 # The published frame figures, and the video decoder's picture index, which
 # shadow video layers are looked up in.
@@ -246,11 +296,29 @@ if(UML_BUILD_UNIT_TESTS)
         UML_GPU_DEVICE_TESTING=1)
     target_link_libraries(uml_gpu_protocol_device_test_variant PUBLIC
         UML::GpuDisplayLayerList
+        UML::GpuEdidColour
         UML::GpuContextMemoryLedger
         UML::GpuMemoryPressure
         UML::GpuReclaimWait
         UML::VideoPictureIndex)
     target_link_libraries(uml_gpu_protocol_device_test_variant PRIVATE
+        UML::PublishedFigures)
+
+    # The same device as the iOS Simulator compiles it, on a CPU renderer.
+    # Only uml_gpu_device_software_variant_tests links it.
+    add_library(uml_gpu_protocol_device_software_test_variant STATIC
+        deferred_fences.cpp
+        virtio_gpu_device.cpp)
+    uml_configure_gpu_component(uml_gpu_protocol_device_software_test_variant
+        SOFTWARE_RENDERER 1)
+    target_compile_definitions(uml_gpu_protocol_device_software_test_variant
+        PUBLIC UML_GPU_DEVICE_TESTING=1)
+    target_link_libraries(uml_gpu_protocol_device_software_test_variant PUBLIC
+        UML::GpuEdidColour
+        UML::GpuContextMemoryLedger
+        UML::GpuMemoryPressure
+        UML::GpuReclaimWait)
+    target_link_libraries(uml_gpu_protocol_device_software_test_variant PRIVATE
         UML::PublishedFigures)
 
     # The Virtio-GPU backend on the vhost-user transport with the device
@@ -265,6 +333,7 @@ if(UML_BUILD_UNIT_TESTS)
         UML_GPU_DEVICE_TESTING=1)
     target_link_libraries(uml_gpu_server_device_test_variant PUBLIC
         UML::GpuDisplayLayerList
+        UML::GpuEdidColour
         UML::GpuContextMemoryLedger
         UML::GpuMemoryPressure
         UML::GpuReclaimWait

@@ -55,20 +55,59 @@ library /apex/com.android.conscrypt/lib64/libjavacrypto.so
 library /apex/com.android.art/lib64/liblz4.so
 library /system/lib64/liblz4.so
 library /apex/com.android.media.swcodec/lib64/libvpx.so
-# On the boot's critical path: apexd verifies every APEX's signature before
-# the zygote starts, the automatic screen lock's scrypt runs in Gatekeeper
-# before the user unlocks, and ICU serves every process's text and regexes.
-library /system/bin/apexd
-library /apex/com.android.hardware.gatekeeper/bin/hw/android.hardware.gatekeeper-service.nonsecure
+library /system/framework/oat/arm64/services.odex
+
+# Native libraries the guest runs in every boot and app start, and the compiled
+# Java of one system app; each unit is at most 10 MiB.
 library /apex/com.android.i18n/lib64/libicuuc.so
 library /apex/com.android.i18n/lib64/libicui18n.so
+library /apex/com.android.art/lib64/libopenjdk.so
+library /apex/com.android.art/lib64/libnativeloader.so
+library /system/lib64/libvintf.so
+library /system/lib64/libbpf.so
+library /system/lib64/libmedia_codeclist_capabilities.so
+library /system/lib64/libtinyxml2.so
+library /system/lib64/libharfbuzz_ng.so
+library /system/lib64/libbase.so
+library /system/lib64/libartpalette-system.so
+library /system/lib64/libstagefright.so
+library /system/lib64/libstagefright_foundation.so
+library /system/lib64/libsfplugin_ccodec.so
+library /system/lib64/libstagefright_aidl_bufferpool2.so
+library /system/lib64/libEGL.so
+library /vendor/lib64/egl/libEGL_kernarium.so
+library /vendor/lib64/egl/libGLESv2_kernarium.so
+library /system/lib64/libprocessgroup.so
+library /vendor/lib64/hw/mapper.minigbm.so
+library /system/lib64/libperfetto.so
+library /system/lib64/libdebugstore_cxx.so
+library /system/lib64/libidmap2.so
+library /system/lib64/android.hardware.media.c2-V2-ndk.so
+library /system/lib64/libcodec2_vndk.so
+library /system/lib64/libcodec2_aidl_client.so
+library /system/bin/sh
+library /system/priv-app/SettingsProvider/oat/arm64/SettingsProvider.odex
+
+# Small native libraries that the guest runs in every boot and app start, each
+# the copy its processes load (zstd's is the vendor one, which the GPU drivers
+# link; the system copy of JPEG is the platform's, the vendor one serves the
+# camera HAL).
+library /system/lib64/libfs_mgr_binder.so
+library /vendor/lib64/libminigbm_gralloc.so
+library /system/lib64/libjpeg.so
+library /vendor/lib64/libzstd.so
+library /system/lib64/liburingutils.so
+
+# On the boot's critical path: apexd verifies every APEX's signature before
+# the zygote starts, the automatic screen lock's scrypt runs in Gatekeeper
+# before the user unlocks, and ICU's JNI serves every process's text.
+library /system/bin/apexd
+library /apex/com.android.hardware.gatekeeper/bin/hw/android.hardware.gatekeeper-service.nonsecure
 library /apex/com.android.i18n/lib64/libicu_jni.so
 # The native work of the rest of the boot's serial path: init and its
 # ueventd, the daemons it waits for (logd, vold, keystore2, servicemanager,
-# bpfloader), the HALs the framework starts against
-# (KeyMint, the composer, the allocator, audio), apexd's signature checks
-# (libfs_mgr_binder), VINTF lookups, and the system server's JNI. The
-# system's libc++ is the same file as the ART module's, listed above.
+# bpfloader), the HALs the framework starts against (KeyMint, the composer,
+# the allocator, audio) and the system server's JNI.
 library /system/bin/init
 library /system/bin/logd
 library /system/bin/vold
@@ -76,10 +115,6 @@ library /system/bin/keystore2
 library /system/bin/servicemanager
 library /system/bin/bpfloader
 library /system/bin/audioserver
-library /system/lib64/libfs_mgr_binder.so
-library /system/lib64/libvintf.so
-library /system/lib64/libbase.so
-library /system/lib64/libbpf.so
 library /system/lib64/libandroid_servers.so
 library /apex/com.android.hardware.keymint/bin/hw/android.hardware.security.keymint-service.nonsecure
 library /apex/com.android.hardware.graphics.composer/bin/hw/android.hardware.composer.hwc3-service.drm
@@ -100,69 +135,21 @@ library /system/bin/netd
 library /apex/com.android.art/bin/art_boot
 library /apex/com.android.os.statsd/bin/statsd
 # The libraries a boot's rewritten code called into or returned to most
-# often, each call leaving rewritten code for the engine and coming back (the
-# exit targets of a diagnostics boot, DARWIN_UML_AOT_REPORT_EXITS): ART's
-# trace palette and the framework's Perfetto category check, libcore's and
-# the ART module's natives, the CFI slow path, the daemons' socket listener
-# and logd's io_uring helper, process groups, installd, and the XML parser
-# libvintf reads the manifests with.
-library /system/lib64/libartpalette-system.so
+# often (the exit targets of a diagnostics boot, DARWIN_UML_AOT_REPORT_EXITS)
+# that the lists above leave out: the framework's Perfetto category check,
+# libcore's and the ART module's natives, the CFI slow path, the daemons'
+# socket listener and installd.
 library /system/lib64/libperfetto_framework_jni.so
 library /apex/com.android.art/lib64/libandroidio.so
-library /apex/com.android.art/lib64/libopenjdk.so
 library /apex/com.android.art/lib64/libnativehelper.so
-library /apex/com.android.art/lib64/libnativeloader.so
 library /apex/com.android.runtime/lib64/bionic/libdl.so
 library /system/lib64/libsysutils.so
-library /system/lib64/liburingutils.so
-library /system/lib64/libprocessgroup.so
 library /system/bin/installd
-library /system/lib64/libtinyxml2.so
-# The same, for the media codec services that start beside the boot and the
-# composer: the codec list's capabilities (its regular expressions), the
-# media foundation, the software codecs' Codec2 store and AIDL interface, and
-# the composer's AIDL interface. The codec services' other libraries hold
-# back fewer exits for each byte of text they would add.
-library /system/lib64/libmedia_codeclist_capabilities.so
-library /system/lib64/libstagefright_foundation.so
+# The same, for the media codec services and the composer: the software
+# codecs' Codec2 store and AIDL interface in their APEX, and the composer's
+# AIDL interface in its APEX (other files than the system's copies above).
 library /apex/com.android.media.swcodec/lib64/android.hardware.media.c2-V2-ndk.so
 library /apex/com.android.media.swcodec/lib64/libcodec2_vndk.so
 library /apex/com.android.hardware.graphics.composer/lib64/android.hardware.graphics.composer3-V5-ndk.so
 
-# The compiled Java of the system server, the system UI and the framework's
-# boot image, rewritten for the methods a boot ran in the engine only
-# (coverage/<file name>.txt, made by coverage.py): rewritten whole, each
-# would be larger than a branch reaches. A partial entry takes its file from
-# the boot pattern below.
-partial /system/framework/oat/arm64/services.odex
-partial /system_ext/priv-app/SystemUI/oat/arm64/SystemUI.odex
-partial /system/framework/arm64/boot-framework.oat
-# The boot image's AdServices and telephony code, which the image's
-# applications hardly reach (no telephony, no ad services application):
-# rewritten for the methods a boot and the measured launches ran.
-partial /system/framework/arm64/boot-framework-adservices.oat
-partial /system/framework/arm64/boot-telephony-common.oat
-partial /system/framework/arm64/boot-ims-common.oat
-partial /system/framework/arm64/boot-voip-common.oat
-# The rest of the system server's code a boot runs (its mainline modules'
-# services and the settings provider it hosts) and the home screen's,
-# rewritten the same way for the methods a boot ran. LineageOS's services
-# stay out: the image's NOTICE does not list their odex. So does the Wi-Fi
-# service, which never runs: the host network service stands in for it.
-partial /system/framework/oat/arm64/apex@com.android.tethering@javalib@service-connectivity.jar@classes.odex
-partial /system/framework/oat/arm64/apex@com.android.appsearch@javalib@service-appsearch.jar@classes.odex
-partial /system/framework/oat/arm64/apex@com.android.permission@javalib@service-permission.jar@classes.odex
-partial /system/framework/oat/arm64/apex@com.android.art@javalib@service-art.jar@classes.odex
-partial /system/framework/oat/arm64/apex@com.android.healthfitness@javalib@service-healthfitness.jar@classes.odex
-partial /system/priv-app/SettingsProvider/oat/arm64/SettingsProvider.odex
-partial /system_ext/priv-app/IDroidLauncher/oat/arm64/IDroidLauncher.odex
-
 boot /system/framework/arm64/boot*.oat
-
-# The seeds (docs/android-seeds.md): the native libraries of the applications
-# the host places in /data, rewritten whole. A unit binds by its pages wherever
-# the host places the file, and a seed file that is the same bytes as a library
-# above, or as an earlier seed file, is left to that one: the manager's
-# libksud.so binds the ksud seed too. A seed's odex is not rewritten whole:
-# compiled speed, the browser's would be a unit beyond a branch's reach.
-seed /data/app/*/*/lib/arm64/*.so

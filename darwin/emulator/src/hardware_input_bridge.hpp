@@ -203,9 +203,6 @@ public:
 					     on ? "registered by the guest" :
 						  "unregistered by the guest");
 				break;
-			case Status::stylusRegistered:
-				/* The launcher gives the guest no stylus. */
-				break;
 			}
 		};
 	}

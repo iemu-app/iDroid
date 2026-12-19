@@ -6,6 +6,7 @@ from __future__ import annotations
 
 __import__("sys").dont_write_bytecode = True
 
+import json
 import pathlib
 import sys
 import tempfile
@@ -42,6 +43,8 @@ class SettingsTests(unittest.TestCase):
             "KERNARIUM_VCPU_COUNT": "2",
             "KERNARIUM_GUEST_MEMORY_MIB": "1536",
             "KERNARIUM_EXECUTION_ENGINE": "gadgets",
+            # Andarium's JIT follows an attached debugger, so the run says so.
+            "ANDARIUM_JIT": "0",
             "KERNARIUM_ANDROID_ADB_TCP": "21100",
             "KERNARIUM_ANDROID_ADB_AUTH": "0",
             # An automated run keeps the phone silent.
@@ -56,6 +59,17 @@ class SettingsTests(unittest.TestCase):
              if name != "ANDARIUM_HAPTICS"},
             settings(haptics=True))
         self.assertEqual(andarium.HAPTICS_SETTING, "ANDARIUM_HAPTICS")
+
+    def test_the_stand_in_debugger_is_told_to_a_debug_build_unless_told_otherwise(
+        self
+    ) -> None:
+        self.assertNotIn("ANDARIUM_JIT_DEBUGGER", settings())
+        self.assertEqual(
+            settings(jit_debugger=True)["ANDARIUM_JIT_DEBUGGER"], "1")
+        self.assertEqual(
+            settings(jit_debugger=True,
+                     extra={"ANDARIUM_JIT_DEBUGGER": "0"}
+                     )["ANDARIUM_JIT_DEBUGGER"], "0")
 
     def test_the_haptics_setting_belongs_to_the_runner_s_own_option(
         self
@@ -82,9 +96,8 @@ class SettingsTests(unittest.TestCase):
         self
     ) -> None:
         for keywords in (
-            {"start": "auto"}, {"start": "recovery"},
-            {"memory_mib": 512}, {"memory_mib": 8192},
-            {"memory_mib": 1500}, {"cpus": 0}, {"host_port": 80},
+            {"start": "auto"}, {"start": "recovery"}, {"memory_mib": 512},
+            {"cpus": 0}, {"host_port": 80},
             {"host_port": 65535},
             {"extra": {"PATH": "/usr/bin"}},
             {"extra": {"KERNARIUM_ANDROID_ADB_AUTH": "1"}},
@@ -93,6 +106,18 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(keywords=keywords):
                 with self.assertRaises(andarium.AndariumError):
                     settings(**keywords)
+
+    def test_memory_requests_use_the_absolute_ceiling_and_step(self) -> None:
+        for mib in (1024, 9152, 1048576):
+            with self.subTest(mib=mib):
+                self.assertEqual(
+                    settings(memory_mib=mib)["KERNARIUM_GUEST_MEMORY_MIB"],
+                    str(mib),
+                )
+        for mib in (1048640, 9153):
+            with self.subTest(mib=mib):
+                with self.assertRaises(andarium.AndariumError):
+                    settings(memory_mib=mib)
 
     def test_the_forward_port_comes_from_the_guest_slot(self) -> None:
         self.assertEqual(
@@ -105,6 +130,38 @@ class SettingsTests(unittest.TestCase):
                 andarium.AndariumError, "GUEST_SLOT_PORT_BASE is not set"
             ):
                 andarium.host_port_from_slot(environment)
+
+
+class DeviceIdentityTests(unittest.TestCase):
+    def test_the_details_layouts_supply_exact_identity_values(self) -> None:
+        identifier = "-".join(("FABC1234", "1234", "5678", "ABCD", "123456789ABC"))
+        udid = "a123456789" * 4
+        name = "Fixture [Display]"
+        hardware = {"udid": udid, "serialNumber": "SERIAL1234", "ecid": 1234567890}
+        common = {"identifier": identifier}
+        layouts = (
+            {**common, "deviceProperties": {"name": name}, "hardwareProperties": hardware},
+            {**common, "properties": {
+                "device": {"name": name},
+                "hardware": {"UDID": udid, "serialNumber": "SERIAL1234",
+                             "ECID": "0x1234567890"},
+            }},
+        )
+        for index, result in enumerate(layouts):
+            with self.subTest(layout=index):
+                with mock.patch.object(ios_device.subprocess, "run") as run:
+                    run.return_value.stdout = json.dumps({"result": result}).encode()
+                    filter_ = ios_device.device_redactor("test-selector")
+                ecid = "1234567890" if index == 0 else "0x1234567890"
+                unrelated = "b123456789" * 4
+                diagnostic = (f"{identifier} {udid} SERIAL1234 {ecid} "
+                              f"{name}_suffix prefix_{name} prefix_{name}_suffix "
+                              f"{name}Suffix {unrelated} test-selector")
+                self.assertEqual(
+                    filter_.sub(ios_device.DEVICE_PLACEHOLDER, diagnostic.encode()).decode(),
+                    f"<device> <device> <device> <device> <device>_suffix "
+                    f"prefix_<device> prefix_<device>_suffix {name}Suffix {unrelated} <device>",
+                )
 
 
 class ConsoleTests(unittest.TestCase):

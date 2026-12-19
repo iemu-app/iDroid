@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "jit_test_support.hpp"
 #include "runtime_test_route.hpp"
-#include "allocation_failure.hpp"
 #include "cpu/arm64/aarch32/guest_key.hpp"
 #include "cpu/arm64/jit/jit_executor.hpp"
+#include "cpu/arm64/jit/jit_test_api.hpp"
 #include "cpu/arm64/jit/jit_cache.hpp"
 #include "cpu/arm64/jit/jit_cache_geometry.hpp"
 #include "cpu/arm64/jit/jit_runtime_contract.hpp"
-#include "cpu/arm64/jit/jit_shared_translations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +26,7 @@ using namespace uml::emulator::tests;
 namespace {
 
 namespace arm64 = uml::cpu::arm64;
+namespace jit_test = uml::cpu::arm64::jit::testing;
 using uml::cpu::arm64::JitCacheValidationDiagnostics;
 using uml::cpu::arm64::JitExecutor;
 using uml::cpu::arm64::JitExecutorDiagnosticsOptions;
@@ -37,31 +37,12 @@ constexpr std::uint32_t system_call = 0xd400'0001U;
 
 static_assert(sizeof(arm64::CacheSet) ==
               arm64::cache_ways * sizeof(arm64::CompiledBlock));
-static_assert(sizeof(arm64::CacheSet) <
-              arm64::cache_ways *
-                  (sizeof(arm64::CompiledBlock) +
-                   arm64::maximum_saved_guest_word_bytes));
 
 [[nodiscard]] constexpr std::uint32_t
 move_immediate(unsigned destination, unsigned immediate) noexcept
 {
 	return 0xd280'0000U | ((immediate & 0xffffU) << 5U) |
 		(destination & 31U);
-}
-
-[[nodiscard]] constexpr std::uint32_t
-branch(std::uint64_t source, std::uint64_t target) noexcept
-{
-	const auto displacement = (static_cast<std::int64_t>(target) -
-		static_cast<std::int64_t>(source)) / 4;
-	return 0x1400'0000U |
-		(static_cast<std::uint32_t>(displacement) & 0x03ff'ffffU);
-}
-
-[[nodiscard]] constexpr std::uint32_t
-branch_register(unsigned source) noexcept
-{
-	return 0xd61f'0000U | ((source & 31U) << 5U);
 }
 
 struct Run final {
@@ -89,120 +70,6 @@ void write_mapped32(unsigned long generation, std::uint64_t address,
 	std::memcpy(destination, &value, sizeof(value));
 }
 
-struct PublicationAllocationFailure final {
-	std::size_t successful_allocations{};
-};
-
-[[nodiscard]] std::shared_ptr<arm64::SharedTranslation>
-shared_translation_for(std::span<const std::uint32_t> guest_words);
-
-void fail_shared_publication_allocation(void *opaque) noexcept
-{
-	const auto *failure =
-		static_cast<const PublicationAllocationFailure *>(opaque);
-	uml::testing::fail_after_allocations(failure->successful_allocations);
-}
-
-void publication_allocation_failure_installs_private_code(
-	unsigned long generation, std::uint64_t base,
-	std::size_t successful_allocations,
-	bool preseed_entry_vector = false)
-{
-	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
-	JitBacking backing{2};
-	backing.put32(0, move_immediate(0, 19));
-	backing.put32(4, system_call);
-	JitMapping mapping{generation, base, backing, 2};
-	PublicationAllocationFailure failure{successful_allocations};
-	const JitExecutorOptions options{};
-	JitExecutor executor{
-		options,
-		JitExecutorDiagnosticsOptions{
-			.shared_publication_context = &failure,
-			.before_shared_publication =
-				&fail_shared_publication_allocation,
-		}};
-	/* Sharing is gated on two live executors. The peer need not run. */
-	[[maybe_unused]] JitExecutor publication_peer;
-	StaticGuestMemory memory;
-	arm64::CpuState cpu{};
-	auto &shared_cache = arm64::SharedTranslationCache::instance();
-	if (preseed_entry_vector) {
-		/* Keep the same map node but a different exact translation identity.
-		 * The production lookup and preflight therefore miss, try_emplace()
-		 * finds the existing node without allocating, and allocation offset
-		 * three deterministically reaches vector<Entry>::push_back after the
-		 * candidate's object, validation-array, and host-word allocations.
-		 */
-		const std::array occupant_words{
-			move_immediate(0, 18), system_call};
-		const arm64::SharedTranslationCache::CodegenProfile profile{
-			.capabilities = options.host_capabilities,
-		};
-		require(shared_cache.insert(
-			profile, base, occupant_words,
-			shared_translation_for(occupant_words)) != nullptr);
-	}
-	const auto before = shared_cache.statistics();
-
-	cpu.pc = base;
-	auto run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 2);
-	require(cpu.registers[0] == 19);
-	require(uml::testing::last_allocation_failure().observed);
-	require(!uml::testing::cancel_pending_allocation_failure());
-	auto diagnostics = executor.cache_validation_diagnostics();
-	require(diagnostics.translations == 1);
-	require(diagnostics.private_validation_word_installs == 1);
-	require(diagnostics.shared_validation_word_installs == 0);
-	const auto after_failure =
-		shared_cache.statistics();
-	require(after_failure.insertions == before.insertions);
-	require(after_failure.rejected == before.rejected);
-	require(after_failure.entries == before.entries);
-	require(after_failure.payload_bytes == before.payload_bytes);
-	require(after_failure.accounted_bytes == before.accounted_bytes);
-
-	/* An unrelated code-sequence change forces exact saved-word validation.
-	 * Reusing the block proves the private fallback owner survived the failed
-	 * opportunistic publication.
-	 */
-	darwin_uml_static_vm_invalidate_code(base + page);
-	cpu.pc = base;
-	cpu.registers[0] = 0;
-	run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 2);
-	require(cpu.registers[0] == 19);
-	diagnostics = executor.cache_validation_diagnostics();
-	require(diagnostics.translations == 1);
-	require(diagnostics.validation_attempts == 1);
-	require(diagnostics.validation_hits == 1);
-	require(diagnostics.private_validation_word_installs == 1);
-	require(diagnostics.shared_validation_word_installs == 0);
-}
-
-void publication_allocation_failures_install_private_code()
-{
-	/* A two-instruction SVC block performs exactly three candidate allocations:
-	 * the shared object/control block, validation array, and nonempty host-word
-	 * vector. Offset zero fails construction; offset three first reaches a new
-	 * unordered-map node, then reaches existing entry-vector growth when that
-	 * same-PC node is pre-seeded.
-	 */
-	publication_allocation_failure_installs_private_code(
-		/*generation=*/8118, /*base=*/0x158'0000,
-		/*successful_allocations=*/0);
-	publication_allocation_failure_installs_private_code(
-		/*generation=*/8119, /*base=*/0x15c'0000,
-		/*successful_allocations=*/3);
-	publication_allocation_failure_installs_private_code(
-		/*generation=*/8120, /*base=*/0x160'0000,
-		/*successful_allocations=*/3,
-		/*preseed_entry_vector=*/true);
-}
-
 void unrelated_page_change_reuses_exact_block()
 {
 	constexpr unsigned long generation = 8101;
@@ -212,7 +79,7 @@ void unrelated_page_change_reuses_exact_block()
 	backing.put32(0, move_immediate(0, 1));
 	backing.put32(4, system_call);
 	JitMapping mapping{generation, base, backing, 2};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -223,8 +90,6 @@ void unrelated_page_change_reuses_exact_block()
 	require(cpu.registers[0] == 1);
 	auto diagnostics = executor.cache_validation_diagnostics();
 	require(diagnostics.translations == 1);
-	require(diagnostics.private_validation_word_installs == 1);
-	require(diagnostics.shared_validation_word_installs == 0);
 
 	darwin_uml_static_vm_invalidate_code(base + page);
 	cpu.pc = base;
@@ -239,8 +104,6 @@ void unrelated_page_change_reuses_exact_block()
 	require(diagnostics.validation_hits == 1);
 	require(diagnostics.validation_mismatches == 0);
 	require(diagnostics.validation_faults == 0);
-	require(diagnostics.private_validation_word_installs == 1);
-	require(diagnostics.shared_validation_word_installs == 0);
 }
 
 void in_block_change_rejects_saved_words()
@@ -251,7 +114,7 @@ void in_block_change_rejects_saved_words()
 	backing.put32(0, move_immediate(0, 1));
 	backing.put32(4, system_call);
 	JitMapping mapping{generation, base, backing, 1};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -282,7 +145,7 @@ void executable_permission_change_rejects_saved_block()
 	backing.put32(0, move_immediate(0, 3));
 	backing.put32(4, system_call);
 	JitMapping mapping{generation, base, backing, 1};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -324,7 +187,7 @@ void remapped_code_is_refetched_from_the_current_mapping()
 	replacement.put32(0, move_immediate(0, 6));
 	replacement.put32(4, system_call);
 	JitMapping mapping{generation, base, original, 1};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -356,7 +219,7 @@ void cross_page_block_is_validated_completely()
 	backing.put32(page - sizeof(std::uint32_t), move_immediate(0, 4));
 	backing.put32(page, system_call);
 	JitMapping mapping{generation, base, backing, 3};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -395,198 +258,110 @@ void cross_page_block_is_validated_completely()
 	require(changed.validation_mismatches == 1);
 }
 
-void sequence_change_deactivates_unvalidated_successor_link()
+/* The same three blocks in A32 or T32, which a record's extent and key address
+ * are computed differently for: the units are words or halfwords. */
+void aarch32_change_retires_only_the_blocks_it_touches(bool thumb)
 {
-	constexpr unsigned long generation = 8105;
-	constexpr std::uint64_t base = 0x98'0000;
+	const unsigned long generation = thumb ? 8113 : 8112;
 	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
-	JitBacking backing{2};
-	backing.put32(0, 0x1400'0002U); // b base + 8
-	backing.put32(8, 0x9100'0400U); // add x0, x0, #1
-	backing.put32(12, system_call);
-	JitMapping mapping{generation, base, backing, 2};
-	JitExecutor executor;
-	StaticGuestMemory memory;
-	arm64::CpuState cpu{};
-
-	cpu.pc = base;
-	auto run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::continued);
-	require(run.executed == 1);
-	require(cpu.pc == base + 8);
-
-	run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 2);
-	require(cpu.registers[0] == 1);
-
-	cpu.pc = base;
-	cpu.registers[0] = 0;
-	run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 3);
-	require(cpu.registers[0] == 1);
-
-	darwin_uml_static_vm_invalidate_code(base + page);
-	cpu.pc = base;
-	cpu.registers[0] = 0;
-	run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::continued);
-	require(run.executed == 1);
-	require(cpu.pc == base + 8);
-	require(cpu.registers[0] == 0);
-
-	run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 2);
-	require(cpu.registers[0] == 1);
-
-	cpu.pc = base;
-	cpu.registers[0] = 0;
-	run = run_once(executor, memory, generation, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 3);
-	require(cpu.registers[0] == 1);
-	const auto diagnostics = executor.cache_validation_diagnostics();
-	require(diagnostics.translations == 2);
-	require(diagnostics.validation_hits == 2);
-}
-
-void process_switches_retain_only_their_own_validated_links()
-{
-	constexpr unsigned long first_generation = 8300;
-	constexpr std::uint64_t base = 0xec'0000;
-	constexpr auto target = base + 8;
-	// Exceed the bounded context directory as well as exercising a warm return.
-	constexpr std::size_t contexts = 66;
-	std::array<std::unique_ptr<JitBacking>, contexts> backings;
-	std::array<std::unique_ptr<JitMapping>, contexts> mappings;
-	for (std::size_t index = 0; index < contexts; ++index) {
-		backings[index] = std::make_unique<JitBacking>(1);
-		backings[index]->put32(0, branch(base, target));
-		backings[index]->put32(8, move_immediate(0, index + 1));
-		backings[index]->put32(12, system_call);
-		mappings[index] = std::make_unique<JitMapping>(
-			first_generation + index, base, *backings[index], 1);
-	}
-	JitExecutor executor;
-	StaticGuestMemory memory;
-	arm64::CpuState cpu{};
-	const auto run = [&](std::size_t index, bool linked, unsigned expected) {
-		const auto generation = first_generation + index;
-		require(darwin_uml_static_vm_activate(generation) == 0);
-		cpu.pc = base;
-		cpu.registers[0] = 0;
-		auto result = run_once(executor, memory, generation, cpu);
-		if (linked) {
-			require(result.event == ::uml::cpu::EngineEvent::system_call);
-			require(result.executed == 3);
-		} else {
-			require(result.event == ::uml::cpu::EngineEvent::continued);
-			require(result.executed == 1);
-			require(cpu.pc == target);
-			result = run_once(executor, memory, generation, cpu);
-			require(result.event == ::uml::cpu::EngineEvent::system_call);
-			require(result.executed == 2);
-		}
-		require(cpu.registers[0] == expected);
+	constexpr std::uint32_t base = 0x470'0000U;
+	constexpr auto first = base;
+	constexpr auto second = base + page;
+	constexpr auto third = base + 2 * page;
+	JitBacking backing{4};
+	const auto put16 = [&](std::uint32_t address, std::uint16_t value) {
+		backing.put(address - base, std::as_bytes(std::span{&value, 1}));
 	};
-	run(0, false, 1);
-	run(1, false, 2);
-	run(0, true, 1);
-	run(1, true, 2);
-
-	// Publishing to an inactive context must revoke its old successor before
-	// that context can be entered again. The other context remains intact.
-	require(darwin_uml_static_vm_activate(first_generation) == 0);
-	write_mapped32(first_generation, target, move_immediate(0, 99));
-	darwin_uml_static_vm_invalidate_code(target);
-	run(1, true, 2);
-	run(0, false, 99);
-	run(0, true, 99);
-	for (std::size_t index = 2; index < contexts; ++index)
-		run(index, false, index + 1);
-	// Evicted context anchors must be inactive, even while their native code
-	// remains resident in the larger block cache.
-	run(0, false, 99);
-	run(0, true, 99);
-}
-
-/* Link records are keyed by address space, so each short-lived process
- * leaves its records behind. Many more processes than the tables hold must
- * still get linked blocks: a full table recycles the cache instead of
- * publishing unlinked exits.
- */
-void link_many_short_lived_address_spaces(
-	JitExecutorDiagnosticsOptions diagnostics, unsigned long first_generation)
-{
-	constexpr std::uint64_t base = 0x158'0000;
-	constexpr auto direct_target = base + 8;
-	constexpr auto indirect_source = base + 0x100;
-	constexpr auto indirect_target = base + 0x108;
-	// Each process needs four direct records and one indirect site.
-	constexpr std::size_t processes = 24;
-	JitExecutor executor{JitExecutorOptions{}, diagnostics};
-	StaticGuestMemory memory;
-	for (std::size_t index = 0; index < processes; ++index) {
-		const auto generation = first_generation + index;
-		const auto value = static_cast<unsigned>(index + 1);
-		JitBacking backing{1};
-		backing.put32(0, branch(base, direct_target));
-		backing.put32(direct_target - base, move_immediate(0, value));
-		backing.put32(direct_target - base + 4, system_call);
-		backing.put32(indirect_source - base, branch_register(5));
-		backing.put32(indirect_target - base, move_immediate(1, value));
-		backing.put32(indirect_target - base + 4, system_call);
-		JitMapping mapping{generation, base, backing, 1};
-		arm64::CpuState cpu{};
-		/* The cold pass stops at the uncompiled target and runs it in the
-		 * same execution, where a pending indirect site trains; the next
-		 * pass from the source must run as one linked chain. */
-		const auto cold_then_linked = [&](std::uint64_t source) {
-			cpu.pc = source;
-			require(executor.begin_execution(generation, cpu.pc));
-			std::size_t executed = 0;
-			require(executor.run_block(cpu, memory, generation,
-					executed) ==
-				::uml::cpu::EngineEvent::continued);
-			require(executed == 1);
-			require(executor.run_block(cpu, memory, generation,
-					executed) ==
-				::uml::cpu::EngineEvent::system_call);
-			require(executed == 2);
-			executor.end_execution();
-			cpu.pc = source;
-			cpu.registers[0] = 0;
-			cpu.registers[1] = 0;
-			const auto linked =
-				run_once(executor, memory, generation, cpu);
-			require(linked.event ==
-				::uml::cpu::EngineEvent::system_call);
-			require(linked.executed == 3);
-		};
-
-		cold_then_linked(base);
-		require(cpu.registers[0] == value);
-		cpu.registers[5] = indirect_target;
-		cold_then_linked(indirect_source);
-		require(cpu.registers[1] == value);
+	/* b.w to `target` from the halfword at `source`, offsets below 4 MiB. */
+	const auto thumb_branch = [&](std::uint32_t source, std::uint32_t target) {
+		const auto offset = target - (source + 4U);
+		put16(source, static_cast<std::uint16_t>(0xf000U | (offset >> 12U & 0x3ffU)));
+		put16(source + 2U, static_cast<std::uint16_t>(0xb800U | (offset >> 1U & 0x7ffU)));
+	};
+	const auto set_third = [&](unsigned immediate) {
+		if (thumb)
+			put16(third, static_cast<std::uint16_t>(0x3000U | immediate));
+		else
+			backing.put32(third - base, 0xe280'0000U | immediate);
+	};
+	if (thumb) {
+		thumb_branch(first, second);
+		put16(second, 0x3001); // adds r0, #1
+		thumb_branch(second + 2U, third);
+		put16(third + 2U, 0xdf00); // svc #0
+	} else {
+		backing.put32(0, 0xea00'0000U |
+			((second - (first + 8U)) / 4U & 0x00ff'ffffU));
+		backing.put32(page, 0xe280'0001U); // add r0, r0, #1
+		backing.put32(page + 4U, 0xea00'0000U |
+			((third - (second + 4U + 8U)) / 4U & 0x00ff'ffffU));
+		backing.put32(2 * page + 4U, 0xef00'0000U); // svc #0
 	}
-	const auto cache = executor.cache_validation_diagnostics();
-	require(cache.link_table_resets != 0);
-	require(cache.arena_resets == 0);
-	require(cache.target_link_refusals == 0);
-	require(cache.direct_link_refusals == 0);
-	require(executor.indirect_link_diagnostics().trains == processes);
-}
+	set_third(2);
+	JitMapping mapping{generation, base, backing, 4};
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+	StaticGuestMemory memory;
+	arm64::CpuState cpu{};
+	cpu.a32 = 1;
+	const auto call = [&] {
+		require(executor.begin_execution(generation, cpu.pc));
+		std::size_t executed = 0;
+		const auto event =
+			executor.run_a32_block(cpu, memory, generation, executed);
+		executor.end_execution();
+		return Run{event, executed};
+	};
+	const auto entry = [&](std::uint32_t address) {
+		return thumb ? arm64::aarch32::t32_key(address) :
+			       arm64::aarch32::a32_key(address);
+	};
+	const auto chain = [&] {
+		cpu.pc = entry(first);
+		cpu.registers[0] = 0;
+		return call();
+	};
+	const auto link_up = [&](unsigned expected) {
+		for (int attempt = 0; attempt < 8; ++attempt) {
+			const auto head = chain();
+			auto run = head;
+			while (run.event == ::uml::cpu::EngineEvent::continued)
+				run = call();
+			require(run.event == ::uml::cpu::EngineEvent::system_call);
+			if (head.event == ::uml::cpu::EngineEvent::system_call &&
+			    head.executed == 5) {
+				require(cpu.registers[0] == expected);
+				return;
+			}
+		}
+		require(false);
+	};
+	link_up(3);
+	const auto before = executor.cache_validation_diagnostics();
 
-void exited_address_spaces_do_not_exhaust_link_tables()
-{
-	// Eight direct records hold two processes; four sites hold four.
-	link_many_short_lived_address_spaces(
-		{.direct_link_capacity = 8}, 8400);
-	link_many_short_lived_address_spaces(
-		{.indirect_link_capacity = 4}, 8500);
+	/* A page no block is on changes nothing. */
+	darwin_uml_static_vm_invalidate_code(base + 3 * page);
+	auto run = chain();
+	require(run.event == ::uml::cpu::EngineEvent::system_call);
+	require(run.executed == 5);
+	require(cpu.registers[0] == 3);
+
+	/* The third block's page: only that block leaves its chain. */
+	set_third(7);
+	darwin_uml_static_vm_invalidate_code(third);
+	run = chain();
+	require(run.event == ::uml::cpu::EngineEvent::continued);
+	require(run.executed == 3);
+	require(cpu.registers[0] == 1);
+	run = call();
+	require(run.event == ::uml::cpu::EngineEvent::system_call);
+	require(cpu.registers[0] == 8);
+	link_up(8);
+
+	const auto after = executor.cache_validation_diagnostics();
+	require(after.link_wipes == before.link_wipes);
+	require(after.link_ranged_passes == before.link_ranged_passes + 2);
+	require(after.link_records_retired == before.link_records_retired + 1);
+	require(after.link_ranged_misses == 0);
 }
 
 void cache_replacement_keeps_validation_metadata_bounded()
@@ -617,7 +392,7 @@ void cache_replacement_keeps_validation_metadata_bounded()
 	for (const auto offset : offsets)
 		backing.put32(offset, system_call);
 	JitMapping mapping{generation, base, backing, pages};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 	for (const auto offset : offsets) {
@@ -658,10 +433,11 @@ void arena_reset_discards_saved_validation_words()
 	backing.put(0, std::as_bytes(std::span{instructions}));
 	JitMapping mapping{generation, base, backing, 1};
 	JitExecutor executor{
-		JitExecutorOptions{},
+		::uml::cpu::EngineConfiguration{},
 		JitExecutorDiagnosticsOptions{
 			.reuse_validated_stale_blocks = true,
 			.code_arena_size = 16U * 1024U,
+			.saved_word_capacity = 4,
 		}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
@@ -679,62 +455,74 @@ void arena_reset_discards_saved_validation_words()
 	require(diagnostics.arena_resets == 1);
 	const auto translations = diagnostics.translations;
 	const auto attempts = diagnostics.validation_attempts;
+	/* The arena held four words, so the blocks before the reset ran out of
+	 * them; the block that triggered the reset is the first after it. */
+	const auto shortfalls = diagnostics.saved_word_shortfalls;
+	require(shortfalls > 0);
 
-	cpu.pc = base;
-	require(run_once(executor, memory, generation, cpu).event ==
-		::uml::cpu::EngineEvent::system_call);
+	for (std::size_t block = 0; block < 3; ++block) {
+		cpu.pc = base + block * sizeof(std::uint32_t);
+		require(run_once(executor, memory, generation, cpu).event ==
+			::uml::cpu::EngineEvent::system_call);
+	}
 	diagnostics = executor.cache_validation_diagnostics();
-	require(diagnostics.translations == translations + 1U);
+	require(diagnostics.translations == translations + 3U);
 	require(diagnostics.validation_attempts == attempts);
+	/* The saved words of the discarded blocks went with them: the four
+	 * blocks since the reset fill the arena exactly, so none of them ran
+	 * out of words. An arena that kept its words across the reset would
+	 * refuse them all. */
+	require(diagnostics.saved_word_shortfalls == shortfalls);
 }
 
-void arena_reset_recompiles_link_descriptors()
+void full_saved_word_arena_runs_blocks_unvalidated()
 {
 	constexpr unsigned long generation = 8112;
-	constexpr std::uint64_t base = 0xb4'0000;
-	constexpr auto target =
-		base + DARWIN_UML_GUEST_PAGE_SIZE - sizeof(std::uint32_t);
-	constexpr std::size_t sources = 512;
-	JitBacking backing{1};
-	for (std::size_t index = 0; index < sources; ++index) {
-		const auto source = base + index * sizeof(std::uint32_t);
-		backing.put32(index * sizeof(std::uint32_t),
-			branch(source, target));
-	}
-	backing.put32(target - base, system_call);
-	JitMapping mapping{generation, base, backing, 1};
+	constexpr std::uint64_t base = 0xa8'0000;
+	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
+	/* Three one-instruction blocks on the first page; the arena holds the
+	 * words of two. The unrelated change below is on the second page. */
+	JitBacking backing{2};
+	for (std::size_t block = 0; block < 3; ++block)
+		backing.put32(block * 4U, system_call);
+	JitMapping mapping{generation, base, backing, 2};
 	JitExecutor executor{
-		JitExecutorOptions{},
-		JitExecutorDiagnosticsOptions{.code_arena_size = 4096}};
+		::uml::cpu::EngineConfiguration{},
+		JitExecutorDiagnosticsOptions{.saved_word_capacity = 2}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
-
-	cpu.pc = target;
-	require(run_once(executor, memory, generation, cpu).event ==
-		::uml::cpu::EngineEvent::system_call);
-	std::uint64_t reset_source = 0;
-	for (std::size_t index = 0; index < sources; ++index) {
-		cpu.pc = base + index * sizeof(std::uint32_t);
+	const auto run_block = [&](std::size_t block) {
+		cpu.pc = base + block * 4U;
 		const auto run = run_once(executor, memory, generation, cpu);
-		if (executor.cache_validation_diagnostics().arena_resets != 0) {
-			reset_source = base + index * sizeof(std::uint32_t);
-			require(run.event == ::uml::cpu::EngineEvent::continued);
-			require(cpu.pc == target);
-			break;
-		}
 		require(run.event == ::uml::cpu::EngineEvent::system_call);
-		require(run.executed == 2);
-	}
-	require(reset_source != 0);
-	require(executor.cache_validation_diagnostics().arena_resets == 1);
+		require(run.executed == 1);
+	};
+	for (std::size_t block = 0; block < 3; ++block)
+		run_block(block);
+	auto diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.translations == 3);
+	require(diagnostics.saved_word_shortfalls == 1);
 
-	cpu.pc = target;
-	require(run_once(executor, memory, generation, cpu).event ==
-		::uml::cpu::EngineEvent::system_call);
-	cpu.pc = reset_source;
-	const auto linked = run_once(executor, memory, generation, cpu);
-	require(linked.event == ::uml::cpu::EngineEvent::system_call);
-	require(linked.executed == 2);
+	darwin_uml_static_vm_invalidate_code(base + page);
+	run_block(0);
+	run_block(1);
+	diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.translations == 3);
+	require(diagnostics.validation_attempts == 2);
+	require(diagnostics.validation_hits == 2);
+
+	/* A block with no saved words cannot be proved unchanged, so the stale
+	 * lookup translates it again, exactly as for a changed block. */
+	run_block(2);
+	diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.translations == 4);
+	require(diagnostics.validation_attempts == 3);
+	require(diagnostics.validation_hits == 2);
+	require(diagnostics.validation_mismatches == 1);
+	require(diagnostics.saved_word_shortfalls == 2);
+	/* The unrelated change kept every link, but nothing was compared for
+	 * this block: its mismatch is no ranged miss. */
+	require(diagnostics.link_ranged_misses == 0);
 }
 
 void reordered_words_cannot_hide_behind_a_digest_collision()
@@ -751,7 +539,7 @@ void reordered_words_cannot_hide_behind_a_digest_collision()
 	backing.put32(4, second);
 	backing.put32(8, system_call);
 	JitMapping mapping{generation, base, backing, 1};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -789,7 +577,7 @@ struct Timing final {
 	backing.put32(4, system_call);
 	JitMapping mapping{generation, base, backing, 2};
 	JitExecutor executor{
-		JitExecutorOptions{},
+		::uml::cpu::EngineConfiguration{},
 		JitExecutorDiagnosticsOptions{
 			.reuse_validated_stale_blocks = reuse,
 		}};
@@ -835,10 +623,8 @@ void stale_sequence_control_reports_avoided_translation_work()
 		static_cast<unsigned long long>(control.diagnostics.translations));
 }
 
-/* The private cache is a bounded L1 in front of the much larger canonical
- * translation cache. Fill half of its configured entry population and require
- * it to remain useful on a second pass; the global cache tests separately pin
- * cross-executor canonical ownership and reuse.
+/* An executor's cache is a bounded working set. Fill half of its configured
+ * entry population and require it to remain useful on a second pass.
  */
 void private_cache_retains_its_bounded_working_set()
 {
@@ -865,7 +651,7 @@ void private_cache_retains_its_bounded_working_set()
 		backing.put32(block * 8U + 4U, system_call);
 	}
 	JitMapping mapping{generation, base, backing, pages};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 
@@ -895,20 +681,18 @@ void private_cache_retains_its_bounded_working_set()
 	require(retranslated * 50U < blocks);
 }
 
-void saved_word_owners_remain_inside_representative_budgets()
+void geometry_stays_inside_representative_budgets()
 {
 	constexpr std::size_t gib = std::size_t{1024} * 1024U * 1024U;
 	constexpr std::array guest_sizes{4U * gib, 8U * gib, 16U * gib};
 	std::optional<arm64::JitCacheGeometry> expected_geometry;
-	std::size_t preceding_shared = 0;
 	for (const auto guest_bytes : guest_sizes) {
 		const auto whole_process_budget = guest_bytes / 2U;
 		const auto geometry =
 			arm64::derive_jit_cache_geometry(whole_process_budget, 10);
-		const auto shared = arm64::derive_shared_translation_cache_budget(
-			whole_process_budget, 10);
 		require(geometry.total_bytes() <=
 			arm64::default_jit_cache_budget_per_executor);
+		require(geometry.total_bytes() * 10U <= whole_process_budget);
 		if (whole_process_budget >=
 			10U * arm64::default_jit_cache_budget_per_executor) {
 			if (expected_geometry)
@@ -916,574 +700,7 @@ void saved_word_owners_remain_inside_representative_budgets()
 			else
 				expected_geometry = geometry;
 		}
-		require(shared >= preceding_shared);
-		require((shared != 0) ==
-			(whole_process_budget - geometry.total_bytes() * 10U >=
-				arm64::minimum_shared_translation_tier_bytes));
-		require(geometry.total_bytes() * 10U + shared <=
-			whole_process_budget);
-		preceding_shared = shared;
 	}
-}
-
-[[nodiscard]] std::shared_ptr<arm64::SharedTranslation>
-shared_translation_for(std::span<const std::uint32_t> guest_words)
-{
-	auto translation = std::make_shared<arm64::SharedTranslation>();
-	auto saved =
-		std::make_shared_for_overwrite<std::uint32_t[]>(guest_words.size());
-	std::copy(guest_words.begin(), guest_words.end(), saved.get());
-	translation->guest_words = std::move(saved);
-	translation->guest_word_count = guest_words.size();
-	translation->guest_instructions = guest_words.size();
-	translation->words = {0xd503'201fU, 0xd65f'03c0U};
-	translation->hot_words = translation->words.size();
-	translation->internal_entry_word = 1;
-	return translation;
-}
-
-void a_full_shared_translation_shard_requires_private_fallback()
-{
-	arm64::SharedTranslationCache cache{1};
-	cache.add_executor();
-	cache.add_executor();
-	const arm64::SharedTranslationCache::CodegenProfile profile{};
-	constexpr std::uint64_t pc = 0x138'0000;
-	const std::array first_words{system_call};
-	const std::array second_words{move_immediate(0, 1)};
-
-	const auto first = cache.insert(profile, pc, first_words,
-		shared_translation_for(first_words));
-	require(first != nullptr);
-	const auto duplicate = cache.insert(profile, pc, first_words,
-		shared_translation_for(first_words));
-	require(duplicate == first);
-	auto statistics = cache.statistics();
-	require(statistics.entries == 1);
-	require(statistics.insertions == 1);
-	require(statistics.rejected == 0);
-	const auto refused = cache.insert(profile, pc, second_words,
-		shared_translation_for(second_words));
-	require(refused == nullptr);
-	statistics = cache.statistics();
-	require(statistics.entries == 1);
-	require(statistics.insertions == 1);
-	require(statistics.rejected == 1);
-	cache.remove_executor();
-	cache.remove_executor();
-}
-
-void shared_translation_payload_bytes_are_bounded()
-{
-	arm64::SharedTranslationCache cache{/*shard_capacity=*/8,
-		/*maximum_accounted_bytes=*/1};
-	cache.add_executor();
-	cache.add_executor();
-	const arm64::SharedTranslationCache::CodegenProfile profile{};
-	constexpr std::uint64_t pc = 0x139'0000;
-	const std::array words{system_call};
-	require(cache.insert(profile, pc, words,
-		shared_translation_for(words)) == nullptr);
-	const auto statistics = cache.statistics();
-	require(statistics.entries == 0);
-	require(statistics.insertions == 0);
-	require(statistics.rejected == 1);
-	require(statistics.payload_bytes == 0);
-	cache.remove_executor();
-	cache.remove_executor();
-}
-
-/* A translation embeds pointers into the link tables of the executor that
- * compiled it, so reuse is only correct if every one of them is rewritten for
- * the reusing executor. The first executor is destroyed before the second
- * runs: a missed relocation therefore branches through freed memory, which
- * the sanitizer gates catch rather than silently taking another executor's
- * link. The source modifies x8/x9 and the reused target consumes them, so the
- * successful relocated edge also proves that guest register values survive
- * the link.
- */
-void a_second_executor_reuses_the_first_translation_safely()
-{
-	constexpr unsigned long generation = 8112;
-	constexpr std::uint64_t base = 0x140'0000;
-	constexpr auto target = base + 0x40;
-	JitBacking backing{1};
-	/* Two blocks, the first ending in a direct branch, so the translation
-	 * has a link pointer that has to be relocated.
-	 */
-	backing.put32(0, move_immediate(0, 7));
-	backing.put32(4, 0x9100'0508U); // add x8, x8, #1
-	backing.put32(8, 0x9100'0929U); // add x9, x9, #2
-	backing.put32(12, branch(base + 12, target));
-	backing.put32(target - base, move_immediate(1, 9));
-	backing.put32(target - base + 4,
-		0x8b09'0108U); // add x8, x8, x9
-	backing.put32(target - base + 8,
-		0x9100'1129U); // add x9, x9, #4
-	backing.put32(target - base + 12, system_call);
-	JitMapping mapping{generation, base, backing, 1};
-	StaticGuestMemory memory;
-
-	const auto before =
-		arm64::SharedTranslationCache::instance().statistics();
-	struct Completion final {
-		arm64::CpuState cpu;
-		unsigned invocations;
-		std::size_t final_executed;
-	};
-	const auto run_to_system_call = [&](JitExecutor &executor) {
-		arm64::CpuState cpu{};
-		cpu.pc = base;
-		cpu.registers[8] = 10;
-		cpu.registers[9] = 20;
-		for (unsigned step = 0; step < 8; ++step) {
-			const auto run = run_once(executor, memory, generation, cpu);
-			if (run.event == ::uml::cpu::EngineEvent::system_call)
-				return Completion{cpu, step + 1U, run.executed};
-			require(run.event == ::uml::cpu::EngineEvent::continued);
-		}
-		require(false);
-		return Completion{};
-	};
-	/* The second executor exists while the first compiles, because sharing
-	 * is only enabled for concurrent executors, but it does not run until
-	 * the first has been destroyed.
-	 */
-	JitExecutor second;
-	std::uint64_t first_private_installs{};
-	std::uint64_t first_shared_installs{};
-	{
-		JitExecutor first;
-		const auto cold = run_to_system_call(first);
-		require(cold.invocations == 2);
-		require(cold.cpu.registers[0] == 7);
-		require(cold.cpu.registers[1] == 9);
-		require(cold.cpu.registers[8] == 33);
-		require(cold.cpu.registers[9] == 26);
-		const auto linked = run_to_system_call(first);
-		require(linked.invocations == 1 && linked.final_executed == 8);
-		require(linked.cpu.registers[0] == 7);
-		require(linked.cpu.registers[1] == 9);
-		require(linked.cpu.registers[8] == 33);
-		require(linked.cpu.registers[9] == 26);
-		const auto diagnostics = first.cache_validation_diagnostics();
-		first_private_installs =
-			diagnostics.private_validation_word_installs;
-		first_shared_installs =
-			diagnostics.shared_validation_word_installs;
-	}
-	const auto published =
-		arm64::SharedTranslationCache::instance().statistics();
-	require(published.insertions > before.insertions);
-	require(first_shared_installs > 0);
-	require(first_private_installs == 0);
-
-	const auto cold = run_to_system_call(second);
-	require(cold.invocations == 2);
-	require(cold.cpu.registers[0] == 7);
-	require(cold.cpu.registers[1] == 9);
-	require(cold.cpu.registers[8] == 33);
-	require(cold.cpu.registers[9] == 26);
-	const auto linked = run_to_system_call(second);
-	require(linked.invocations == 1 && linked.final_executed == 8);
-	require(linked.cpu.registers[0] == 7);
-	require(linked.cpu.registers[1] == 9);
-	require(linked.cpu.registers[8] == 33);
-	require(linked.cpu.registers[9] == 26);
-	const auto reused =
-		arm64::SharedTranslationCache::instance().statistics();
-	const auto second_diagnostics = second.cache_validation_diagnostics();
-	require(second_diagnostics.target_link_refusals == 0);
-	require(second_diagnostics.direct_link_table_capacity > 0);
-	require(second_diagnostics.direct_link_table_high_water > 0);
-	require(second_diagnostics.direct_link_table_high_water <=
-		second_diagnostics.direct_link_table_capacity);
-	require(reused.matches > published.matches);
-	require(reused.reuses > published.reuses);
-	require(second_diagnostics.shared_validation_word_installs > 0);
-	require(second_diagnostics.private_validation_word_installs == 0);
-	std::fprintf(stderr,
-		"JIT shared translations: %llu published, %llu reused by the "
-		"second executor\n",
-		static_cast<unsigned long long>(published.insertions -
-			before.insertions),
-		static_cast<unsigned long long>(reused.reuses - published.reuses));
-}
-
-/* The direct-link case above pins one relocation kind. BR translations embed
- * an executor-owned PIC site as well. Train the publisher's site before its
- * destruction so an unrelocated reuse would read that freed site and branch
- * through the publisher's freed target record/code. The surviving executor
- * must instead observe a cold miss, train its own site, and then take its own
- * hot PIC path. Its source modifies x8/x9 and its target consumes both, so the
- * final run also proves that guest x8/x9 values survive that relocated
- * successful edge.
- */
-void a_second_executor_reuses_an_indirect_translation_safely()
-{
-	constexpr unsigned long generation = 8113;
-	constexpr std::uint64_t base = 0x144'0000;
-	constexpr auto target = base + 0x100;
-	JitBacking backing{1};
-	backing.put32(0, 0x9100'0508U); // add x8, x8, #1
-	backing.put32(4, 0x9100'0929U); // add x9, x9, #2
-	backing.put32(8, branch_register(5));
-	backing.put32(target - base,
-		0x8b09'0108U); // add x8, x8, x9
-	backing.put32(target - base + 4,
-		0x9100'1129U); // add x9, x9, #4
-	backing.put32(target - base + 8, move_immediate(0, 11));
-	backing.put32(target - base + 12, system_call);
-	JitMapping mapping{generation, base, backing, 1};
-	StaticGuestMemory memory;
-
-	const auto run_active_block = [&](JitExecutor &executor,
-		arm64::CpuState &cpu) {
-		std::size_t executed = 0;
-		const auto event =
-			executor.run_block(cpu, memory, generation, executed);
-		return Run{event, executed};
-	};
-	const auto before =
-		arm64::SharedTranslationCache::instance().statistics();
-
-	/* Publication requires two concurrent executors. Keep the consumer alive
-	 * but idle until the publisher's PIC has been trained and taken.
-	 */
-	JitExecutor second;
-	{
-		JitExecutor first;
-		JitExecutor excess;
-		require(first.budget_admitted());
-		require(second.budget_admitted());
-		require(!excess.budget_admitted());
-		require(!excess.begin_execution(generation, base));
-		arm64::CpuState excess_cpu{};
-		StaticGuestMemory excess_memory;
-		std::size_t excess_executed = 1;
-		require(excess.run_block(excess_cpu, excess_memory, generation,
-			excess_executed) == ::uml::cpu::EngineEvent::fatal);
-		require(excess_executed == 0);
-		arm64::CpuState cpu{};
-		cpu.pc = base;
-		cpu.registers[5] = target;
-		cpu.registers[8] = 10;
-		cpu.registers[9] = 20;
-		require(first.begin_execution(generation, cpu.pc));
-
-		auto run = run_active_block(first, cpu);
-		require(run.event == ::uml::cpu::EngineEvent::continued);
-		require(run.executed == 3);
-		require(cpu.pc == target);
-		require(cpu.registers[8] == 11 && cpu.registers[9] == 22);
-		run = run_active_block(first, cpu);
-		require(run.event == ::uml::cpu::EngineEvent::system_call);
-		require(run.executed == 4);
-		require(cpu.registers[0] == 11);
-		require(cpu.registers[8] == 33 && cpu.registers[9] == 26);
-
-		cpu.pc = base;
-		cpu.registers[0] = 0;
-		cpu.registers[8] = 10;
-		cpu.registers[9] = 20;
-		run = run_active_block(first, cpu);
-		require(run.event == ::uml::cpu::EngineEvent::system_call);
-		require(run.executed == 7);
-		require(cpu.registers[0] == 11);
-		require(cpu.registers[8] == 33 && cpu.registers[9] == 26);
-		const auto links = first.indirect_link_diagnostics();
-		require(links.misses == 1);
-		require(links.trains == 1);
-		const auto cache = first.cache_validation_diagnostics();
-		require(cache.translations == 2);
-		require(cache.shared_validation_word_installs == 2);
-		require(cache.private_validation_word_installs == 0);
-		first.end_execution();
-	}
-
-	const auto published =
-		arm64::SharedTranslationCache::instance().statistics();
-	require(published.insertions == before.insertions + 2);
-	require(published.misses == before.misses + 2);
-
-	arm64::CpuState cpu{};
-	cpu.pc = base;
-	cpu.registers[5] = target;
-	cpu.registers[8] = 10;
-	cpu.registers[9] = 20;
-	require(second.begin_execution(generation, cpu.pc));
-
-	/* A correctly relocated, executor-private PIC starts cold even though the
-	 * destroyed publisher had already trained the same guest target.
-	 */
-	auto run = run_active_block(second, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::continued);
-	require(run.executed == 3);
-	require(cpu.pc == target);
-	require(cpu.registers[8] == 11 && cpu.registers[9] == 22);
-	auto links = second.indirect_link_diagnostics();
-	require(links.misses == 1);
-	require(links.trains == 0);
-
-	run = run_active_block(second, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 4);
-	require(cpu.registers[0] == 11);
-	require(cpu.registers[8] == 33 && cpu.registers[9] == 26);
-	links = second.indirect_link_diagnostics();
-	require(links.misses == 1);
-	require(links.trains == 1);
-
-	cpu.pc = base;
-	cpu.registers[0] = 0;
-	cpu.registers[8] = 10;
-	cpu.registers[9] = 20;
-	run = run_active_block(second, cpu);
-	require(run.event == ::uml::cpu::EngineEvent::system_call);
-	require(run.executed == 7);
-	require(cpu.registers[0] == 11);
-	require(cpu.registers[8] == 33 && cpu.registers[9] == 26);
-	links = second.indirect_link_diagnostics();
-	require(links.misses == 1);
-	require(links.trains == 1);
-	require(links.unsafe_target_refusals == 0);
-	require(links.scope_rejections == 0);
-	require(links.capacity_refusals == 0);
-	require(links.table_capacity > 0);
-	require(links.table_high_water > 0);
-	require(links.table_high_water <= links.table_capacity);
-	second.end_execution();
-
-	const auto reused =
-		arm64::SharedTranslationCache::instance().statistics();
-	const auto cache = second.cache_validation_diagnostics();
-	require(cache.translations == 2);
-	require(reused.matches == published.matches + 2);
-	require(reused.reuses == published.reuses + 2);
-	require(reused.misses == published.misses);
-	require(cache.shared_validation_word_installs == 2);
-	require(cache.private_validation_word_installs == 0);
-	std::fprintf(stderr,
-		"JIT shared indirect translation: %llu published, %llu reused, "
-		"%llu PIC miss, %llu PIC train\n",
-		static_cast<unsigned long long>(published.insertions -
-			before.insertions),
-		static_cast<unsigned long long>(reused.reuses - published.reuses),
-		static_cast<unsigned long long>(links.misses),
-		static_cast<unsigned long long>(links.trains));
-}
-
-void arena_adjacent_direct_links_degrade_without_blocking_reuse()
-{
-	constexpr unsigned long generation = 8114;
-	constexpr std::uint64_t base = 0x148'0000;
-	constexpr auto target = base + 0x40;
-	JitBacking backing{1};
-	backing.put32(0, move_immediate(0, 13));
-	backing.put32(4, 0x9100'0508U); // add x8, x8, #1
-	backing.put32(8, 0x9100'0929U); // add x9, x9, #2
-	backing.put32(12, branch(base + 12, target));
-	backing.put32(target - base, 0x8b09'0108U); // add x8, x8, x9
-	backing.put32(target - base + 4, 0x9100'1129U); // add x9, x9, #4
-	backing.put32(target - base + 8, system_call);
-	JitMapping mapping{generation, base, backing, 1};
-	StaticGuestMemory memory;
-	JitExecutor publisher;
-	JitExecutor consumer{
-		JitExecutorOptions{},
-		JitExecutorDiagnosticsOptions{.direct_link_capacity = 0}};
-
-	const auto run_to_system_call = [&](JitExecutor &executor) {
-		arm64::CpuState cpu{};
-		cpu.pc = base;
-		cpu.registers[8] = 10;
-		cpu.registers[9] = 20;
-		for (unsigned step = 0; step < 4; ++step) {
-			const auto run = run_once(executor, memory, generation, cpu);
-			if (run.event == ::uml::cpu::EngineEvent::system_call)
-				return cpu;
-			require(run.event == ::uml::cpu::EngineEvent::continued);
-			require(cpu.pc == target);
-			require(cpu.registers[8] == 11 &&
-				cpu.registers[9] == 22);
-		}
-		require(false);
-		return cpu;
-	};
-
-	const auto published_cpu = run_to_system_call(publisher);
-	require(published_cpu.registers[0] == 13 &&
-		published_cpu.registers[8] == 33 &&
-		published_cpu.registers[9] == 26);
-	const auto published =
-		arm64::SharedTranslationCache::instance().statistics();
-	const auto consumer_cpu = run_to_system_call(consumer);
-	require(consumer_cpu.registers[0] == 13 &&
-		consumer_cpu.registers[8] == 33 &&
-		consumer_cpu.registers[9] == 26);
-	const auto after =
-		arm64::SharedTranslationCache::instance().statistics();
-	require(after.matches > published.matches);
-	require(after.materialization_direct_link_failures ==
-		published.materialization_direct_link_failures);
-	require(after.materialization_indirect_link_failures ==
-		published.materialization_indirect_link_failures);
-	require(after.degraded_rejected == published.degraded_rejected);
-	require(after.reuses == published.reuses + 2U);
-	const auto diagnostics = consumer.cache_validation_diagnostics();
-	require(diagnostics.direct_link_table_capacity == 0);
-	require(diagnostics.direct_link_table_high_water == 0);
-	require(diagnostics.target_link_refusals > 0);
-	require(diagnostics.direct_link_refusals > 0);
-	/* A refused reverse-index registration leaves the adjacent descriptor
-	 * cold, so its generated exit takes the semantic fallback. Code shape
-	 * and relocation metadata remain valid and both canonical blocks can
-	 * still be materialized without recompilation.
-	 */
-	require(diagnostics.private_validation_word_installs == 0);
-	require(diagnostics.shared_validation_word_installs > 0);
-}
-
-void an_indirect_link_capacity_match_is_not_counted_as_reuse()
-{
-	constexpr unsigned long generation = 8115;
-	constexpr std::uint64_t base = 0x14c'0000;
-	constexpr auto target = base + 0x100;
-	JitBacking backing{1};
-	backing.put32(0, 0x9100'0508U); // add x8, x8, #1
-	backing.put32(4, 0x9100'0929U); // add x9, x9, #2
-	backing.put32(8, branch_register(5));
-	backing.put32(target - base, 0x8b09'0108U); // add x8, x8, x9
-	backing.put32(target - base + 4, 0x9100'1129U); // add x9, x9, #4
-	backing.put32(target - base + 8, system_call);
-	JitMapping mapping{generation, base, backing, 1};
-	StaticGuestMemory memory;
-	JitExecutor publisher;
-	JitExecutor consumer{
-		JitExecutorOptions{},
-		JitExecutorDiagnosticsOptions{.indirect_link_capacity = 0}};
-
-	const auto run_to_system_call = [&](JitExecutor &executor) {
-		arm64::CpuState cpu{};
-		cpu.pc = base;
-		cpu.registers[5] = target;
-		cpu.registers[8] = 10;
-		cpu.registers[9] = 20;
-		for (unsigned step = 0; step < 4; ++step) {
-			const auto run = run_once(executor, memory, generation, cpu);
-			if (run.event == ::uml::cpu::EngineEvent::system_call)
-				return cpu;
-			require(run.event == ::uml::cpu::EngineEvent::continued);
-			require(cpu.pc == target);
-			require(cpu.registers[8] == 11 &&
-				cpu.registers[9] == 22);
-		}
-		require(false);
-		return cpu;
-	};
-
-	const auto published_cpu = run_to_system_call(publisher);
-	require(published_cpu.registers[8] == 33 &&
-		published_cpu.registers[9] == 26);
-	const auto published =
-		arm64::SharedTranslationCache::instance().statistics();
-	const auto consumer_cpu = run_to_system_call(consumer);
-	require(consumer_cpu.registers[8] == 33 &&
-		consumer_cpu.registers[9] == 26);
-	const auto after =
-		arm64::SharedTranslationCache::instance().statistics();
-	require(after.matches > published.matches);
-	require(after.materialization_indirect_link_failures ==
-		published.materialization_indirect_link_failures + 1U);
-	require(after.materialization_direct_link_failures ==
-		published.materialization_direct_link_failures);
-	require(after.reuses < after.matches);
-	const auto links = consumer.indirect_link_diagnostics();
-	require(links.table_capacity == 0);
-	require(links.table_high_water == 0);
-	require(links.capacity_refusals > 0);
-	const auto diagnostics = consumer.cache_validation_diagnostics();
-	require(diagnostics.indirect_link_refusals > 0);
-}
-
-void an_arena_capacity_match_is_not_counted_as_reuse()
-{
-	constexpr unsigned long generation = 8116;
-	constexpr std::uint64_t base = 0x150'0000;
-	JitBacking backing{1};
-	backing.put32(0, system_call);
-	JitMapping mapping{generation, base, backing, 1};
-	StaticGuestMemory memory;
-	JitExecutor publisher;
-	JitExecutor consumer{
-		JitExecutorOptions{},
-		JitExecutorDiagnosticsOptions{.code_arena_size = 1}};
-
-	arm64::CpuState cpu{};
-	cpu.pc = base;
-	require(run_once(publisher, memory, generation, cpu).event ==
-		::uml::cpu::EngineEvent::system_call);
-	const auto published =
-		arm64::SharedTranslationCache::instance().statistics();
-	cpu.pc = base;
-	require(run_once(consumer, memory, generation, cpu).event ==
-		::uml::cpu::EngineEvent::system_call);
-	const auto after =
-		arm64::SharedTranslationCache::instance().statistics();
-	require(after.matches == published.matches + 1U);
-	require(after.reuses == published.reuses);
-	require(after.materialization_arena_failures ==
-		published.materialization_arena_failures + 1U);
-	const auto diagnostics = consumer.cache_validation_diagnostics();
-	require(diagnostics.arena_resets == 1);
-	require(diagnostics.translations == 0);
-}
-
-void defensive_install_rejects_mutated_canonical_metadata()
-{
-	constexpr unsigned long generation = 8117;
-	constexpr std::uint64_t base = 0x154'0000;
-	const std::array guest_words{system_call};
-	JitBacking backing{1};
-	backing.put32(0, guest_words[0]);
-	JitMapping mapping{generation, base, backing, 1};
-	StaticGuestMemory memory;
-	JitExecutor consumer;
-	auto candidate = shared_translation_for(guest_words);
-	{
-		JitExecutor publication_gate;
-		const JitExecutorOptions options{};
-		const arm64::SharedTranslationCache::CodegenProfile profile{
-			.capabilities = options.host_capabilities,
-		};
-		require(arm64::SharedTranslationCache::instance().insert(
-			profile, base, guest_words, candidate) == candidate);
-		/* The production publisher relinquishes its mutable owner. This
-		 * mutation simulates corruption through a direct API caller and pins
-		 * the executor's independent install-time validation boundary.
-		 */
-		candidate->hot_words = 0;
-	}
-	const auto before =
-		arm64::SharedTranslationCache::instance().statistics();
-	arm64::CpuState cpu{};
-	cpu.pc = base;
-	require(run_once(consumer, memory, generation, cpu).event ==
-		::uml::cpu::EngineEvent::system_call);
-	const auto after =
-		arm64::SharedTranslationCache::instance().statistics();
-	require(after.matches == before.matches + 1U);
-	require(after.reuses == before.reuses);
-	require(after.materialization_invalid_metadata_failures ==
-		before.materialization_invalid_metadata_failures + 1U);
-	const auto diagnostics = consumer.cache_validation_diagnostics();
-	/* Install-time validation rejected the corrupted code metadata. The local
-	 * recompilation may still retain the exact canonical owner's independent
-	 * immutable guest-word storage, because publication preflight resolves that
-	 * owner before applying the live-executor admission gate.
-	 */
-	require(diagnostics.private_validation_word_installs == 0);
-	require(diagnostics.shared_validation_word_installs == 1);
 }
 
 void native_translation_preserves_fault_prefixes()
@@ -1501,7 +718,7 @@ void native_translation_preserves_fault_prefixes()
 	backing.put32(132, 0U); // UDF: the faulting instruction does not retire.
 	backing.put32(page - 4U, move_immediate(0, 31));
 	JitMapping mapping{generation, base, backing, 1};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 	cpu.pc = base;
@@ -1545,45 +762,6 @@ void native_translation_preserves_fault_prefixes()
 	require(executor.fault_access() == uml::memory::Access::execute);
 }
 
-void peer_translation_reuse_requires_current_code()
-{
-	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
-	constexpr unsigned long generation = 19'703U;
-	constexpr std::uint64_t base = 0x430'0000U;
-	JitBacking backing{2};
-	backing.put32(0, move_immediate(0, 47));
-	backing.put32(4, 0xf900'0022U); // str x2, [x1]
-	backing.put32(8, system_call);
-	JitMapping mapping{generation, base, backing, 1};
-	JitExecutor producer;
-	StaticGuestMemory memory;
-	const auto run_fault = [&](JitExecutor &executor, unsigned expected) {
-		arm64::CpuState cpu{};
-		cpu.pc = base;
-		cpu.registers[1] = base + page;
-		const auto run = run_once(executor, memory, generation, cpu);
-		require(run.event == ::uml::cpu::EngineEvent::memory_fault);
-		require(run.executed == 1 && cpu.pc == base + 4U);
-		require(cpu.registers[0] == expected);
-		require(executor.fault_address() == base + page);
-		require(executor.fault_access() == uml::memory::Access::write);
-	};
-	{
-		JitExecutor consumer;
-		run_fault(producer, 47);
-		run_fault(consumer, 47);
-		const auto diagnostics = consumer.cache_validation_diagnostics();
-		require(diagnostics.translations == 1);
-		require(diagnostics.shared_validation_word_installs == 1);
-	}
-
-	// A peer's translation never substitutes for exact current bytes.
-	write_mapped32(generation, base, move_immediate(0, 53));
-	JitExecutor changed_consumer;
-	run_fault(changed_consumer, 53);
-	require(changed_consumer.cache_validation_diagnostics().translations == 1);
-}
-
 /* The virtual CPU does not implement FEAT_PAuth: every non-hint PAC, AUT,
  * XPAC, PACGA, LDRA, and authenticated-branch encoding is UNDEFINED, and the
  * hint-space forms retire as NOPs. */
@@ -1621,7 +799,7 @@ void pointer_authentication_instructions_are_undefined()
 			0xd503'201fU | hints[index] << 5);
 	backing.put32(hint_offset + hints.size() * 4U, system_call);
 	JitMapping mapping{generation, base, backing, 1};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 	for (std::size_t index = 0; index < unavailable.size(); ++index) {
@@ -1629,9 +807,12 @@ void pointer_authentication_instructions_are_undefined()
 		cpu.registers[0] = base;
 		cpu.registers[1] = base;
 		cpu.registers[9] = 0;
+		const auto prefix = run_once(executor, memory, generation, cpu);
+		require(prefix.event == ::uml::cpu::EngineEvent::continued);
+		require(prefix.executed == 1 && cpu.pc == base + index * 16U + 4U);
 		const auto run = run_once(executor, memory, generation, cpu);
 		require(run.event == ::uml::cpu::EngineEvent::illegal_instruction);
-		require(run.executed == 1 && cpu.pc == base + index * 16U + 4U);
+		require(run.executed == 0 && cpu.pc == base + index * 16U + 4U);
 		require(cpu.registers[0] == base && cpu.registers[9] == 61);
 	}
 	/* Every hint-space form is a NOP: no signing, authentication, or
@@ -1659,7 +840,7 @@ void exclusive_and_system_blocks_are_translated()
 	backing.put32(68, system_call);
 	backing.put64(page, 41);
 	JitMapping mapping{generation, base, backing, 2};
-	JitExecutor executor;
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
 	StaticGuestMemory memory;
 	arm64::CpuState cpu{};
 	cpu.pc = base;
@@ -1672,11 +853,323 @@ void exclusive_and_system_blocks_are_translated()
 	require(run.executed >= 1);
 }
 
+/* A dispatch is counted when it starts a translated block, and as reserved
+ * when any vCPU holds a reservation at that moment, whether or not its block
+ * stores: the share the step 0 measurement of the next backend reads. */
+void dispatches_count_the_reservation_held_at_their_start()
+{
+	constexpr unsigned long generation = 19'710U;
+	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
+	constexpr std::uint64_t base = 0x480'0000U;
+	constexpr std::uint64_t plain = base;
+	constexpr std::uint64_t load_exclusive = base + 64U;
+	constexpr std::uint64_t clear = base + 128U;
+	JitBacking backing{2};
+	backing.put32(0, move_immediate(0, 1));
+	backing.put32(4, system_call);
+	backing.put32(64, 0xc85f'7c23U); // ldxr x3, [x1]
+	backing.put32(68, system_call);
+	backing.put32(128, 0xd503'3f5fU); // clrex
+	backing.put32(132, system_call);
+	backing.put64(page, 41);
+	JitMapping mapping{generation, base, backing, 2};
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+	StaticGuestMemory memory;
+	arm64::CpuState cpu{};
+	cpu.registers[1] = base + page;
+	const auto held = [] {
+		return jit_test::exclusive_monitor_state_for_testing()
+			.active_reservations;
+	};
+	/* The reservation lives as long as the run does, so one run holds all
+	 * the dispatches. */
+	const auto dispatch = [&](std::uint64_t pc) {
+		cpu.pc = pc;
+		std::size_t executed = 0;
+		const auto event =
+			executor.run_block(cpu, memory, generation, executed);
+		require(event == ::uml::cpu::EngineEvent::system_call ||
+			event == ::uml::cpu::EngineEvent::continued);
+		return executed;
+	};
+	require(held() == 0);
+	require(executor.begin_execution(generation, base));
+
+	require(dispatch(plain) == 2);
+	auto diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 1);
+	require(diagnostics.reserved_dispatches == 0);
+
+	/* The load-exclusive's own dispatch starts before it holds anything. */
+	require(dispatch(load_exclusive) == 1);
+	require(held() == 1);
+	diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 2);
+	require(diagnostics.reserved_dispatches == 0);
+
+	/* A block that never stores counts as well. */
+	require(dispatch(plain) == 2);
+	require(dispatch(plain) == 2);
+	diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 4);
+	require(diagnostics.reserved_dispatches == 2);
+
+	/* The CLREX starts under the reservation and ends it. */
+	require(dispatch(clear) == 1);
+	require(held() == 0);
+	require(dispatch(plain) == 2);
+	diagnostics = executor.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 6);
+	require(diagnostics.reserved_dispatches == 3);
+	executor.end_execution();
+	require(held() == 0);
+}
+
+[[nodiscard]] std::size_t dispatch_once(JitExecutor &executor,
+	StaticGuestMemory &memory, unsigned long generation,
+	arm64::CpuState &cpu, ::uml::cpu::EngineEvent expected)
+{
+	std::size_t executed = 0;
+	const auto event = executor.run_block(cpu, memory, generation, executed);
+	if (event != expected)
+		std::fprintf(stderr, "single dispatch at %#llx event %d expected %d retired %zu fpcr %#x\n",
+			     static_cast<unsigned long long>(cpu.pc), int(event),
+			     int(expected), executed, cpu.fpcr);
+	require(event == expected);
+	return executed;
+}
+
+/* A dispatch that runs translated code counts once on every path that does:
+ * the one instruction a trap-enabled FPCR, a single step or a live IT state
+ * runs alone counts as a block does, and its reservation sample is the one
+ * taken when it was ready to run. The sequence is the review's: LDXR, MSR
+ * FPCR enabling the invalid-operation trap, FADD, MOV, SVC. */
+void single_instruction_dispatches_are_counted_once()
+{
+	constexpr unsigned long generation = 19'711U;
+	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
+	constexpr std::uint64_t base = 0x490'0000U;
+	using Event = ::uml::cpu::EngineEvent;
+	JitBacking backing{2};
+	backing.put32(0, 0xc85f'7c23U); // ldxr x3, [x1]
+	backing.put32(4, 0xd51b'4402U); // msr fpcr, x2
+	backing.put32(8, 0x1e62'2820U); // fadd d0, d1, d2
+	backing.put32(12, move_immediate(4, 1));
+	backing.put32(16, system_call);
+	backing.put64(page, 41);
+	JitMapping mapping{generation, base, backing, 2};
+	const auto held = [] {
+		return jit_test::exclusive_monitor_state_for_testing()
+			.active_reservations;
+	};
+	{
+		JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+		StaticGuestMemory memory;
+		arm64::CpuState cpu{};
+		cpu.pc = base;
+		cpu.registers[1] = base + page;
+		cpu.registers[2] = 0x100U; // FPCR.IOE
+		require(held() == 0);
+		require(executor.begin_execution(generation, base));
+		const std::array<std::pair<std::uint64_t, std::uint64_t>, 5> after{{
+			{1, 0}, {2, 1}, {3, 2}, {4, 3}, {5, 4}}};
+		for (std::size_t step = 0; step < after.size(); ++step) {
+			require(dispatch_once(executor, memory, generation, cpu,
+				step + 1U < after.size() ? Event::continued
+							 : Event::system_call) == 1);
+			const auto diagnostics =
+				executor.cache_validation_diagnostics();
+			require(diagnostics.dispatches == after[step].first);
+			require(diagnostics.reserved_dispatches ==
+				after[step].second);
+			if (step == 0)
+				require(held() == 1);
+		}
+		require(cpu.registers[4] == 1 && cpu.registers[3] == 41);
+		executor.end_execution();
+		require(held() == 0);
+	}
+	/* A single step: every instruction is a dispatch. */
+	{
+		JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+		StaticGuestMemory memory;
+		arm64::CpuState cpu{};
+		cpu.pc = base + 12U;
+		executor.set_single_step(true);
+		require(executor.begin_execution(generation, base));
+		require(dispatch_once(executor, memory, generation, cpu,
+			Event::continued) == 1);
+		require(dispatch_once(executor, memory, generation, cpu,
+			Event::system_call) == 1);
+		executor.end_execution();
+		const auto diagnostics = executor.cache_validation_diagnostics();
+		require(diagnostics.dispatches == 2);
+		require(diagnostics.reserved_dispatches == 0);
+		require(cpu.registers[4] == 1);
+	}
+}
+
+/* The AArch32 entry's one-instruction paths: a single step, and an entry in
+ * the middle of an IT block, which no block translation serves. */
+void aarch32_single_instruction_dispatches_are_counted_once()
+{
+	constexpr unsigned long generation = 19'712U;
+	constexpr std::uint32_t base = 0x4a0'0000U;
+	JitBacking backing{1};
+	backing.put32(0, 0xe280'0001U);  // add r0, r0, #1
+	backing.put32(4, 0xe280'000aU);  // add r0, r0, #10
+	backing.put32(8, 0xef00'0000U);  // svc #0
+	const std::uint16_t thumb_move = 0x2005U; // movs r0, #5
+	backing.put(0x100, std::as_bytes(std::span{&thumb_move, 1}));
+	JitMapping mapping{generation, base, backing, 1};
+	StaticGuestMemory memory;
+	const auto step = [&](JitExecutor &executor, arm64::CpuState &cpu) {
+		require(executor.begin_execution(generation, cpu.pc));
+		std::size_t executed = 0;
+		const auto event = executor.run_a32_block(
+			cpu, memory, generation, executed);
+		executor.end_execution();
+		require(executed == 1);
+		return event;
+	};
+	{
+		JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+		executor.set_single_step(true);
+		arm64::CpuState cpu{};
+		cpu.a32 = 1;
+		cpu.pc = arm64::aarch32::a32_key(base);
+		require(step(executor, cpu) == ::uml::cpu::EngineEvent::continued);
+		require(step(executor, cpu) == ::uml::cpu::EngineEvent::continued);
+		require(step(executor, cpu) ==
+			::uml::cpu::EngineEvent::system_call);
+		require(cpu.registers[0] == 11);
+		const auto diagnostics = executor.cache_validation_diagnostics();
+		require(diagnostics.dispatches == 3);
+		require(diagnostics.reserved_dispatches == 0);
+	}
+	{
+		JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+		arm64::CpuState cpu{};
+		cpu.a32 = 1;
+		cpu.a32_itstate = 0xe8; // the last instruction of an IT AL block
+		cpu.pc = arm64::aarch32::t32_key(base + 0x100U);
+		require(step(executor, cpu) == ::uml::cpu::EngineEvent::continued);
+		require(cpu.registers[0] == 5 && cpu.a32_itstate == 0);
+		const auto diagnostics = executor.cache_validation_diagnostics();
+		require(diagnostics.dispatches == 1);
+		require(diagnostics.reserved_dispatches == 0);
+	}
+}
+
+/* A reservation is the process's, not the executing vCPU's: one vCPU holds
+ * one across another executor's dispatches, which count it, in both
+ * instruction sets, and a dispatch whose tracked variant cannot be made falls
+ * back to one instruction without counting twice. */
+void a_peer_reservation_counts_for_the_other_executors_dispatches()
+{
+	constexpr unsigned long generation = 19'713U;
+	constexpr auto page = DARWIN_UML_GUEST_PAGE_SIZE;
+	constexpr std::uint64_t base = 0x4b0'0000U;
+	using Event = ::uml::cpu::EngineEvent;
+	JitBacking backing{2};
+	backing.put32(0, 0xc85f'7c23U); // ldxr x3, [x1]
+	backing.put32(4, system_call);
+	backing.put32(64, move_immediate(0, 1));
+	backing.put32(68, system_call);
+	backing.put32(128, 0xf900'0020U); // str x0, [x1]
+	backing.put32(132, system_call);
+	backing.put32(192, 0xe280'0001U); // add r0, r0, #1 (A32)
+	backing.put32(196, 0xef00'0000U); // svc #0 (A32)
+	backing.put64(page, 41);
+	JitMapping mapping{generation, base, backing, 2};
+	const auto held = [] {
+		return jit_test::exclusive_monitor_state_for_testing()
+			.active_reservations;
+	};
+	/* The budget admits two executors. The peer keeps no saved words, so it
+	 * cannot rebuild a block's tracked variant. */
+	JitExecutor holder{::uml::cpu::EngineConfiguration{}};
+	JitExecutor peer{
+		::uml::cpu::EngineConfiguration{},
+		JitExecutorDiagnosticsOptions{.saved_word_capacity = 0}};
+	StaticGuestMemory memory;
+	arm64::CpuState holder_cpu{};
+	arm64::CpuState peer_cpu{};
+	holder_cpu.pc = base;
+	holder_cpu.registers[1] = base + page;
+	require(held() == 0);
+
+	/* Nothing is held: the peer's dispatch is not reserved. */
+	require(peer.begin_execution(generation, base + 64U));
+	peer_cpu.pc = base + 64U;
+	require(dispatch_once(peer, memory, generation, peer_cpu,
+		Event::system_call) == 2);
+	peer.end_execution();
+	auto diagnostics = peer.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 1);
+	require(diagnostics.reserved_dispatches == 0);
+
+	require(holder.begin_execution(generation, base));
+	require(dispatch_once(holder, memory, generation, holder_cpu,
+		Event::continued) == 1);
+	require(held() == 1);
+	diagnostics = holder.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 1);
+	require(diagnostics.reserved_dispatches == 0);
+
+	/* The peer's block does not store, and its vCPU holds nothing. */
+	require(peer.begin_execution(generation, base + 64U));
+	peer_cpu.pc = base + 64U;
+	require(dispatch_once(peer, memory, generation, peer_cpu,
+		Event::system_call) == 2);
+	peer.end_execution();
+	require(held() == 1);
+	diagnostics = peer.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 2);
+	require(diagnostics.reserved_dispatches == 1);
+
+	/* So does an AArch32 dispatch. */
+	{
+		arm64::CpuState a32_cpu{};
+		a32_cpu.a32 = 1;
+		a32_cpu.pc = arm64::aarch32::a32_key(
+			static_cast<std::uint32_t>(base + 192U));
+		require(peer.begin_execution(generation, a32_cpu.pc));
+		std::size_t executed = 0;
+		require(peer.run_a32_block(a32_cpu, memory, generation,
+			executed) == Event::system_call);
+		peer.end_execution();
+		diagnostics = peer.cache_validation_diagnostics();
+		require(diagnostics.dispatches == 3);
+		require(diagnostics.reserved_dispatches == 2);
+	}
+
+	/* v2 refetches the tracked unit without saved words and counts the
+	 * whole store dispatch once while the peer's reservation is held. */
+	{
+		arm64::CpuState cpu{};
+		cpu.pc = base + 128U;
+		cpu.registers[1] = base + page + 8U;
+		require(peer.begin_execution(generation, cpu.pc));
+		require(dispatch_once(peer, memory, generation, cpu,
+			Event::system_call) == 2);
+		require(cpu.pc == base + 136U);
+		peer.end_execution();
+		diagnostics = peer.cache_validation_diagnostics();
+		require(diagnostics.dispatches == 4);
+		require(diagnostics.reserved_dispatches == 3);
+		require(diagnostics.v2_tracked_dispatches == 1);
+	}
+
+	holder.end_execution();
+	require(held() == 0);
+	diagnostics = holder.cache_validation_diagnostics();
+	require(diagnostics.dispatches == 1);
+	require(diagnostics.reserved_dispatches == 0);
+}
+
 /* The AArch32 entry stores what it translates the way the A64 one does: each
- * block is a translation, one with a direct exit takes a link record, and the
- * validation words of a block the shared tier holds are the shared ones. The
- * first executor publishes both blocks; the second reuses them, relocated
- * for its own link table. */
+ * block is a translation, and one with a direct exit takes a link record. */
 void aarch32_blocks_are_counted_like_aarch64_ones()
 {
 	constexpr unsigned long generation = 19'706U;
@@ -1710,31 +1203,15 @@ void aarch32_blocks_are_counted_like_aarch64_ones()
 		}
 		require(false);
 	};
-	/* Sharing is only enabled for concurrent executors; the second does not
-	 * run until the first is gone, so a missed relocation reads freed
-	 * memory. */
-	JitExecutor second;
-	{
-		JitExecutor first;
-		run_to_svc(first);
-		const auto diagnostics = first.cache_validation_diagnostics();
-		require(diagnostics.translations == 2);
-		require(diagnostics.target_link_refusals == 0);
-		require(diagnostics.direct_link_table_high_water > 0);
-		require(diagnostics.shared_validation_word_installs == 2);
-		require(diagnostics.private_validation_word_installs == 0);
-	}
-	const auto published =
-		arm64::SharedTranslationCache::instance().statistics();
-	run_to_svc(second);
-	const auto reused = arm64::SharedTranslationCache::instance().statistics();
-	require(reused.reuses >= published.reuses + 2);
-	const auto diagnostics = second.cache_validation_diagnostics();
+	JitExecutor executor{::uml::cpu::EngineConfiguration{}};
+	run_to_svc(executor);
+	const auto diagnostics = executor.cache_validation_diagnostics();
 	require(diagnostics.translations == 2);
 	require(diagnostics.target_link_refusals == 0);
 	require(diagnostics.direct_link_table_high_water > 0);
-	require(diagnostics.shared_validation_word_installs == 2);
-	require(diagnostics.private_validation_word_installs == 0);
+	/* Two blocks, the second translated after the first, so no chain. */
+	require(diagnostics.dispatches == 2);
+	require(diagnostics.reserved_dispatches == 0);
 }
 
 } // namespace
@@ -1742,38 +1219,29 @@ void aarch32_blocks_are_counted_like_aarch64_ones()
 int main()
 {
 	const uml::testing::RuntimeTestRoute runtime_route;
-	constexpr std::size_t gib = std::size_t{1024} * 1024U * 1024U;
-	/* Two executors at their 256 MiB cap, and the shared tier above its floor. */
-	require(arm64::set_jit_cache_budget(2U * gib, 2));
-	require(arm64::jit_shared_translation_cache_budget() >=
-		arm64::minimum_shared_translation_tier_bytes);
+	constexpr std::size_t mib = std::size_t{1024} * 1024U;
+	/* Two executors at their 256 MiB cap. */
+	require(arm64::set_jit_cache_budget(2U * 256U * mib, 2));
 	native_translation_preserves_fault_prefixes();
 	exclusive_and_system_blocks_are_translated();
+	dispatches_count_the_reservation_held_at_their_start();
+	single_instruction_dispatches_are_counted_once();
+	aarch32_single_instruction_dispatches_are_counted_once();
+	a_peer_reservation_counts_for_the_other_executors_dispatches();
 	pointer_authentication_instructions_are_undefined();
 	aarch32_blocks_are_counted_like_aarch64_ones();
-	peer_translation_reuse_requires_current_code();
-	publication_allocation_failures_install_private_code();
-	defensive_install_rejects_mutated_canonical_metadata();
-	an_arena_capacity_match_is_not_counted_as_reuse();
-	an_indirect_link_capacity_match_is_not_counted_as_reuse();
-	arena_adjacent_direct_links_degrade_without_blocking_reuse();
-	a_second_executor_reuses_the_first_translation_safely();
-	a_second_executor_reuses_an_indirect_translation_safely();
-	shared_translation_payload_bytes_are_bounded();
-	a_full_shared_translation_shard_requires_private_fallback();
-	saved_word_owners_remain_inside_representative_budgets();
+	geometry_stays_inside_representative_budgets();
 	private_cache_retains_its_bounded_working_set();
 	unrelated_page_change_reuses_exact_block();
 	in_block_change_rejects_saved_words();
 	executable_permission_change_rejects_saved_block();
 	remapped_code_is_refetched_from_the_current_mapping();
 	cross_page_block_is_validated_completely();
-	sequence_change_deactivates_unvalidated_successor_link();
-	process_switches_retain_only_their_own_validated_links();
-	exited_address_spaces_do_not_exhaust_link_tables();
+	aarch32_change_retires_only_the_blocks_it_touches(false);
+	aarch32_change_retires_only_the_blocks_it_touches(true);
 	cache_replacement_keeps_validation_metadata_bounded();
 	arena_reset_discards_saved_validation_words();
-	arena_reset_recompiles_link_descriptors();
+	full_saved_word_arena_runs_blocks_unvalidated();
 	reordered_words_cannot_hide_behind_a_digest_collision();
 	stale_sequence_control_reports_avoided_translation_work();
 	return 0;

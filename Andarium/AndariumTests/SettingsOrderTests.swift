@@ -28,12 +28,13 @@ struct SettingsOrderTests {
         case performance = "When hot"
         case permissions = "Microphone"
         case developer = "ADB over network"
+        case portForwarding = "Port forwarding"
         case diagnostics = "Create bug report"
         case factoryReset = "Factory Reset"
     }
 
     private func model(
-        capabilities: Capabilities = .device, browser: Bool = true, mode: StartMode = .normal
+        capabilities: Capabilities = .device, browser: Bool = true, mode: StartMode = .normal, portForwarding: Bool = false
     ) -> AppModel {
         let model = AppModel(
             guest: Guest.fresh(on: host), host: host,
@@ -41,6 +42,7 @@ struct SettingsOrderTests {
             capabilities: capabilities, createRequirementBytes: 1
         )
         model.driver = StubDriver(plan: .normal)
+        if portForwarding { model.scriptedPortForwarding = ScriptedPortForwarding() }
         model.refreshPlan()
         if browser {
             model.fileBrowser = FileBrowserModel(backend: FileBrowserModelTests.ScriptedBackend(), center: NotificationCenter())
@@ -52,7 +54,7 @@ struct SettingsOrderTests {
 
     /// An accessibility element as Settings draws it.
     private typealias Element = (
-        label: String, value: String?, frame: CGRect, button: Bool, node: NSObject
+        label: String, value: String?, frame: CGRect, button: Bool, element: Bool, node: NSObject
     )
 
     private static func elements(in root: UIView) -> [Element] {
@@ -63,7 +65,7 @@ struct SettingsOrderTests {
             if let label = node.accessibilityLabel, !label.isEmpty {
                 found.append((
                     label, node.accessibilityValue, node.accessibilityFrame, node.accessibilityTraits.contains(.button),
-                    node))
+                    node.isAccessibilityElement, node))
             }
             var children = (node.accessibilityElements ?? []).compactMap { $0 as? NSObject }
             if let view = node as? UIView { children += view.subviews }
@@ -152,6 +154,23 @@ struct SettingsOrderTests {
         #expect(try await rows(of: model(capabilities: neither)) == rest)
     }
 
+    /// Port forwarding is the first row of the developer options' second group,
+    /// below ADB over network and above the diagnostics, and only where the
+    /// run's runtime carries it.
+    @Test func thePortForwardingEntryStandsBelowAdbOverNetworkWhereTheRuntimeCarriesIt() async throws {
+        let offered = try await rows(of: model(portForwarding: true))
+        #expect(
+            offered == [.install, .files, .stats, .performance, .permissions, .developer, .portForwarding, .diagnostics, .factoryReset],
+            "Settings draws \(offered)")
+        let none = try await rows(of: model())
+        #expect(!none.contains(.portForwarding), "a runtime without port forwarding is offered none: \(none)")
+        // Without ADB over network the group still opens with the entry, under its own header.
+        var noAdb = Capabilities.device
+        noAdb.adbOverNetwork = false
+        let alone = try await rows(of: model(capabilities: noAdb, portForwarding: true))
+        #expect(alone.contains(.portForwarding) && !alone.contains(.developer), "Settings draws \(alone)")
+    }
+
     /// ADB over network, on, shows the command for an app on the device itself
     /// whether or not the device has a Wi-Fi address; the computer's command
     /// needs the address, and with none the row says so.
@@ -171,7 +190,7 @@ struct SettingsOrderTests {
             #expect(has(on, "adb connect 127.0.0.1:5555"), "address \(address ?? "none"): \(on)")
             #expect(has(on, "On a computer on the same network, run:") == (address != nil))
             #expect(has(on, "adb connect \(address ?? "-"):5555") == (address != nil))
-            #expect(has(on, "so only apps on this device can connect") == (address == nil))
+            #expect(has(on, "Only apps on this device can connect") == (address == nil))
         }
         let off = try await labels(adb: false, address: "192.0.2.23")
         #expect(!has(off, "adb connect"), "the commands are shown only while the switch is on: \(off)")
@@ -220,9 +239,9 @@ struct SettingsOrderTests {
 
     // MARK: Performance
 
-    private let cools = "While this device is hot, games run at a lower frame rate so it can cool down."
+    private let cools = "Games run at a lower frame rate while this device is hot."
     private let warning =
-        "This device gets hotter and the battery drains faster. iOS may dim the screen, slow everything down or close \(AppName.display)."
+        "This device gets hotter, the battery drains faster, and iOS may close \(AppName.display)."
     private let hotLimited = "This device is hot. The frame rate is limited until it cools."
     private let hotUnlimited = "This device is hot. The frame rate is not limited."
 
@@ -271,6 +290,40 @@ struct SettingsOrderTests {
             #expect(
                 !labels.contains { $0.hasPrefix("120 Hz") || $0.contains("Smoother motion") },
                 "Settings still has the 120 Hz row at \(maximum) Hz: \(labels)")
+        }
+    }
+
+    /// The Location switch is on Home, between runs and in a run alike: the
+    /// session's Settings has no row of it, not while Android asks for the
+    /// location either (the notice over the session has the Turn On).
+    @Test func settingsHasNoLocationRowEvenWhileAndroidAsksForTheLocation() async throws {
+        let model = model()
+        model.locationReceiverChanged(true)
+        #expect(model.locationBanner == .off, "Android is asking and the host does not answer")
+        let labels = try await settled(of: model).map(\.label)
+        #expect(labels.contains("When hot"), "Settings is drawn: \(labels)")
+        #expect(
+            !labels.contains { $0.hasPrefix("Location") || $0 == "Capabilities" || $0.contains("asking for the location") },
+            "Settings has a Location row: \(labels)")
+    }
+
+    /// The side keys' row is one stop for VoiceOver: the slider, which carries
+    /// the row's title and its value; the line above it adds no second stop.
+    /// Settings is hosted twice, because a hide that holds the first time must
+    /// hold when the sheet is hosted again, as it is every time Settings opens.
+    @Test func theSideKeysRowIsOneStopThatCarriesItsTitleAndValue() async throws {
+        let title = "Side keys opacity when idle"
+        let model = model()
+        model.sideKeysIdleOpacity = 0.4
+        for hosting in 1...2 {
+            let elements = try await settled(of: model)
+            let named = elements.filter { $0.label == title }
+            let stops = named.filter(\.element)
+            #expect(stops.count == 1, "hosting \(hosting): the row has \(stops.count) stops: \(named)")
+            #expect(stops.first?.value == "40%", "hosting \(hosting)")
+            #expect(
+                !elements.contains { $0.element && $0.label == "40%" },
+                "hosting \(hosting): the value is a stop of its own: \(elements)")
         }
     }
 

@@ -88,7 +88,8 @@ public:
     void clear() noexcept override {}
     void update(std::span<const std::uint8_t>, std::uint32_t, std::uint32_t,
         std::size_t, protocol::GpuFormat, std::uint32_t, std::uint32_t,
-        std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override
+        std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+        const FrameDescription&) override
     {
         lastCpuFrameLayers = cpuFrameLayers;
         ++cpuFrames;
@@ -161,6 +162,13 @@ public:
     [[nodiscard]] int transferResource(bool, std::uint32_t,
         std::uint32_t contextId, std::uint32_t, std::uint32_t, std::uint32_t,
         const VirglRenderer::Box&, std::uint64_t) noexcept override
+    {
+        return record(contextId);
+    }
+    [[nodiscard]] int transferResourceFromBytes(std::uint32_t,
+        std::uint32_t contextId, std::uint32_t, std::uint32_t, std::uint32_t,
+        const VirglRenderer::Box&, std::span<const std::uint8_t>) noexcept
+        override
     {
         return record(contextId);
     }

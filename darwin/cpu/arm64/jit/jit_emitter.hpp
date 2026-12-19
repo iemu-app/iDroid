@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "jit_compile_arena.hpp"
 #include "jit_runtime_contract.hpp"
 
 #include <cstddef>
@@ -60,16 +61,20 @@ public:
     std::size_t word;
     std::uint64_t value;
     unsigned destination;
-    /* Set only for executor-owned link pointers, which a reusing executor
-     * must rewrite. See JitRelocation in jit_runtime_contract.hpp.
+    /* Set only for executor-owned link pointers, which the arena rewrites
+     * as it stores the code. See JitRelocation in jit_runtime_contract.hpp.
      */
     bool relocatable{};
     JitRelocationKind kind{};
     std::uint64_t key{};
   };
 
-  explicit Arm64Emitter(
-      std::size_t literal_range_words = std::size_t{1} << 18U) noexcept;
+  /* `arena`, when set, holds the emitter's containers (jit_compile_arena.hpp).
+   * The finished words and relocations are valid while the emitter lives (a
+   * container that outgrew the arena frees its heap buffer when the emitter
+   * is destroyed) and never past the arena's next reset(). */
+  explicit Arm64Emitter(std::size_t literal_range_words = std::size_t{1} << 18U,
+                        jit::CompileArena *arena = nullptr) noexcept;
 
   [[nodiscard]] Label make_label();
   void bind(Label label);
@@ -82,6 +87,8 @@ public:
   [[nodiscard]] std::uint32_t word(std::size_t index) const noexcept;
   [[nodiscard]] bool patched(std::size_t begin, std::size_t end) const noexcept;
   void branch(Label label);
+  /* BL: calls the code at `label`, which returns through x30. */
+  void branch_link(Label label);
   void branch_condition(Label label, unsigned condition);
   void compare_zero(Label label, unsigned reg, bool is_64_bit, bool nonzero);
   void test_zero(Label label, unsigned reg, unsigned bit, bool nonzero);
@@ -102,17 +109,6 @@ public:
   void load_constant(unsigned destination, std::uint64_t value);
   void load_literal_constant(unsigned destination, std::uint64_t value);
   void load_stable_pointer(unsigned destination, std::uintptr_t value);
-  /* destination = a host routine's address: a constant, or in a
-   * position-independent translation its entry in the chain state's table
-   * (jit_host_routines.hpp). A routine the table lacks stays a constant,
-   * and the translation then holds a host address. */
-  void load_host_routine(unsigned destination, const void *routine);
-  void set_position_independent(bool position_independent) noexcept {
-    position_independent_ = position_independent;
-  }
-  [[nodiscard]] bool holds_host_address() const noexcept {
-    return holds_host_address_;
-  }
   void load_relocatable_pointer(unsigned destination, std::uintptr_t value,
                                 JitRelocationKind kind, std::uint64_t key);
   void add_immediate(unsigned destination, unsigned source, unsigned immediate,
@@ -139,6 +135,9 @@ public:
    * helper whose return reaches the epilogue. */
   void call(const void *function);
   void call_preserving_flags(const void *function);
+  /* The same for a shared stub that is entered with BL and leaves to the
+   * function, which returns to the stub's caller. */
+  void jump_preserving_flags(const void *function);
   void branch_register(unsigned reg);
   /* The CpuState::sme_host_mode the translation runs in
    * (jit::jit_sme_host_mode()). A nonzero mode puts the enter sequence at
@@ -152,27 +151,32 @@ public:
   void set_extended_frame(bool extended) noexcept {
     extended_frame_ = extended;
   }
+  /* The frame's words are the shared routines of jit_a32_frame.S: the
+   * prologue is three words that jump to them, the epilogue a jump to the
+   * leave routine. Only an extended frame has them; `kept` loads the core
+   * registers into the hosts of a translation that keeps them. */
+  enum class SharedFrame : std::uint8_t { none, plain, kept };
+  void set_shared_frame(SharedFrame frame) noexcept { shared_frame_ = frame; }
   void prologue();
   void epilogue();
+  [[nodiscard]] bool has_epilogue() const noexcept {
+    return epilogue_label_ != unbound;
+  }
+  [[nodiscard]] unsigned pool_padding_words() const noexcept {
+    return pool_padding_words_;
+  }
   void return_constant(Event event, std::size_t instructions);
   void return_dynamic(std::size_t instructions);
   [[nodiscard]] std::span<const std::uint32_t> finish();
 
   /* Valid after finish(). Empty when the translation embedded no executor
-   * owned pointer; see relocatable() for the case where one could not be
-   * recorded.
+   * owned pointer. A pointer that a cold MOV-wide stub materializes (a
+   * translation large enough to put the literal pool outside imm19 reach)
+   * records none: it spans instruction immediates, not one slot.
    */
   [[nodiscard]] std::span<const JitRelocation> relocations() const noexcept {
     return relocations_;
   }
-
-  /* False when a link pointer had to be materialized by a cold MOV-wide stub
-   * instead of a literal pool slot, which happens only for translations large
-   * enough to put the pool outside imm19 reach. Those cannot be reused by
-   * another executor, because the pointer is spread across instruction
-   * immediates rather than sitting in one relocatable slot.
-   */
-  [[nodiscard]] bool relocatable() const noexcept { return relocatable_; }
 
   /* Valid after finish(): the words before the literal pool's padding and
    * data, which no branch reaches. */
@@ -188,23 +192,25 @@ private:
   /* Calls a jit_sme_transition.S routine, which preserves NZCV. */
   void call_transition(const void *routine);
 
-  std::vector<std::uint32_t> words_;
-  std::vector<std::size_t> labels_;
-  std::vector<Patch> patches_;
-  std::vector<StablePointerPatch> literal_patches_;
-  std::vector<JitRelocation> relocations_;
-  bool relocatable_{true};
+  jit::CompileArena *arena_{};
+  jit::ArenaVector<std::uint32_t> words_;
+  jit::ArenaVector<std::size_t> labels_;
+  jit::ArenaVector<Patch> patches_;
+  jit::ArenaVector<StablePointerPatch> literal_patches_;
+  jit::ArenaVector<JitRelocation> relocations_;
   std::size_t executable_words_{};
   std::size_t literal_range_words_{};
   bool valid_{true};
+  std::uint8_t pool_padding_words_{};
   void *exit_context_{};
   ExitFlush exit_flush_{};
   void *flag_context_{};
   FlagClobber flag_clobber_{};
   std::uint8_t sme_host_mode_{};
   bool extended_frame_{};
-  bool position_independent_{};
-  bool holds_host_address_{};
+  /* The one copy of the epilogue, once an exit has emitted it. */
+  Label epilogue_label_{unbound};
+  SharedFrame shared_frame_{SharedFrame::none};
 };
 
 [[nodiscard]] constexpr std::size_t

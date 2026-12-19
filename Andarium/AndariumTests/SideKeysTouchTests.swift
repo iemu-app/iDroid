@@ -323,7 +323,7 @@ struct SideKeysTouchTests {
 
     // MARK: The tip's line for Install APK
 
-    private static let installLine = "To install an app, open Settings here and choose Install APK."
+    private static let installLine = "Install apps from Settings › Install APK."
 
     private var withoutApkInstall: Capabilities {
         var capabilities = Capabilities.device
@@ -478,7 +478,7 @@ struct SideKeysTouchTests {
     /// At the default size the tip fits its card with no scrolling in every
     /// language, on the smallest phone's width and the largest's: the title,
     /// the close button and the last line of the text all show.
-    @Test(arguments: ["en", "zh-Hans", "zh-Hant", "ja"], [375.0, 402.0])
+    @Test(arguments: ["en", "zh-Hans", "zh-Hant", "ja", "es"], [375.0, 402.0])
     func theTipFitsItsCardAtTheDefaultTextSizeInEveryLanguage(_ language: String, _ width: Double) async throws {
         let (shown, tip) = try await shownTip(language: language, width: width)
         func plain(_ text: String) -> String { text.filter { $0 != "\u{2060}" } }

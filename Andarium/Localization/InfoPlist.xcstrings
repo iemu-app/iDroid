@@ -9,6 +9,12 @@
             "value" : "iDroid Emu"
           }
         },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -37,6 +43,12 @@
             "value" : "iDroid Emu"
           }
         },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -57,12 +69,52 @@
         }
       }
     },
+    "NSBluetoothAlwaysUsageDescription" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu uses Bluetooth only when you turn on Bluetooth LE, so that apps in the virtual machine can use it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu solo usa Bluetooth cuando activas Bluetooth LE, para que las apps de la máquina virtual puedan usarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emuは、“Bluetooth LE”をオンにしたときだけBluetoothを使用し、仮想マシン内のアプリが使えるようにします。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有在你开启“低功耗蓝牙”时，iDroid Emu才会使用蓝牙，以供虚拟机中的应用使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有在你開啟「低功耗藍牙」時，iDroid Emu才會使用藍牙，以供虛擬機器中的應用程式使用。"
+          }
+        }
+      }
+    },
     "NSCameraUsageDescription" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "iDroid Emu uses the camera when you turn on Camera, so that apps in the virtual machine can use it, and when an app in Android asks you to take a photo or a video."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu solo usa la cámara cuando activas Cámara, para que las apps de la máquina virtual puedan usarla."
           }
         },
         "ja" : {
@@ -93,6 +145,12 @@
             "value" : "When an app in Android asks you to confirm it’s you, such as to unlock a password manager, iDroid Emu uses Face ID."
           }
         },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando una app de Android te pide confirmar que eres tú, por ejemplo para desbloquear un gestor de contraseñas, iDroid Emu usa Face ID."
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -119,6 +177,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apps running in iDroid Emu use this to connect to devices on your local network, such as printers, media servers and computers, and ADB over network uses it to let a computer on your network connect to iDroid Emu. Internet access doesn't need it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las apps que se ejecutan en iDroid Emu usan este permiso para conectarse a dispositivos de tu red local. El acceso a Internet no lo necesita."
           }
         },
         "ja" : {
@@ -149,6 +213,12 @@
             "value" : "iDroid Emu shares this device's location with the virtual machine when you turn on Location, and with the apps in Android that you let use it, while iDroid Emu is open. The weather widget, once you add it to Android's Home, sends an approximate location to Open-Meteo."
           }
         },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu solo comparte la ubicación de este dispositivo cuando activas Ubicación, para que las apps de la máquina virtual puedan usarla."
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -177,6 +247,12 @@
             "value" : "iDroid Emu records from the microphone only when you turn on Microphone, so that apps in the virtual machine can use it."
           }
         },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iDroid Emu solo graba con el micrófono cuando activas Micrófono, para que las apps de la máquina virtual puedan usarlo."
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -203,6 +279,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Photos and videos saved in Android, such as screenshots, go to your photo library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las fotos y los vídeos que se guardan en Android, como las capturas de pantalla, van a tu fototeca."
           }
         },
         "ja" : {

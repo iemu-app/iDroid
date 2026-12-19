@@ -239,6 +239,23 @@ class BootAndroidTests(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(SystemExit):
                 boot_android.parse_arguments(arguments)
 
+    def test_launcher_arguments_come_last_in_the_order_given(self) -> None:
+        plain = boot_android.emulator_command(
+            boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")
+        )
+        self.assertFalse(any("colour" in argument for argument in plain))
+        options = boot_android.parse_arguments(
+            [
+                "--launcher-argument=--display-colour=p3",
+                "--launcher-argument=--offer-scanout-10bit",
+            ]
+        )
+        command = boot_android.emulator_command(
+            options, Path("/r"), Path("/i"), Path("/e")
+        )
+        self.assertEqual(command[-2:], ["--display-colour=p3", "--offer-scanout-10bit"])
+        self.assertEqual(command[:-2], plain)
+
     def test_audio_output_defaults_to_the_host_and_can_be_null(self) -> None:
         default = boot_android.emulator_command(
             boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")
@@ -358,6 +375,62 @@ class BootAndroidTests(unittest.TestCase):
                     boot_android.parse_arguments(arguments), release, Path("/i"), Path("/e"))
                 self.assertEqual([a for a in command if a.startswith("--root")], [f"--root={switch}"])
                 self.assertNotIn("--android-root", command)
+
+    def test_safe_mode_is_a_bare_flag_and_off_by_default(self) -> None:
+        plain = boot_android.parse_arguments([])
+        self.assertFalse(plain.safe_mode)
+        self.assertNotIn(
+            "--android-safe-mode",
+            boot_android.emulator_command(plain, Path("/r"), Path("/i"), Path("/e")),
+        )
+        # Options a runner builds by hand, which have no safe_mode member, boot as before.
+        by_hand = argparse.Namespace(
+            **{k: v for k, v in vars(plain).items() if k != "safe_mode"}
+        )
+        self.assertNotIn(
+            "--android-safe-mode",
+            boot_android.emulator_command(by_hand, Path("/r"), Path("/i"), Path("/e")),
+        )
+        options = boot_android.parse_arguments(["--root", "--safe-mode"])
+        command = boot_android.emulator_command(
+            options, Path("/r"), Path("/i"), Path("/e")
+        )
+        self.assertEqual(command.count("--android-safe-mode"), 1)
+        self.assertIn("--android-root", command)
+        with self.assertRaises(SystemExit):
+            boot_android.parse_arguments(["--safe-mode=1"])
+
+    def test_display_edges_is_one_value_and_off_by_default(self) -> None:
+        plain = boot_android.parse_arguments([])
+        self.assertIsNone(plain.display_edges)
+        self.assertFalse(
+            [
+                argument
+                for argument in boot_android.emulator_command(plain, Path("/r"), Path("/i"), Path("/e"))
+                if argument.startswith("--android-display-edges")
+            ]
+        )
+        # Options a runner builds by hand, which have no display_edges member, boot as before.
+        by_hand = argparse.Namespace(
+            **{k: v for k, v in vars(plain).items() if k != "display_edges"}
+        )
+        self.assertFalse(
+            [
+                argument
+                for argument in boot_android.emulator_command(by_hand, Path("/r"), Path("/i"), Path("/e"))
+                if argument.startswith("--android-display-edges")
+            ]
+        )
+        value = "1/804x1748/0,28,250,73/322,68/124/124/37"
+        options = boot_android.parse_arguments(["--display-edges", value])
+        command = boot_android.emulator_command(options, Path("/r"), Path("/i"), Path("/e"))
+        self.assertEqual(command.count(f"--android-display-edges={value}"), 1)
+        with self.assertRaises(SystemExit):
+            boot_android.parse_arguments(["--display-edges"])
+        # An empty value is passed on, for the launcher to refuse: never dropped silently.
+        empty = boot_android.parse_arguments(["--display-edges", ""])
+        command = boot_android.emulator_command(empty, Path("/r"), Path("/i"), Path("/e"))
+        self.assertEqual(command.count("--android-display-edges="), 1)
 
     def test_accepted_descriptor_selects_installed_release(self) -> None:
         with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
@@ -904,6 +977,97 @@ class BootAndroidTests(unittest.TestCase):
             ])
             self.assertEqual(result, 0)
             self.assertFalse(instance.exists())
+
+    LOCKED_LAYOUTS = {
+        "index": {"keystore.json": b"{}"},
+        "sealed file": {
+            "keystore-0123456789abcdef-g1-0123456789abcdef0123456789abcdef-01234567.sealed": b"x",
+        },
+        "any letter case": {"KeyStore-Tries.json": b"{}"},
+        "tries": {"keystore-tries.json": b"{}"},
+        "journal": {"keystore-journal.json": b"{}"},
+        "schema 3 record": {
+            "instance.json": b'{"schema": 3, "key_store": {"store": "x"}}',
+        },
+    }
+
+    def test_a_folder_locked_with_the_hosts_keys_is_refused_before_anything_is_decided(self) -> None:
+        for name, files in self.LOCKED_LAYOUTS.items():
+            with self.subTest(name), tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+                root = Path(temporary)
+                release = self.installed_release(root / "releases")
+                instance = root / "instance"
+                instance.mkdir()
+                for file, content in files.items():
+                    (instance / file).write_bytes(content)
+                before = {entry.name: entry.read_bytes() for entry in instance.iterdir()}
+                _emulator, adb = self.fake_tools(root)
+
+                # A dry run refuses too, and says why.
+                with mock.patch("builtins.print") as printed, mock.patch.object(
+                    boot_android.android_instance, "apply", side_effect=AssertionError("apply ran")
+                ), mock.patch.object(
+                    boot_android.android_instance, "decide", side_effect=AssertionError("decide ran")
+                ):
+                    dry = boot_android.main([
+                        "--release", str(release), "--instance", str(instance),
+                        "--dry-run", "--adb", str(adb),
+                    ])
+                self.assertEqual(dry, 1)
+                self.assertFalse(any("(" in str(call.args[0]) for call in printed.call_args_list if call.args))
+
+                # A real run never reaches the instance's files or the guest.
+                with mock.patch.object(
+                    boot_android.android_instance, "apply", side_effect=AssertionError("apply ran")
+                ) as apply:
+                    result, _guest, popen = self.run_main(root, release, instance)
+                self.assertEqual(result, 1)
+                apply.assert_not_called()
+                popen.assert_not_called()
+                after = {entry.name: entry.read_bytes() for entry in instance.iterdir()}
+                self.assertEqual(after, before)
+
+    def test_the_refusal_names_the_app_that_starts_a_locked_folder(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+            instance = Path(temporary)
+            (instance / "keystore.json").write_bytes(b"{}")
+            reason = boot_android.android_instance.locked_folder(instance)
+            self.assertIsNotNone(reason)
+            assert reason is not None
+            self.assertIn("Andarium", reason)
+            self.assertIn("key store", reason)
+        with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+            instance = Path(temporary)
+            (instance / "instance.json").write_text('{"schema": 3}', encoding="utf-8")
+            self.assertEqual(
+                boot_android.android_instance.locked_folder(instance),
+                boot_android.android_instance.LOCKED_MESSAGE,
+            )
+
+    def test_folders_without_key_store_files_are_not_refused(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="android-launcher-") as temporary:
+            root = Path(temporary)
+            instance = root / "instance"
+            self.assertIsNone(boot_android.android_instance.locked_folder(instance))
+            instance.mkdir()
+            self.assertIsNone(boot_android.android_instance.locked_folder(instance))
+            (instance / "data.img").write_bytes(b"x")
+            (instance / "my-keystore.json").write_bytes(b"{}")
+            (instance / "instance.json").write_text('{"schema": 1}', encoding="utf-8")
+            self.assertIsNone(boot_android.android_instance.locked_folder(instance))
+            (instance / "instance.json").write_text("not json", encoding="utf-8")
+            self.assertIsNone(boot_android.android_instance.locked_folder(instance))
+
+    def test_a_record_of_schema_3_or_with_a_key_store_is_not_a_state_of_these_tools(self) -> None:
+        for document in (
+            {"schema": 3},
+            {"schema": 1, "key_store": {}},
+            {"schema": 2, "key_store": {"store": "x"}},
+        ):
+            with self.subTest(document):
+                with self.assertRaises(boot_android.android_instance.InstanceError) as error:
+                    boot_android.android_instance.parse_state(document)
+                self.assertEqual(str(error.exception), boot_android.android_instance.LOCKED_MESSAGE)
 
     def test_the_identity_file_is_the_emulators_to_make_and_the_start_leaves_it(self) -> None:
         # The launcher passes the file's name; the instance's files do not gain one

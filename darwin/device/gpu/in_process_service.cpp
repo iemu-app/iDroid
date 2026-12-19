@@ -4,6 +4,7 @@
 
 #include "gpu_vhost_user_server.hpp"
 #include "guest_end.hpp"
+#include "held_waiters.hpp"
 #include "platform/descriptor.hpp"
 #include "request_gate.hpp"
 #include "unique_descriptor.hpp"
@@ -79,9 +80,21 @@ public:
         service_ = makeService();
     }
 
+    /* A service that goes without stop() does not leave the process's
+     * background hold set for the next one. */
+    ~Implementation()
+    {
+        if (backgroundHeld_.exchange(false))
+            VirglRenderer::setBackgroundHeld(false);
+    }
+
+    Implementation(const Implementation&) = delete;
+    Implementation& operator=(const Implementation&) = delete;
+
     bool holdRequests(std::chrono::milliseconds budget) noexcept
     {
         const bool quiet = requestGate_->hold(budget);
+        setBackgroundHeld(true);
         /* A hold placed after the guest said it is ending finds a guest that
          * can no longer stop for want of its GPU: it discards as well. Either
          * this sees the guest's end, or the guest's end sees this hold. */
@@ -90,8 +103,23 @@ public:
         return quiet;
     }
 
+    RequestGate::QuietHold holdRequestsWhenQuiet(
+        std::chrono::milliseconds quiet,
+        RequestGate::Clock::time_point deadline,
+        std::chrono::milliseconds drain) noexcept
+    {
+        const auto result = requestGate_->holdWhenQuiet(quiet, deadline, drain);
+        setBackgroundHeld(true);
+        /* As for holdRequests(): a hold that lands after the guest said it
+         * is ending discards too. */
+        if (guestEnded_.load())
+            (void)requestGate_->discard();
+        return result;
+    }
+
     void releaseRequests() noexcept
     {
+        setBackgroundHeld(false);
         requestGate_->release();
     }
 
@@ -165,6 +193,40 @@ public:
         return memory;
     }
 
+    std::size_t heldWaiters(std::span<ProcessIdentity> out) const noexcept
+    {
+        std::lock_guard lock(displayMutex_);
+        if (!display_)
+            return 0;
+        return heldWaiterProcesses(*requestGate_, display_->graphicsLedger(), out);
+    }
+
+    UniqueDescriptor takeConnectionDescriptor()
+    {
+        std::lock_guard lock(connectionMutex_);
+        if (!service_)
+            throw std::logic_error("GPU has no connection");
+        return service_->takeConnectionDescriptor();
+    }
+
+    UniqueDescriptor takeInputConnectionDescriptor()
+    {
+        std::lock_guard lock(inputMutex_);
+        if (input_.descriptors[0].get() < 0)
+            throw std::logic_error("GPU has no connection");
+        if (input_.descriptors[1].get() < 0)
+            throw std::logic_error("GPU input endpoint already transferred");
+        return std::move(input_.descriptors[1]);
+    }
+
+    void stopConnection() noexcept
+    {
+        std::lock_guard connectionLock(connectionMutex_);
+        service_.reset();
+        std::lock_guard inputLock(inputMutex_);
+        input_ = {};
+    }
+
     std::string takeConnectionName()
     {
         std::lock_guard lock(connectionMutex_);
@@ -229,6 +291,8 @@ public:
             if (service_)
                 service_->stop();
         }
+        /* The next service starts with its gate open. */
+        setBackgroundHeld(false);
         /* The display goes with the service; the last reference to it is the
          * connection's, which has just ended. */
         std::shared_ptr<Display> display;
@@ -245,6 +309,12 @@ public:
     }
 
 private:
+    void setBackgroundHeld(bool held) noexcept
+    {
+        backgroundHeld_.store(held);
+        VirglRenderer::setBackgroundHeld(held);
+    }
+
     /* The guest said it is ending. Runs on the guest kernel's thread, which
      * the guest's shutdown depends on, so it only flags the end and turns a
      * closed gate to discarding. */
@@ -323,6 +393,7 @@ private:
             /* A client that connects before this is not counted, which a
              * client of a display that was just made cannot tell. */
             display->setClientObserver(options_.clientObserver);
+            display->setColourOptions(options_.colour);
             std::lock_guard lock(displayMutex_);
             display_ = display;
         }
@@ -378,6 +449,8 @@ private:
         std::make_shared<RequestGate>()};
     /* Whether the connection's guest has said it is ending. */
     std::atomic_bool guestEnded_ {};
+    /* This service set the process's background hold (setBackgroundHeld). */
+    std::atomic_bool backgroundHeld_ {};
     /* After the gate and the flag it acts on. */
     uml::device::GuestEndRegistration guestEndRegistration_ {
         &Implementation::guestEnded, this};
@@ -401,6 +474,21 @@ InProcessGpuService::InProcessGpuService(InProcessGpuOptions options)
 }
 
 InProcessGpuService::~InProcessGpuService() = default;
+
+uml::platform::UniqueDescriptor InProcessGpuService::takeConnectionDescriptor()
+{
+    return implementation_->takeConnectionDescriptor();
+}
+
+uml::platform::UniqueDescriptor InProcessGpuService::takeInputConnectionDescriptor()
+{
+    return implementation_->takeInputConnectionDescriptor();
+}
+
+void InProcessGpuService::stopConnection() noexcept
+{
+    implementation_->stopConnection();
+}
 
 std::string InProcessGpuService::takeConnectionName()
 {
@@ -428,6 +516,14 @@ bool InProcessGpuService::holdRequests(
     return implementation_->holdRequests(budget);
 }
 
+RequestGate::QuietHold InProcessGpuService::holdRequestsWhenQuiet(
+    std::chrono::milliseconds quiet,
+    RequestGate::Clock::time_point deadline,
+    std::chrono::milliseconds drain) noexcept
+{
+    return implementation_->holdRequestsWhenQuiet(quiet, deadline, drain);
+}
+
 void InProcessGpuService::releaseRequests() noexcept
 {
     implementation_->releaseRequests();
@@ -447,6 +543,12 @@ std::optional<Display::GuestScanoutMode> InProcessGpuService::guestScanoutMode()
     const noexcept
 {
     return implementation_->guestScanoutMode();
+}
+
+std::size_t InProcessGpuService::heldWaiters(
+    std::span<ProcessIdentity> out) const noexcept
+{
+    return implementation_->heldWaiters(out);
 }
 
 std::optional<std::uint16_t> InProcessGpuService::vncPort() const noexcept

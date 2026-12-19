@@ -99,6 +99,9 @@ FreedMemoryWatch guestFrees;
 // from any thread must not meet a renderer that is going.
 std::mutex deviceMemoryReadMutex;
 bool deviceMemoryReadable;
+/* The gate of the guest's requests is closed (setBackgroundHeld); guarded
+ * by deviceMemoryReadMutex. */
+bool deviceMemoryBackgroundHeld;
 
 #if !UML_GPU_SOFTWARE_RENDERER
 std::uint64_t deviceMemoryPoolUsage(void* data) noexcept
@@ -329,9 +332,13 @@ VirglRenderer::VirglRenderer()
          * fence delivery asynchronous too.
          */
 #if UML_GPU_SOFTWARE_RENDERER
-        // The Simulator renderer serves Virgl only: it has no Vulkan driver,
-        // so there is no Venus, no render server and no device-memory pool.
-        const int rendererFlags = 0;
+        // The Simulator's Vulkan driver is lavapipe, which has no
+        // device-memory pool.
+        const int rendererFlags =
+            VIRGL_RENDERER_VENUS |
+            VIRGL_RENDERER_RENDER_SERVER;
+        virgl_renderer_set_host_visible_aperture_size(
+            protocol::hostVisibleSharedMemoryRegionSize);
         deviceMemoryPool.reset();
         virgl_renderer_set_device_memory_pool(nullptr);
 #else
@@ -468,9 +475,7 @@ VirglRenderer::VirglRenderer()
             reportContextProbe(provider_->probeContext(4, 6));
             reportCapset(virglCapsetId, capset(virglCapsetId));
             reportCapset(virgl2CapsetId, capset(virgl2CapsetId));
-#if !UML_GPU_SOFTWARE_RENDERER
             reportCapset(venusCapsetId, capset(venusCapsetId));
-#endif
         }
     } catch (...) {
         {
@@ -534,10 +539,22 @@ std::optional<VirglRenderer::DeviceMemory> VirglRenderer::deviceMemory() noexcep
     };
 }
 
+void VirglRenderer::setBackgroundHeld(bool held) noexcept
+{
+    std::lock_guard lock(deviceMemoryReadMutex);
+    deviceMemoryBackgroundHeld = held;
+}
+
+bool VirglRenderer::backgroundHeld() noexcept
+{
+    std::lock_guard lock(deviceMemoryReadMutex);
+    return deviceMemoryBackgroundHeld;
+}
+
 std::uint64_t VirglRenderer::reclaimCachedMemory() noexcept
 {
     std::lock_guard lock(deviceMemoryReadMutex);
-    if (!deviceMemoryReadable || !deviceMemoryPool)
+    if (!deviceMemoryReadable || !deviceMemoryPool || deviceMemoryBackgroundHeld)
         return 0;
     return deviceMemoryPool->reclaim();
 }
@@ -840,6 +857,42 @@ int VirglRenderer::transferResource(
             offset,
             nullptr,
             0));
+}
+
+int VirglRenderer::transferResourceFromBytes(
+    std::uint32_t resourceId,
+    std::uint32_t contextId,
+    std::uint32_t level,
+    std::uint32_t stride,
+    std::uint32_t layerStride,
+    const Box& box,
+    std::span<const std::uint8_t> bytes) noexcept
+{
+    noteContextActivity(contextId);
+    virgl_box transferBox {
+        .x = box.x,
+        .y = box.y,
+        .z = box.z,
+        .w = box.width,
+        .h = box.height,
+        .d = box.depth,
+    };
+    /* The renderer reads the transfer's source through the vector. */
+    iovec vector {
+        .iov_base = const_cast<std::uint8_t*>(bytes.data()),
+        .iov_len = bytes.size(),
+    };
+    return checkGlDispatchResult(
+        virgl_renderer_transfer_write_iov(
+            resourceId,
+            contextId,
+            static_cast<int>(level),
+            stride,
+            layerStride,
+            &transferBox,
+            0,
+            &vector,
+            1));
 }
 
 int VirglRenderer::readResourceRectangle(

@@ -2,6 +2,7 @@
 
 #include "launcher.hpp"
 #include "block/android_boot.hpp"
+#include "block/android_display_edges.hpp"
 #include "block/android_identity.hpp"
 #include "camera/camera_layout.hpp"
 #include "options.hpp"
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -43,6 +45,15 @@ constexpr std::array<std::string_view, 4> data_disk_options{
 /* A bare flag: the normal boot's ramdisk is the release's own Magisk-patched
  * one, which only a release that carries root has. */
 constexpr std::string_view root_option{"--android-root"};
+/* A bare flag: the run's first boot carries the one-shot safe-mode argument
+ * (uml::android::safeModeArgument), which a release whose image has the init
+ * file for it turns into Android's own safe mode. */
+constexpr std::string_view safe_mode_option{"--android-safe-mode"};
+/* The shape of the screen's edges Android is told at boot
+ * (uml::android::displayEdgesArgument): the boot form of the display edges
+ * request, in the grammar of android_display_edges.hpp. Every boot of the run
+ * carries it, a restart included. */
+constexpr std::string_view display_edges_option{"--android-display-edges="};
 constexpr std::string_view identity_option{"--android-identity="};
 constexpr std::string_view serial_option{"--android-serialno="};
 constexpr std::string_view net_mac_option{"--net-mac="};
@@ -74,11 +85,27 @@ constexpr std::string_view orientation_prefix{
  * the field passes it; a release's own command line may not carry it. */
 constexpr std::string_view compass_prefix{
 	"androidboot.kernarium.compass="};
+/* Tells the guest its host offers Bluetooth: init starts the Bluetooth HAL, the
+ * framework declares the Low Energy features and the stack comes up. Only a run
+ * that serves the HAL's stream passes it; a release's own command line may not
+ * carry it, or a host with no controller would start the stack. */
+constexpr std::string_view bluetooth_prefix{
+	"androidboot.kernarium.bluetooth="};
 /* Tells the guest its display is a 120 Hz one (the iOS runtime's
  * KernariumHostFeatures.hpp states it too). This launcher's display keeps its
  * 60 Hz mode and passes none; a release's own command line may not carry it. */
 constexpr std::string_view high_refresh_prefix{
 	"androidboot.kernarium.high_refresh="};
+
+/* The colour test launcher's `--wide-colour-boot-arg` makes the guest
+ * argument the Android side reads to select its wide-colour configuration.
+ * The property is the launcher's own, as the others are: no argument and no
+ * release command line sets it, and no product launcher has the option. */
+constexpr std::string_view wide_colour_option{"--wide-colour-boot-arg"};
+using uml::app::wide_colour_prefix;
+#if UML_APP_COLOUR_TEST
+using uml::app::wide_colour_argument;
+#endif
 
 struct AndroidOptions {
 	std::filesystem::path release;
@@ -90,6 +117,11 @@ struct AndroidOptions {
 	bool rescue_erase = false;
 	/* --android-root: boot the release's root ramdisk. */
 	uml::android::RootMode root = uml::android::RootMode::off;
+	/* --android-safe-mode: the run's first boot is a safe start. */
+	bool safe_mode = false;
+	/* --android-display-edges=: the value the run's boots carry, empty for
+	 * none. */
+	std::string display_edges;
 	/* The EDID density the GPU device advertises; 0 advertises none. */
 	std::uint32_t dots_per_inch = 0;
 	/* --android-identity=: the file that holds this installation's serial
@@ -134,9 +166,11 @@ AndroidOptions parse_options(int argc, char *const argv[])
 	bool has_gnss = false;
 	bool has_video = false;
 	bool has_video_encoder = false;
+	bool no_network = false;
 	for (int index = 1; index < argc; ++index) {
 		const std::string_view argument =
 			argv[index] == nullptr ? std::string_view{} : argv[index];
+		no_network |= uml::app::parse_no_network_option(argument);
 		/* UML joins its arguments with spaces, so one that holds several
 		 * words, or quotes, carries each of them to Android. */
 		if (uml::android::carriesPrefix(argument, adb_authorization_prefix))
@@ -151,10 +185,28 @@ AndroidOptions parse_options(int argc, char *const argv[])
 			throw std::invalid_argument(
 				"the Android timeout multiplier follows ncpus=");
 		if (uml::android::carriesPrefix(argument,
+						uml::android::safeModePrefix))
+			throw std::invalid_argument(
+				"the Android safe start follows --android-safe-mode");
+		if (uml::android::carriesPrefix(argument,
+						uml::android::displayEdgesPrefix))
+			throw std::invalid_argument(
+				"the Android screen shape follows --android-display-edges");
+		if (uml::android::carriesPrefix(argument,
 						uml::android::serialPrefix))
 			throw std::invalid_argument(
 				"the Android serial number follows --android-serialno or "
 				"--android-identity");
+		if (uml::android::carriesPrefix(argument, wide_colour_prefix))
+			throw std::invalid_argument(
+				"the Android wide-colour mode follows the colour test "
+				"launcher's --wide-colour-boot-arg");
+#if !UML_APP_COLOUR_TEST
+		if (argument == wide_colour_option)
+			throw std::invalid_argument(
+				"--wide-colour-boot-arg belongs to the colour test "
+				"launcher; this launcher's display is the sRGB one");
+#endif
 		if (argument.starts_with(identity_option)) {
 			if (!options.identity_file.empty())
 				throw std::invalid_argument(
@@ -226,6 +278,29 @@ AndroidOptions parse_options(int argc, char *const argv[])
 			options.root = uml::android::RootMode::on;
 			continue;
 		}
+		if (argument == safe_mode_option) {
+			if (options.safe_mode)
+				throw std::invalid_argument(
+					"--android-safe-mode may be specified only once");
+			options.safe_mode = true;
+			continue;
+		}
+		if (argument.starts_with(display_edges_option)) {
+			if (!options.display_edges.empty())
+				throw std::invalid_argument(
+					"--android-display-edges may be specified only once");
+			const auto value =
+				argument.substr(display_edges_option.size());
+			const auto check = uml::android::checkDisplayEdges(value);
+			if (check.verdict != uml::android::DisplayEdgesVerdict::accepted)
+				throw std::invalid_argument(
+					"--android-display-edges is not a screen shape (" +
+					std::string{uml::android::displayEdgesVerdictName(
+						check.verdict)} +
+					")");
+			options.display_edges = std::string{value};
+			continue;
+		}
 		has_gpu |= argument == "--gpu";
 		has_gpu_display |= argument.starts_with("--gpu-display=");
 		has_audio |= argument == "--audio" ||
@@ -235,6 +310,16 @@ AndroidOptions parse_options(int argc, char *const argv[])
 		has_gnss |= argument == "--gnss" || argument.starts_with("--location=");
 		has_video |= argument == "--video";
 		has_video_encoder |= argument == "--video-encoder";
+#if UML_APP_COLOUR_TEST
+		/* The colour test launcher's boot argument that makes the guest
+		 * select its wide-colour configuration (the first of the run's
+		 * guest arguments; a release's own command line may not carry
+		 * it). */
+		if (argument == wide_colour_option) {
+			options.forwarded.emplace_back(wide_colour_argument);
+			continue;
+		}
+#endif
 		options.forwarded.emplace_back(argument);
 	}
 	if (options.release.empty())
@@ -252,6 +337,20 @@ AndroidOptions parse_options(int argc, char *const argv[])
 		throw std::invalid_argument(
 			"--android-identity excludes --android-serialno and --net-mac: "
 			"a run states its values or reads them from the file");
+	if (no_network) {
+		if (!options.identity_file.empty())
+			throw std::invalid_argument(
+				"--no-network excludes --android-identity");
+		for (const std::string_view option :
+		     {"--net-forward", "--app-net-forward", "--net-mac"}) {
+			const std::string prefix = std::string{option} + "=";
+			if (std::ranges::any_of(options.forwarded, [&](const auto &argument) {
+				    return argument.starts_with(prefix);
+			    }))
+				throw std::invalid_argument(
+					std::string{option} + " requires the user network");
+		}
+	}
 	if (!has_gpu)
 		options.forwarded.emplace_back("--gpu");
 	if (!has_gpu_display)
@@ -267,6 +366,38 @@ AndroidOptions parse_options(int argc, char *const argv[])
 	if (!has_video_encoder)
 		options.forwarded.emplace_back("--video-encoder");
 	return options;
+}
+
+/* Throws when a directory this launch would write in is not one of a guest
+ * this launcher may start: the one that holds the data folder, and the
+ * identity file's when the launch names one (without one, the identity file is
+ * neither read nor written, and nothing is made of where it would lie). Each is
+ * looked at as named and where its link leads, as the kernel resolves them when
+ * they are opened. A directory with a key store file belongs to Andarium, which
+ * locked the guest with the host's keys, and so does one whose record is
+ * anything but a record of the tools' own schemas (or none): a later schema is
+ * Andarium's. */
+void refuse_locked_folders(const std::filesystem::path &data_folder,
+			   const std::filesystem::path &identity_file)
+{
+	std::set<std::filesystem::path> files{data_folder.lexically_normal()};
+	if (!identity_file.empty())
+		files.insert(identity_file);
+	for (const auto &file : std::vector(files.begin(), files.end())) {
+		std::error_code error;
+		const auto resolved = std::filesystem::weakly_canonical(file, error);
+		if (!error)
+			files.insert(resolved);
+	}
+	for (const auto &file : files) {
+		const auto folder = uml::android::inspectGuestFolder(file);
+		if (folder.keyStoreFile ||
+		    folder.record ==
+			    uml::android::GuestFolder::Record::unrecognised)
+			throw std::invalid_argument(
+				"this folder holds a guest locked with Andarium's key "
+				"store; start it from Andarium");
+	}
 }
 
 std::filesystem::path validated_release_root(
@@ -302,6 +433,13 @@ void print_usage()
 			"      printed and cleared and the guest boots again with its data)\n"
 			"  --android-root (the ramdisk is the release's own with Magisk patched\n"
 			"      in, which only a release that carries root has)\n"
+			"  --android-safe-mode (the first boot of the run, never a restart,\n"
+			"      starts in Android's safe mode; a release whose image has the init\n"
+			"      file for it)\n"
+			"  --android-display-edges=1/WxH/top/bottom/rt/rb/pad (the screen's\n"
+			"      shape as the boot form of the display edges request, which every\n"
+			"      boot of the run carries; W and H are the guest display's pixels;\n"
+			"      see android_display_edges.hpp)\n"
 			"  --android-identity=/absolute/identity.json (this installation's serial\n"
 			"      number and eth0 address, made when absent or when the data folder\n"
 			"      is new; without it, or --android-serialno and --net-mac, the guest\n"
@@ -310,6 +448,8 @@ void print_usage()
 			"      its own; excludes --android-identity)\n"
 			"  --net-mac=aa:bb:cc:dd:ee:ff (eth0's unicast address; excludes\n"
 			"      --android-identity)\n"
+			"  --no-network (disable the host network provider, leaving guest\n"
+			"      eth0 without carrier or a default route; excludes --android-identity)\n"
 			"  --gpu-dpi=N (also the guest density; 213 without it)\n"
 			"  ncpus=N (also the guest's timeout multiplier: 3 from six vCPUs,\n"
 			"      5 below)\n"
@@ -333,7 +473,8 @@ void print_usage()
 std::vector<std::string> boot_command_line(
 	const std::vector<std::string> &host_arguments,
 	const uml::android::Storage &storage, const uml::android::BootSelection &boot,
-	std::uint32_t dots_per_inch, const std::optional<std::string> &serial)
+	std::uint32_t dots_per_inch, const std::optional<std::string> &serial,
+	bool safe_mode, unsigned boot_index, std::string_view display_edges)
 {
 	auto forwarded = host_arguments;
 	for (auto &argument : storage.launchArguments(boot))
@@ -344,7 +485,7 @@ std::vector<std::string> boot_command_line(
 	if (const auto identity = storage.releaseIdentity())
 		if (auto argument = uml::emulator::aot_release_argument(
 			    identity->id, identity->manifestSha256,
-			    identity->systemSha256);
+			    identity->systemSha256, identity->asBuiltManifestSha256);
 		    !argument.empty())
 			forwarded.push_back(std::move(argument));
 	std::vector<std::string_view> launcher_prefixes{
@@ -353,11 +494,15 @@ std::vector<std::string> boot_command_line(
 		uml::camera::layoutArgumentPrefix,
 		orientation_prefix,
 		compass_prefix,
+		bluetooth_prefix,
 		high_refresh_prefix,
 		uml::android::lcdDensityPrefix,
 		uml::android::hwTimeoutMultiplierPrefix,
 		uml::android::displayCutoutPrefix,
-		network_mode_prefix};
+		network_mode_prefix,
+		uml::android::safeModePrefix,
+		uml::android::displayEdgesPrefix,
+		wide_colour_prefix};
 	/* A run that has a serial number of its own drops the release's fixed
 	 * one; a run with none leaves the release's command line as it is. */
 	if (serial)
@@ -387,6 +532,22 @@ std::vector<std::string> boot_command_line(
 	/* Android init imports this as ro.boot.serialno and ro.serialno. */
 	if (serial)
 		forwarded.emplace_back(uml::android::serialArgument(*serial));
+	/* The safe start is the run's first boot alone: a restart boots without
+	 * it. */
+	if (const auto safe = uml::android::safeModeArgument(
+		    safe_mode, boot_index, false);
+	    !safe.empty()) {
+		forwarded.emplace_back(safe);
+		std::fputs("Android: the first boot starts in safe mode\n", stderr);
+	}
+	/* The screen's shape is every boot's. */
+	if (auto edges = uml::android::displayEdgesArgument(
+		    display_edges, false);
+	    !edges.empty()) {
+		forwarded.push_back(std::move(edges));
+		std::fputs("Android: told the screen's shape at this boot\n",
+			   stderr);
+	}
 	std::fprintf(
 		stderr,
 			"Android release %s, %s boot, system disk %s, data folder %s, "
@@ -401,9 +562,21 @@ std::vector<std::string> boot_command_line(
 
 /* What the identity file did, without the values: they are the installation's
  * own and this host message carries neither. */
-void announce_identity(uml::android::IdentityOutcome outcome)
+void announce_identity(const uml::android::ResolvedIdentity &resolved)
 {
-	switch (outcome) {
+	/* The Bluetooth values are the application's controller's: the launcher
+	 * has none and says only what became of them. */
+	if (resolved.outcome == uml::android::IdentityOutcome::kept &&
+	    resolved.bluetoothOutcome == uml::android::BluetoothOutcome::created)
+		std::fputs("Android: made the installation's Bluetooth values\n",
+			   stderr);
+	else if (resolved.outcome != uml::android::IdentityOutcome::unsaved &&
+		 resolved.bluetoothOutcome ==
+			 uml::android::BluetoothOutcome::unsaved)
+		std::fputs("Android: the Bluetooth values cannot be kept; this "
+			   "start uses values it will not keep\n",
+			   stderr);
+	switch (resolved.outcome) {
 	case uml::android::IdentityOutcome::created:
 		std::fputs("Android: made the installation's identity\n", stderr);
 		break;
@@ -520,6 +693,7 @@ int main(int argc, char *argv[], char *envp[])
 		if (uml::app::has_argument(argc, argv, "--help"))
 			print_usage();
 		auto options = parse_options(argc, argv);
+		bool normal_boot = false;
 		uml::app::LaunchConfiguration configuration{
 			.rootfs_path = nullptr,
 			.default_guest_memory = android_default_guest_memory,
@@ -527,6 +701,8 @@ int main(int argc, char *argv[], char *envp[])
 			.input_mode = uml::app::DisplayInput::touchscreen,
 			.console_reports_boot_completion = true,
 			.states_aot_release = true,
+			.states_wide_colour = UML_APP_COLOUR_TEST != 0,
+			.normal_android_boot = [&normal_boot] { return normal_boot; },
 		};
 		if (!information_only) {
 			if (options.release.empty() || options.data_folder.empty() ||
@@ -534,6 +710,10 @@ int main(int argc, char *argv[], char *envp[])
 				throw std::invalid_argument(
 					"Android launch requires the release and the data and "
 					"metadata folders");
+			/* A guest locked with Andarium's key store is Andarium's to
+			 * start: nothing is prepared, read or written for it. */
+			refuse_locked_folders(options.data_folder,
+					      options.identity_file);
 			const auto release = validated_release_root(options.release);
 			const uml::android::InstanceFolders folders{
 				options.data_folder, options.metadata_folder};
@@ -554,10 +734,12 @@ int main(int argc, char *argv[], char *envp[])
 			const auto installation = uml::android::prepareInstallation(
 				folders,
 				{.file = options.identity_file,
-				 .stated = {options.serial, std::nullopt}});
+				 .stated = {options.serial, std::nullopt},
+				 .images = {release / uml::android::releaseSystemDisk,
+					    release / uml::android::releaseRootBootImage}});
 			const auto &resolved = installation.identity;
 			announce_folders(installation.folders);
-			announce_identity(resolved.outcome);
+			announce_identity(resolved);
 			/* The address is the user network's eth0, which a run
 			 * that states a network mode does not have. */
 			if (resolved.identity.ethernetMac &&
@@ -574,24 +756,28 @@ int main(int argc, char *argv[], char *envp[])
 			const bool root_on = kernelsu_on(options.forwarded);
 			place_seeds(storage, root_on);
 			const auto boot = storage.selectBoot(options.root);
+			/* Every boot is a normal one: there is no recovery. */
+			normal_boot = true;
 			const auto host_arguments = options.forwarded;
 			options.forwarded =
 				boot_command_line(
 					host_arguments, storage, boot, options.dots_per_inch,
-					serial);
+					serial, options.safe_mode, 0U, options.display_edges);
 			/* A guest that restarts has said what it wants in its
-			 * bootloader message, which is acted on again. */
+			 * bootloader message, which is acted on again. A restart is
+			 * never a safe start. */
 			configuration.restart_command_line =
 				[host_arguments, storage, serial,
 				 dots_per_inch = options.dots_per_inch,
 				 root = options.root, root_on,
-				 rescue_erase = options.rescue_erase] {
+				 rescue_erase = options.rescue_erase,
+				 display_edges = options.display_edges] {
 					take_bootloader_request(storage, rescue_erase);
 					place_seeds(storage, root_on);
 					return boot_command_line(
 						host_arguments, storage,
 						storage.selectBoot(root), dots_per_inch,
-						serial);
+						serial, false, 1U, display_edges);
 				};
 		}
 		return uml::app::runEmbeddedKernel(

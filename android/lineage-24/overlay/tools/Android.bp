@@ -82,15 +82,6 @@ prebuilt_etc {
     system_ext_specific: true,
 }
 
-// The secondary zygote of a product with 32-bit applications, which the system
-// server starts when a process needs it (kernarium_zygote_secondary.rc).
-prebuilt_etc {
-    name: "init.kernarium_zygote_secondary.rc",
-    src: "kernarium_zygote_secondary.rc",
-    sub_dir: "init",
-    system_ext_specific: true,
-}
-
 // Applies the host's time zone once boot completes, while the user's automatic
 // time zone is on. It runs `cmd settings` and `cmd alarm`, so it is installed on
 // system_ext for a core domain of its own (kernarium_time_zone).
@@ -122,6 +113,26 @@ sh_binary {
     system_ext_specific: true,
     filename_from_src: true,
     init_rc: ["kernarium_screen_default.rc"],
+}
+
+// Turns the host's one-shot safe-mode argument into Android's own safe mode
+// (kernarium_safe_mode.rc). A platform rc on system_ext: vendor_init may not set
+// ro.sys.safemode.
+prebuilt_etc {
+    name: "kernarium_safe_mode.rc",
+    src: "kernarium_safe_mode.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}
+
+// The Low Energy GATT profile set of a host that offers Bluetooth
+// (kernarium_bluetooth.rc). A platform rc on system_ext: vendor_init would need
+// a permission per property type.
+prebuilt_etc {
+    name: "kernarium_bluetooth.rc",
+    src: "kernarium_bluetooth.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
 }
 
 cc_binary {
@@ -169,6 +180,24 @@ cc_binary {
 }
 
 cc_binary {
+    name: "kernarium_ahb_rgb888",
+    srcs: ["kernarium_ahb_rgb888.cpp"],
+    header_libs: ["vulkan_headers"],
+    shared_libs: [
+        "libEGL",
+        "libGLESv3",
+        "libnativewindow",
+        "libvulkan",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wextra",
+        "-DVK_USE_PLATFORM_ANDROID_KHR",
+    ],
+}
+
+cc_binary {
     name: "kernarium_egl_configs",
     srcs: ["kernarium_egl_configs.cpp"],
     shared_libs: [
@@ -179,5 +208,34 @@ cc_binary {
         "-Wall",
         "-Werror",
         "-Wextra",
+    ],
+}
+
+cc_binary {
+    name: "kernarium_wide_render_targets",
+    srcs: [
+        "kernarium_wide_render_targets.cpp",
+        "kernarium_wide_render_targets_reader.cpp",
+        "kernarium_wide_render_targets_window.cpp",
+        "kernarium_wide_render_targets_yuv.cpp",
+    ],
+    header_libs: ["vulkan_headers"],
+    shared_libs: [
+        "libEGL",
+        "libGLESv3",
+        "libbinder",
+        "libgui",
+        "liblog",
+        "libmediandk",
+        "libnativewindow",
+        "libui",
+        "libutils",
+        "libvulkan",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wextra",
+        "-DVK_USE_PLATFORM_ANDROID_KHR",
     ],
 }

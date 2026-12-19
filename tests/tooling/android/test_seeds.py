@@ -366,9 +366,15 @@ class BuilderTests(unittest.TestCase):
         self.java = self.directory / "java"
         write_executable(self.java, FAKE_JAVA)
         # Soong's recorded application flags: one with a profile, which a seed
-        # never takes, and one without.
-        for module, extra in (("Profiled", ["--profile-file=out/x.prof", "--app-image-file=out/x.art"]),
-                              ("Plain", [])):
+        # never takes, one without, and a leftover of an earlier build whose ISA
+        # flags the checked dexpreopt config no longer gives (it sorts first).
+        self.dexpreopt_config = self.aosp / "out/soong/dexpreopt-fixture.config"
+        self.dexpreopt_config.parent.mkdir(parents=True)
+        self.dexpreopt_config.write_text(json.dumps(
+            {"CpuVariant": {"arm64": "generic"}, "InstructionSetFeatures": {"arm64": "default"}}))
+        for module, extra, variant in (
+                ("Profiled", ["--profile-file=out/x.prof", "--app-image-file=out/x.art"], "generic"),
+                ("Plain", [], "generic"), ("AStale", [], "cortex-a53")):
             invocation = self.aosp / f"out/soong/.intermediates/a/{module}/dexpreopt/{module}/oat/arm64/package.invocation"
             invocation.parent.mkdir(parents=True)
             invocation.write_text("\n".join([
@@ -376,6 +382,7 @@ class BuilderTests(unittest.TestCase):
                 "-Xbootclasspath:out/core-oj.jar", f"--dex-location=/product/app/{module}/{module}.apk",
                 "--dex-file=out/x.apk", "--oat-file=out/x.odex", "--compiler-filter=speed-profile",
                 "--compilation-reason=prebuilt", "--class-loader-context=PCL[]", "--instruction-set=arm64",
+                f"--instruction-set-variant={variant}", "--instruction-set-features=default",
                 "--force-determinism", *extra]) + "\n")
         # The image: its file_contexts, a shared library and an odex of its own.
         self.image = self.directory / "image"
@@ -426,6 +433,7 @@ class BuilderTests(unittest.TestCase):
 
     def build(self, output: Path, *extra: str) -> str:
         arguments = ["build", "--sources", str(self.sources / "sources.json"), "--aosp-source", str(self.aosp),
+                     "--dexpreopt-config", str(self.dexpreopt_config),
                      "--image-tree", str(self.image), "--signing-keys", str(self.keys), "--java", str(self.java),
                      "--output", str(output), *extra]
         printed = io.StringIO()
@@ -484,6 +492,8 @@ class BuilderTests(unittest.TestCase):
         self.assertIn("--stored-class-loader-context=PCL[]{PCL[/system/framework/libopt.jar]}", compile_)
         self.assertFalse(any(a.startswith(("--profile-file=", "--app-image-file=")) for a in compile_))
         self.assertIn("-Xtarget-sdk-version:36", compile_)
+        self.assertIn("--instruction-set-variant=generic", compile_)
+        self.assertNotIn("--instruction-set-variant=cortex-a53", compile_)
 
     def test_the_output_is_a_function_of_the_inputs(self) -> None:
         self.build(self.directory / "one")
@@ -544,7 +554,8 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "pass --signing-keys"):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.builder.main(["build", "--sources", str(self.sources / "sources.json"), "--aosp-source",
-                                   str(self.aosp), "--image-tree", str(self.image), "--java", str(self.java),
+                                   str(self.aosp), "--dexpreopt-config", str(self.dexpreopt_config),
+                                   "--image-tree", str(self.image), "--java", str(self.java),
                                    "--output", str(self.directory / "keyless")])
         self.build(self.directory / "fine")
 

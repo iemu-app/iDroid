@@ -13,3 +13,9 @@
 
 # The bootloader message, which the host reads before each start (kernarium_misc.te).
 /metadata/misc  u:object_r:kernarium_misc_file:s0
+
+/(system_ext|system/system_ext)/bin/kernarium_stream_relay  u:object_r:kernarium_stream_relay_exec:s0
+/dev/socket/kernarium_clipboard  u:object_r:kernarium_clipboard_socket:s0
+
+/(system_ext|system/system_ext)/bin/kernarium_speech_relay  u:object_r:kernarium_speech_relay_exec:s0
+/dev/socket/kernarium_speech  u:object_r:kernarium_speech_socket:s0

@@ -117,12 +117,12 @@ enum CameraWords {
         case .denied:
             Alert(
                 title: String(localized: "Allow camera access"),
-                message: String(localized: "iOS is not allowing \(AppName.display) to use the camera. Turn on Camera for \(AppName.display) in Settings, then come back to use it."),
+                message: String(localized: "Turn on Camera for \(AppName.display) in Settings."),
                 offersSettings: true)
         case .restricted:
             Alert(
                 title: String(localized: "Camera is restricted"),
-                message: String(localized: "This device\u{2019}s settings, such as Screen Time or a profile, do not let apps use the camera, so \(AppName.display) cannot share it."),
+                message: String(localized: "Screen Time or a profile on this device doesn\u{2019}t allow it."),
                 offersSettings: false)
         case .unavailable, .notDetermined, .authorized:
             nil

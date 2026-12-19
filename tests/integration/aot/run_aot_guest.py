@@ -32,13 +32,20 @@ Checked:
   shipped) adds the row that evicts the covered library and requires the
   pages read back to be verified by hash again;
 - every adb command and push reports success;
+- the AOT arm's launcher log says the emulator entered the component at every
+  start of the arm ("Darwin AOT: entered release ...", a whole line of the
+  log): an arm asked for it and left without it by the release the blob does
+  not fit fails with the reason the line gives, before any workload runs, and
+  again once the arm is over (after the residency sampling and the launcher's
+  end) if a start it shows did not enter it: each restart the launcher
+  announces and each boot of the guest's kernel needs its own complete line,
+  and the log is the file the arm held open, so a log that was truncated,
+  appended to or replaced under it fails the arm; the lines of each arm are
+  printed;
 - without --diagnostics (the product emulator, which states nothing itself):
-  residency evidence that the AOT arm touched the framework, judged from
-  outside by the resident size of the framework's text in the emulator
-  process (vmmap), which is a few pages with the component off and megabytes
-  once it has been used. Reading the text makes it resident as well, so this
-  is not evidence that rewritten instructions ran; only --diagnostics counts
-  entries;
+  vmmap must show a gain in resident framework text with AOT on. For a
+  wrapped artifact, the blob layout bounds off-arm startup residency.
+  Only --diagnostics counts entries into rewritten code;
 - with --diagnostics (a framework built with UML_AOT_DIAGNOSTICS, which writes
   the report named by DARWIN_UML_AOT_REPORT): the AOT arm entered rewritten
   code, and the arm with the component off did not. With --manifest the
@@ -61,6 +68,7 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -78,7 +86,11 @@ REPOSITORY = pathlib.Path(__file__).resolve().parents[3]
 LAUNCHER = REPOSITORY / "tools" / "boot_android.py"
 sys.path.insert(0, str(REPOSITORY / "tests" / "integration" / "support"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(REPOSITORY / "tools" / "aot"))
+import aot_start  # noqa: E402
 import debug_rows  # noqa: E402
+import media_rows  # noqa: E402
+import release_artifact  # noqa: E402
 import share_rows  # noqa: E402
 import slot_ports  # noqa: E402
 
@@ -93,11 +105,15 @@ REPORT_POLL_SECONDS = 0.25
 # exact count audit that began after it (the runtime audits every two seconds
 # and the audit is skipped when an address space is busy).
 AUDIT_WAIT_SECONDS = 60
-# The resident size of the framework's text that separates "loaded" from
-# "touched": a component that is off leaves a few pages, one that was used
-# has megabytes. It is residency evidence, not proof of execution.
-MIN_RESIDENT_BYTES = 1 << 20
+# Minimum gain in resident framework text when there is no artifact to check.
+MIN_FRAMEWORK_RESIDENCY_GAIN = 1 << 20
+# Half the smallest measured increase after the VP9 and AV1 rows across
+# gadget and JIT candidate runs, using exact vmmap page counts.
+CANDIDATE_MIN_RESIDENCY_GAIN = 134_725_632
 WORKLOAD_SECONDS = 900
+MEDIA_SECONDS = 150
+GUEST_CRASH = re.compile(
+    r"\b(?:SIGILL|illegal instruction|Kernel mode signal|Kernel panic)\b", re.IGNORECASE)
 # The stack the memory layer's calls below a refill and a signal frame need,
 # which the sampling points above them cannot see (the differential test
 # paints a 64 KiB stack and measures the calls).
@@ -160,6 +176,20 @@ PROBE_CASES = (
 
 class Failure(RuntimeError):
     pass
+
+
+def launcher_tail(capture: "aot_start.Capture") -> str:
+    """The end of the launcher's log, for a failure to show."""
+    return "\nlauncher log tail:\n" + "\n".join(capture.text().splitlines()[-30:])
+
+
+def verify_console(text: str) -> None:
+    crash = next((line for line in text.splitlines() if GUEST_CRASH.search(line)), None)
+    if crash is not None:
+        raise Failure(f"guest crash: {crash}")
+    boots = len(aot_start.BANNER.findall(text))
+    if boots != 1:
+        raise Failure(f"expected one kernel boot, saw {boots}")
 
 
 def ignore_termination() -> None:
@@ -328,10 +358,91 @@ def size_bytes(text: str) -> int:
     return int(float(text[:-1]) * units[text[-1]])
 
 
-def framework_resident(vmmap: str, pid: int) -> int:
+class Candidate(NamedTuple):
+    release: str
+    page_bytes: int
+    off_limit: int
+    digest: str
+
+
+def candidate_off_limit(header: bytes, blob_size: int, blob_offset: int,
+                        page_bytes: int) -> int:
+    """The pages directory validation reads in the framework, plus slack."""
+    layout = release_artifact
+    if len(header) < layout.BLOB_HEADER_BYTES:
+        raise Failure("the candidate has a short AOT header")
+    _, _, _, libraries, records, enter, hash_at, slots, _ = layout.BLOB_HEADER.unpack_from(header)
+    directory_end = records + libraries * layout.BLOB_LIBRARY_RECORD
+    hash_end = hash_at + slots * layout.BLOB_HASH_SLOT.size
+    if not (libraries and slots and not (slots & (slots - 1)) and
+            layout.BLOB_HEADER_BYTES <= records <= directory_end <= enter < hash_at <
+            hash_end <= blob_size):
+        raise Failure("the candidate has invalid startup validation ranges")
+    # The mapped __TEXT begins at file offset zero. Count the Mach-O header
+    # page and the pages intersecting the directory and hash table once each.
+    pages = end_page = 1
+    for low, high in ((0, layout.BLOB_HEADER_BYTES), (records, directory_end),
+                      (hash_at, hash_end)):
+        first = (blob_offset + low) // page_bytes
+        last = (blob_offset + high + page_bytes - 1) // page_bytes
+        pages += last - max(first, end_page)
+        end_page = last
+    # vmmap reports the total resident pages of this mapping. It gives no
+    # addresses for the resident subset. Allow four pages of startup slack.
+    return (pages + 4) * page_bytes
+
+
+def verify_candidate(artifact: pathlib.Path, framework: pathlib.Path) -> Candidate:
+    """Verify the exact embedded bytes before allowing either guest boot."""
+    blob = artifact / "blob.bin"
+    try:
+        release = json.loads((artifact / "artifact.json").read_text())["release"]["release_id"]
+        with blob.open("rb") as source, framework.open("rb") as scan, framework.open("rb") as match:
+            magic = source.read(8)
+            if magic not in (release_artifact.BLOB_MAGIC, release_artifact.LEGACY_BLOB_MAGIC):
+                raise Failure("the candidate has no AOT blob header")
+            chunk = 1 << 20
+            offsets = []
+            overlap = b""
+            while block := scan.read(chunk):
+                window = overlap + block
+                base = scan.tell() - len(window)
+                for header in re.finditer(magic, window):
+                    source.seek(0)
+                    match.seek(base + header.start())
+                    while expected := source.read(chunk):
+                        if expected != match.read(len(expected)):
+                            break
+                    else:
+                        offsets.append(base + header.start())
+                        if len(offsets) > 1:
+                            raise Failure("the framework contains multiple copies of the candidate blob")
+                overlap = window[-(len(magic) - 1):]
+            if not offsets:
+                raise Failure("the framework contains no copy of the candidate blob")
+            source.seek(0)
+            header = source.read(release_artifact.BLOB_HEADER_BYTES)
+            page_bytes = os.sysconf("SC_PAGE_SIZE")
+            off_limit = candidate_off_limit(header, os.fstat(source.fileno()).st_size,
+                                            offsets[0], page_bytes)
+            source.seek(0)
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        if not isinstance(release, str) or not release:
+            raise Failure("the candidate has no release ID")
+    except (OSError, ValueError, KeyError, TypeError) as problem:
+        raise Failure(f"cannot verify the candidate framework: {problem}") from problem
+    print(f"candidate blob {digest} embedded", flush=True)
+    return Candidate(release, page_bytes, off_limit, digest)
+
+
+def framework_resident(vmmap: str, pid: int, framework: pathlib.Path | None = None,
+                       *, page_bytes: int | None = None) -> int:
     """The resident bytes of the AOT framework's text in process `pid`."""
+    command = [vmmap, "-wide"]
+    if page_bytes is not None:
+        command.append("-pages")
     result = subprocess.run(
-        [vmmap, "-wide", str(pid)], text=True, stdin=subprocess.DEVNULL,
+        [*command, str(pid)], text=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
         timeout=120)
     if result.returncode != 0:
@@ -339,7 +450,15 @@ def framework_resident(vmmap: str, pid: int) -> int:
     for line in result.stdout.splitlines():
         match = re.match(r"__TEXT\s+\S+\s+\[\s*(\S+)\s+(\S+)\s", line)
         if match and "UmlArm64Aot" in line:
-            return size_bytes(match.group(2))
+            if framework is not None:
+                path = re.search(r"\s(/.*)$", line[match.end():])
+                if path is None or pathlib.Path(path[1]).resolve() != framework.resolve():
+                    raise Failure(f"vmmap does not map the expected framework: {line}")
+            if page_bytes is not None:
+                if not match[2].isdecimal():
+                    raise Failure(f"vmmap did not report an exact resident page count: {line}")
+                return int(match[2]) * page_bytes
+            return size_bytes(match[2])
     raise Failure("vmmap shows no text of the AOT framework in the emulator")
 
 
@@ -384,8 +503,8 @@ def read_report(path: pathlib.Path) -> dict[str, int]:
             continue
         head, rest = fields[0], fields[1:]
         prefix = ""
-        if head == "library" and rest:
-            prefix, rest = f"library.{rest[0]}.", rest[1:]
+        if head in ("library", "entry_watch") and rest:
+            prefix, rest = f"{head}.{rest[0]}.", rest[1:]
         elif head in ("find", "cross_miss", "refused", "count_audit", "count_audit_detail", "report"):
             prefix = head + "."
         elif head in ("binds", "max_retired", "stack_free", "binders"):
@@ -554,39 +673,62 @@ class Arm:
         self.share_rounds: dict[str, list[dict[str, int]]] = {}
         self.report: dict[str, int] = {}
         self.resident: int | None = None
+        self.media_resident: dict[str, int] = {}
+        # What the emulator said about the component at each start (the last
+        # one, and all of them in order).
+        self.component: str | None = None
+        self.component_starts: list[str] = []
 
     def run(self) -> None:
         options = self.options
+        if options.media_program:
+            pressure = subprocess.run(
+                ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+            if pressure.returncode or pressure.stdout.strip() not in ("0", "1"):
+                raise Failure(f"{self.label}: guest boot withheld at host memory pressure "
+                              f"{pressure.stdout.strip()!r}")
         report = self.scratch / f"report-{self.label}.txt"
         environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         environment.pop("DARWIN_UML_AOT", None)
         environment.pop("DARWIN_UML_AOT_REPORT", None)
+        environment.pop("DARWIN_UML_AOT_ENTRY_WATCH", None)
         # Each arm states itself: the component is on unless told otherwise.
         environment["DARWIN_UML_AOT"] = "1" if self.aot else "0"
         if options.diagnostics:
             environment["DARWIN_UML_AOT_REPORT"] = str(report)
+        if self.aot and options.watches:
+            environment["DARWIN_UML_AOT_ENTRY_WATCH"] = "".join(
+                f"{watch.library},{watch.start},{watch.end}," for watch in options.watches)
         serial = f"127.0.0.1:{options.adb_port}"
         command = [sys.executable, str(LAUNCHER),
                    "--instance", str(self.scratch / f"instance-{self.label}"),
                    "--adb", options.adb, "--adb-port", str(options.adb_port),
                    "--display", "offscreen", "--cpus", str(options.cpus),
+                   "--audio-output=null",
                    "--boot-timeout", str(options.boot_timeout)]
         if options.release:
             command += ["--release", str(options.release)]
         if options.emulator:
             command += ["--emulator", str(options.emulator)]
+        if options.engine:
+            command += ["--engine", options.engine]
         log_path = self.scratch / f"launcher-{self.label}.log"
         guest: subprocess.Popen | None = None
         device = Device(options.adb, serial)
+        # The launcher's log, held open by the arm for its whole length: it is
+        # judged by the bytes the arm captured, never through its path.
+        capture = aot_start.Capture(log_path)
         try:
-            with open(log_path, "wb") as log:
-                guest = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=log,
-                    stderr=subprocess.STDOUT, env=environment)
+            guest = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=capture.file,
+                stderr=subprocess.STDOUT, env=environment)
             wait_for("the guest to be booted",
                      lambda: device.connect() and
                      device.getprop("sys.boot_completed") == "1",
                      options.boot_timeout, guest)
+            capture.mark()
+            self.judge_component(capture)
             time.sleep(SETTLE_SECONDS)
             result = device.run("-s", serial, "shell", WORKLOADS,
                                 timeout=WORKLOAD_SECONDS)
@@ -595,6 +737,8 @@ class Arm:
             if result.returncode != 0:
                 raise Failure(f"the workload command exited "
                               f"{result.returncode}:\n{result.stdout}")
+            if options.media_program:
+                self.run_media_rows(device, report, capture, guest.pid)
             if options.probe:
                 pushed = device.run("-s", serial, "push", str(options.probe),
                                     "/data/local/tmp/libaotprobe.so",
@@ -620,17 +764,16 @@ class Arm:
             if guest.poll() is not None:
                 raise Failure(f"the launcher exited ({guest.returncode}) "
                               "before the guest's work was done")
-            if not options.diagnostics:
-                pid = emulator_pid(guest.pid)
-                if pid is None:
-                    raise Failure("no emulator process below the launcher")
-                self.resident = framework_resident(options.vmmap, pid)
+            # The work is done: a start that came after the first (a restart)
+            # has its own line, and the arm is judged by all of them (finally,
+            # below, once the sampling is over and the launcher has ended).
+            self.judge_component(capture)
+            if not options.diagnostics or options.framework is not None:
+                self.resident = self.sample_residency(guest.pid)
             self.report = self.settled_report(report)
-        except (Failure, subprocess.TimeoutExpired, OSError) as problem:
-            tail = ""
-            if log_path.is_file():
-                tail = "\nlauncher log tail:\n" + "\n".join(
-                    log_path.read_text(errors="replace").splitlines()[-30:])
+        except (Failure, media_rows.MediaError, subprocess.TimeoutExpired, OSError) as problem:
+            tail = launcher_tail(capture)
+            capture.finish()
             raise Failure(f"{self.label}: {problem}{tail}") from problem
         finally:
             ignore_termination()
@@ -643,7 +786,45 @@ class Arm:
                                check=False)
             for name in TERMINATION_SIGNALS:
                 signal.signal(name, terminate_on_signal)
+        # The arm is over: the sampling is done and the launcher has ended, so
+        # the log will not grow, and every start it shows is judged, from the
+        # bytes the arm captured. The arm that turned the component off is
+        # only recorded.
+        self.judge_component(capture, final=True)
 
+    def judge_component(self, capture: "aot_start.Capture", final: bool = False) -> None:
+        """What the emulator said about the component at each start of the arm.
+        An arm that was asked to measure the component and ran without it, at
+        any start, measured nothing of it: the arm fails, naming why. At the end
+        (`final`, the log closed) every start the log shows needs its own
+        complete line, and a log that is no longer what the launcher wrote
+        fails the arm."""
+        lost = None
+        if final:
+            text, lost = capture.finish()
+        else:
+            text = capture.text()
+        if self.options.media_program:
+            verify_console(text)
+        found = aot_start.starts(text)
+        self.component_starts = [aot_start.describe(line) for line in found]
+        self.component = self.component_starts[-1] if found else None
+        if self.options.candidate:
+            if lost is not None:
+                raise Failure(f"{self.label}: cannot verify the candidate launch log: {lost}")
+            entered = [line["release"] for line in found if line["release"] is not None]
+            wanted = [self.options.candidate.release] if self.aot else []
+            if entered != wanted:
+                raise Failure(f"{self.label}: candidate release entry: expected {wanted}, saw {entered}"
+                              f"{launcher_tail(capture)}")
+        if self.aot:
+            if lost is not None:
+                raise Failure(f"{self.label}: DARWIN_UML_AOT=1 asked for the translated libraries, and the "
+                              f"run cannot show it entered the blob: {lost}{launcher_tail(capture)}")
+            problem = aot_start.problem(aot_start.record(True, text, final, capture.booted()),
+                                        "DARWIN_UML_AOT=1 (the arm that asks for the component)")
+            if problem is not None:
+                raise Failure(problem if not final else f"{self.label}: {problem}{launcher_tail(capture)}")
 
     def settled_report(self, report: pathlib.Path) -> dict[str, int]:
         """The report once the guest's work is done. In the diagnostics arm
@@ -679,6 +860,49 @@ class Arm:
             time.sleep(REPORT_POLL_SECONDS)
             seen = report_after(report, seen["report.at"])
         return seen
+
+    def sample_residency(self, launcher_pid: int) -> int:
+        options = self.options
+        pid = emulator_pid(launcher_pid)
+        if pid is None:
+            raise Failure("no emulator process below the launcher")
+        return framework_resident(
+            options.vmmap, pid, options.framework,
+            page_bytes=options.candidate.page_bytes if options.candidate else None)
+
+    def run_media_rows(self, device: Device, report: pathlib.Path,
+                       capture: "aot_start.Capture", launcher_pid: int) -> None:
+        options = self.options
+        for source, destination in [(options.media_program, media_rows.PROGRAM)] + [
+                (options.media_clips / row.clip, f"/data/local/tmp/{row.clip}")
+                for row in media_rows.ROWS]:
+            pushed = device.run("-s", device.serial, "push", str(source), destination, timeout=60)
+            if pushed.returncode != 0:
+                raise Failure(f"pushing {destination} failed:\n{pushed.stdout}")
+        for row in media_rows.ROWS:
+            for repetition in REPETITIONS:
+                watch = self.aot and options.watches
+                before = report_after(report, time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)) if watch else {}
+                start = time.monotonic()
+                result = device.run("-s", device.serial, "shell", media_rows.command(row),
+                                    timeout=MEDIA_SECONDS)
+                seconds = time.monotonic() - start
+                verify_console(capture.text())
+                if result.returncode != 0:
+                    raise Failure(f"{row.name} repetition {repetition} exited "
+                                  f"{result.returncode}:\n{result.stdout}")
+                digest = media_rows.verify_output(row, options.media_clips / row.clip,
+                                                  result.stdout, options.hwcap)
+                self.workloads[row.name, repetition] = Run(seconds, digest, "0")
+                if watch:
+                    after = report_after(report, time.clock_gettime_ns(time.CLOCK_UPTIME_RAW))
+                    evidence = media_rows.verify_entry(row, options.watches, before, after)
+                    print(f"{row.name} repetition {repetition}: entered {evidence}", flush=True)
+                if repetition == 1:
+                    print(f"{self.label} {row.name}: {row.component}, "
+                          f"hwcap2_i8mm={options.hwcap}, {result.stdout.splitlines()[-1]}", flush=True)
+            if options.candidate:
+                self.media_resident[row.name] = self.sample_residency(launcher_pid)
 
     def run_debug_rows(self, device: "Device", serial: str) -> None:
         """The debugger and crash-report rows (debug_rows.py): every mode
@@ -742,6 +966,16 @@ class Arm:
                 self.share_rounds[mode] = around
                 self.share_counts[mode] = {key: sum(counted[key] for counted in around)
                                            for key, _ in fields}
+
+
+def check_candidate_residency(off: int, on: int, off_limit: int, minimum_gain: int) -> None:
+    if off > off_limit:
+        raise Failure(f"the framework has {off} off-arm bytes resident, "
+                      f"above the {off_limit}-byte startup allowance")
+    gain = on - off
+    if gain < minimum_gain:
+        raise Failure(f"the framework gained {gain} resident bytes with AOT on, "
+                      f"below the {minimum_gain}-byte minimum")
 
 
 def check(off: Arm, on: Arm, options: argparse.Namespace) -> None:
@@ -821,13 +1055,20 @@ def check(off: Arm, on: Arm, options: argparse.Namespace) -> None:
                 raise Failure(f"share rows pressure and evict: {problem}")
     if not options.diagnostics:
         assert off.resident is not None and on.resident is not None
-        if on.resident < MIN_RESIDENT_BYTES:
+        if options.candidate:
+            samples = [(row.name, off.media_resident[row.name], on.media_resident[row.name])
+                       for row in media_rows.ROWS]
+            samples.append(("final", off.resident, on.resident))
+            for name, off_bytes, on_bytes in samples:
+                print(f"candidate {name} residency: off {off_bytes} bytes "
+                      f"(startup allowance {options.candidate.off_limit}), "
+                      f"on {on_bytes} bytes, difference {on_bytes - off_bytes} "
+                      f"bytes (minimum {CANDIDATE_MIN_RESIDENCY_GAIN})")
+                check_candidate_residency(off_bytes, on_bytes, options.candidate.off_limit,
+                                          CANDIDATE_MIN_RESIDENCY_GAIN)
+        elif on.resident - off.resident < MIN_FRAMEWORK_RESIDENCY_GAIN:
             raise Failure("no residency evidence that the AOT arm used the "
-                          "framework (its text is "
-                          f"{on.resident} bytes resident)")
-        if off.resident >= MIN_RESIDENT_BYTES:
-            raise Failure("the framework's text is resident with the "
-                          f"component off ({off.resident} bytes resident)")
+                          f"framework (its text gained {on.resident - off.resident} bytes)")
         print(f"framework text resident (residency evidence): off "
               f"{off.resident >> 10} KiB, on {on.resident >> 10} KiB")
     if options.diagnostics:
@@ -901,6 +1142,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--adb-port", type=int, default=slot_ports.slot_port(
         slot_ports.ADB_OFFSET, DEFAULT_ADB_PORT))
     parser.add_argument("--cpus", type=int, default=4)
+    parser.add_argument("--engine", choices=("gadgets", "jit"),
+                        help="the execution engine every arm runs on (the launcher's default when unset)")
     parser.add_argument("--boot-timeout", type=int, default=900)
     parser.add_argument("--probe", type=pathlib.Path,
                         help="the built guest probe (libaotprobe.so)")
@@ -913,6 +1156,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "(libaotshare.so): the rewritten libz.so run in many "
                         "processes, a copy of it, a copied page, and a "
                         "library whose page cache was dropped")
+    parser.add_argument("--media-program", type=pathlib.Path,
+                        help="the built guest NDK decoder")
+    parser.add_argument("--media-clips", type=pathlib.Path,
+                        help="directory containing the VP9 and AV1 IVF clips")
+    parser.add_argument("--media-counterparts", type=pathlib.Path,
+                        help="codec symbol ranges to prove the clips exercise, with diagnostics")
     parser.add_argument("--study-eviction", action="store_true",
                         help="the guest's kernel is the study's, which pages out "
                         "file pages whoever maps them (never shipped): add the "
@@ -922,6 +1171,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vmmap", default="vmmap",
                         help="the tool that lists the emulator's regions "
                         "(the product mode reads the framework's residency)")
+    parser.add_argument("--framework", type=pathlib.Path,
+                        help="the staged UmlArm64Aot framework binary")
+    parser.add_argument("--candidate-artifact", type=pathlib.Path,
+                        help="verify that the staged framework embeds this artifact")
+    parser.add_argument("--qualify", action="store_true",
+                        help="qualify an explicit artifact and release on a host without FEAT_I8MM")
     parser.add_argument("--diagnostics", action="store_true",
                         help="the framework is a diagnostics build")
     parser.add_argument("--manifest", type=pathlib.Path,
@@ -937,6 +1192,16 @@ def build_parser() -> argparse.ArgumentParser:
 def check_options(parser: argparse.ArgumentParser, options: argparse.Namespace) -> None:
     """Refuses, before any guest starts, an option whose row cannot run or
     cannot be judged in this invocation."""
+    if options.qualify and not (options.candidate_artifact and options.release):
+        parser.error("--qualify requires --candidate-artifact and --release")
+    if options.candidate_artifact and options.framework is None:
+        parser.error("--candidate-artifact requires --framework")
+    if options.candidate_artifact and options.media_program is None:
+        parser.error("--candidate-artifact requires the media rows")
+    if bool(options.media_program) != bool(options.media_clips):
+        parser.error("--media-program and --media-clips are required together")
+    if options.media_counterparts and not (options.media_program and options.diagnostics and options.manifest):
+        parser.error("--media-counterparts requires the media program and a diagnostics manifest")
     if options.study_eviction:
         if not options.share_program:
             parser.error("--study-eviction adds a row of the share program: it needs --share-program")
@@ -955,14 +1220,38 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="aot-guest-") as scratch_name:
         scratch = pathlib.Path(scratch_name)
         try:
+            if options.media_program:
+                result = subprocess.run(
+                    ["/usr/sbin/sysctl", "-n", "hw.optional.arm.FEAT_I8MM"],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+                value = result.stdout.strip()
+                if result.returncode or value not in ("0", "1"):
+                    raise Failure(f"cannot determine host FEAT_I8MM: {value!r}")
+                options.hwcap = int(value)
+                print(f"host FEAT_I8MM={options.hwcap}", flush=True)
+                if options.qualify and options.hwcap:
+                    raise Failure("candidate qualification requires host FEAT_I8MM=0")
+                if options.hwcap:
+                    print("DotProd counterpart proof skipped on host FEAT_I8MM=1", flush=True)
+            options.candidate = (
+                verify_candidate(options.candidate_artifact, options.framework)
+                if options.candidate_artifact else None)
+            # The DotProd proof applies when the I8MM counterparts are disabled.
+            options.watches = (media_rows.load_watches(options.manifest, options.media_counterparts)
+                               if options.media_counterparts and options.hwcap == 0 else [])
             off = Arm("off", False, options, scratch)
             on = Arm("on", True, options, scratch)
             off.run()
             on.run()
+            print(f"component: the arm that asked for it: {'; '.join(on.component_starts) or 'no line'}; "
+                  f"the arm that turned it off: {'; '.join(off.component_starts) or 'no line'}")
             check(off, on, options)
             print("PASS")
+            if options.qualify:
+                print(f"qualified candidate {options.candidate.digest} for "
+                      f"{options.candidate.release} on host FEAT_I8MM={options.hwcap}")
             return 0
-        except Failure as problem:
+        except (Failure, media_rows.MediaError, ValueError, OSError, subprocess.TimeoutExpired) as problem:
             print(f"FAIL: {problem}", file=sys.stderr)
             return 1
 

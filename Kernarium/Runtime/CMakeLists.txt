@@ -16,15 +16,24 @@ get_target_property(_kernarium_artifact_family
     "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" UML_ARTIFACT_FAMILY)
 get_target_property(_kernarium_kernel_image
     "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" UML_KERNEL_IMAGE)
-# The import verified the artifact as release series 6.18 with 4 KiB pages.
+# The import verified the artifact as release series 6.18 with 4 KiB pages, and
+# as the slice this configuration names: the x86_64 slice runs x86-64 userspace
+# on the gadget engine and has a flavour of its own.
+set(KERNARIUM_RUNTIME_X86_64_GUEST 0)
 if(_kernarium_artifact_family STREQUAL "android-6.18")
     set(KERNARIUM_RUNTIME_ANDROID_GUEST 1)
     set(KERNARIUM_RUNTIME_GUEST_FLAVOR
         KERNARIUM_RUNTIME_GUEST_ANDROID)
 elseif(_kernarium_artifact_family STREQUAL "mainline-6.18")
     set(KERNARIUM_RUNTIME_ANDROID_GUEST 0)
-    set(KERNARIUM_RUNTIME_GUEST_FLAVOR
-        KERNARIUM_RUNTIME_GUEST_LINUX)
+    if(UML_MAINLINE_KERNEL_SLICE STREQUAL "x86_64")
+        set(KERNARIUM_RUNTIME_X86_64_GUEST 1)
+        set(KERNARIUM_RUNTIME_GUEST_FLAVOR
+            KERNARIUM_RUNTIME_GUEST_LINUX_X86_64)
+    else()
+        set(KERNARIUM_RUNTIME_GUEST_FLAVOR
+            KERNARIUM_RUNTIME_GUEST_LINUX)
+    endif()
 else()
     message(FATAL_ERROR
         "KernariumRuntime requires the mainline-6.18 or Android 17 artifact")
@@ -39,6 +48,13 @@ elseif(NOT KERNARIUM_RUNTIME_ANDROID_GUEST AND NOT UML_BUILD_NETWORK_PROVIDER)
     message(FATAL_ERROR
         "The Linux KernariumRuntime requires the SLiRP network provider")
 endif()
+# The hardware keyboard, mouse and pointer: an Android guest has them, and so
+# does the x86-64 Linux guest, which an application with a keyboard runs.
+if(KERNARIUM_RUNTIME_ANDROID_GUEST OR KERNARIUM_RUNTIME_X86_64_GUEST)
+    set(KERNARIUM_RUNTIME_HARDWARE_INPUT 1)
+else()
+    set(KERNARIUM_RUNTIME_HARDWARE_INPUT 0)
+endif()
 set(KERNARIUM_KERNEL_RELEASE_COMPONENT 6_18)
 set(KERNARIUM_KERNEL_PAGE_VARIANT 4K)
 # The application matches an embedded framework by name before it dares load
@@ -48,6 +64,9 @@ set(KERNARIUM_KERNEL_PAGE_VARIANT 4K)
 if(KERNARIUM_RUNTIME_ANDROID_GUEST)
     set(KERNARIUM_RUNTIME_FRAMEWORK_NAME
         "KRuntime_Android_${KERNARIUM_KERNEL_RELEASE_COMPONENT}_${KERNARIUM_KERNEL_PAGE_VARIANT}")
+elseif(KERNARIUM_RUNTIME_X86_64_GUEST)
+    set(KERNARIUM_RUNTIME_FRAMEWORK_NAME
+        "KRuntime_X86_64_${KERNARIUM_KERNEL_RELEASE_COMPONENT}_${KERNARIUM_KERNEL_PAGE_VARIANT}")
 else()
     set(KERNARIUM_RUNTIME_FRAMEWORK_NAME
         "KRuntime_${KERNARIUM_KERNEL_RELEASE_COMPONENT}_${KERNARIUM_KERNEL_PAGE_VARIANT}")
@@ -78,13 +97,21 @@ add_library(KernariumRuntime SHARED
     KernariumGuestTimeZone.hpp
     KernariumHostFeatures.hpp
     KernariumIdentity.hpp
+    KernariumImageBoot.hpp
     KernariumKeyWake.hpp
     KernariumMemoryPressure.hpp
     KernariumNetworkMode.hpp
+    KernariumPortForwardGate.hpp
     KernariumRestartLoop.hpp
+    KernariumStylus.hpp
+    KernariumVcpuQos.hpp
     KernariumRuntime.h
     KernariumRuntime.mm)
 uml_declare_architecture_target(KernariumRuntime app)
+# A local that hides another of the boot function once handed the emulator a
+# null rootfs; the boot function is warning-clean for it and stays so.
+set_source_files_properties(KernariumRuntime.mm PROPERTIES
+    COMPILE_OPTIONS -Wshadow)
 
 # The release runtime boots only the desktop and keeps the stock ADB
 # authorization prompt. The automation runtime, which only test and benchmark
@@ -107,13 +134,14 @@ if(UML_KERNARIUM_AUTOMATION_HARNESS)
         set(_kernarium_automation_harness 1)
     endif()
 endif()
-# Every automation runtime, whatever its guest, can be asked to start the
-# background job with the guest (KernariumAutomationJob.hpp).
-if(UML_KERNARIUM_AUTOMATION_HARNESS)
-    target_sources(KernariumRuntime PRIVATE KernariumAutomationJob.hpp)
-    set(_kernarium_automation_job_at_start 1)
+# The Simulator's runtimes, and no device runtime, can be asked for the null
+# audio output (KernariumAudioOutput.hpp), so that a test run makes no sound on
+# the Mac that hosts it.
+if(UML_APPLE_PLATFORM STREQUAL "ios-simulator")
+    target_sources(KernariumRuntime PRIVATE KernariumAudioOutput.hpp)
+    set(_kernarium_simulator_audio_output 1)
 else()
-    set(_kernarium_automation_job_at_start 0)
+    set(_kernarium_simulator_audio_output 0)
 endif()
 target_include_directories(KernariumRuntime
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
@@ -126,9 +154,11 @@ target_include_directories(KernariumRuntime
         ${PROJECT_SOURCE_DIR}/darwin/device/battery
         ${PROJECT_SOURCE_DIR}/darwin/device/gpu
         ${PROJECT_SOURCE_DIR}/darwin/device/input/virtio)
+# UML::ImageBoot is the image boot's data disk and brings UML::AndroidBoot with
+# it, the writer both data disks share and the Android release's storage.
 target_link_libraries(KernariumRuntime PRIVATE
     UML::Emulator
-    UML::AndroidBoot
+    UML::ImageBoot
     UML::BootInitramfs
     UML::GuestPageConfiguration
     UML::AudioDevice
@@ -136,12 +166,14 @@ target_link_libraries(KernariumRuntime PRIVATE
     UML::BatteryDevice
     UML::GpuDevice
     UML::GpuDisplayLayerList
+    UML::DeviceGuestEnd
     UML::ConsoleDevice
     UML::VsockDevice
     UML::AudioCodecService
     UML::GnssDevice
     UML::VirtioInput
     "-framework Foundation"
+    "-framework CoreFoundation"
     "-framework Metal"
     "-framework MetalKit"
     "-framework UIKit")
@@ -152,11 +184,12 @@ if(KERNARIUM_RUNTIME_ANDROID_GUEST)
 endif()
 target_compile_definitions(KernariumRuntime PRIVATE
     KERNARIUM_RUNTIME_ANDROID_GUEST=${KERNARIUM_RUNTIME_ANDROID_GUEST}
+    KERNARIUM_RUNTIME_HARDWARE_INPUT=${KERNARIUM_RUNTIME_HARDWARE_INPUT}
     KERNARIUM_RUNTIME_GUEST_FLAVOR=${KERNARIUM_RUNTIME_GUEST_FLAVOR}
     UML_GPU_SOFTWARE_RENDERER=$<BOOL:${UML_GPU_SOFTWARE_RENDERER}>
     KERNARIUM_AUTOMATION_HARNESS=${_kernarium_automation_harness}
     KERNARIUM_AUTOMATION_ADB_AUTH=${_kernarium_automation_adb_auth}
-    KERNARIUM_AUTOMATION_JOB_AT_START=${_kernarium_automation_job_at_start})
+    KERNARIUM_SIMULATOR_AUDIO_OUTPUT=${_kernarium_simulator_audio_output})
 target_link_options(KernariumRuntime PRIVATE
     "LINKER:-force_load,$<TARGET_FILE:uml_emulator>")
 # The framework code signature covers __TEXT pages. The loader aliases the
@@ -165,12 +198,16 @@ target_link_options(KernariumRuntime PRIVATE
 target_link_options(KernariumRuntime PRIVATE
     "LINKER:-sectcreate,__TEXT,__uml_elf,${_kernarium_kernel_image}"
     "LINKER:-sectalign,__TEXT,__uml_elf,0x4000")
-# A Linux guest boots the accepted aarch64 base archive and the generic
-# per-run /init, carried beside the kernel as uml-darwin carries them. Android
-# boots its own ramdisk.
+# A Linux guest boots the accepted base archive of its userspace architecture
+# and the generic per-run /init, carried beside the kernel as uml-darwin
+# carries them. Android boots its own ramdisk.
 if(NOT KERNARIUM_RUNTIME_ANDROID_GUEST)
     include("${PROJECT_SOURCE_DIR}/tools/rootfs/boot-ramdisk/BootBase.cmake")
-    uml_select_boot_base(aarch64 _kernarium_boot_base)
+    if(KERNARIUM_RUNTIME_X86_64_GUEST)
+        uml_select_boot_base(x86_64 _kernarium_boot_base)
+    else()
+        uml_select_boot_base(aarch64 _kernarium_boot_base)
+    endif()
     set(_kernarium_boot_init
         "${PROJECT_SOURCE_DIR}/tools/rootfs/boot-ramdisk/init")
     target_link_options(KernariumRuntime PRIVATE
@@ -188,6 +225,9 @@ if(NOT KERNARIUM_RUNTIME_ANDROID_GUEST)
     target_link_libraries(KernariumRuntime PRIVATE UML::NetworkProvider)
     add_dependencies(KernariumRuntime uml_ios_network_prefix_verify)
 endif()
+if(KERNARIUM_RUNTIME_X86_64_GUEST)
+    add_dependencies(KernariumRuntime uml_ios_x86_prefix_verify)
+endif()
 set_property(TARGET KernariumRuntime APPEND PROPERTY LINK_DEPENDS
     "${_kernarium_kernel_image}")
 # The framework's Info.plist (Info.plist.in) names and versions it, as the
@@ -195,7 +235,11 @@ set_property(TARGET KernariumRuntime APPEND PROPERTY LINK_DEPENDS
 # the kernel series the framework is named for. The bundle version is the
 # loader ABI version the application checks before it loads a runtime, so it
 # moves exactly when the application and a runtime stop being interchangeable.
-# CMake fills the template from the MACOSX_FRAMEWORK_ properties below.
+# CMake fills the template from the MACOSX_FRAMEWORK_ properties below. The
+# header is read at configure time, so a change of its number configures again:
+# a build that only compiled would leave the bundle version behind.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/KernariumRuntime.h")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/KernariumRuntime.h"
     _kernarium_api_line
     REGEX "^#define KERNARIUM_RUNTIME_API_VERSION [0-9]+U$")

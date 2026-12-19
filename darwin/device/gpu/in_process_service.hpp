@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "platform/descriptor.hpp"
+
 #include "context_memory_ledger.hpp"
 #include "display.hpp"
 #include "shared_memory_regions.hpp"
+#include "../vhost_user/request_gate.hpp"
 
 #include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -58,6 +62,9 @@ struct InProcessGpuOptions {
     /* The most device memory a Venus guest may allocate, counted against
      * everything the host GPU holds for this process, or zero for no bound. */
     std::uint64_t deviceMemoryLimit {};
+    /* What the display tells its guest it can show (Display::setColourOptions):
+     * the sRGB display unless a test launcher states otherwise. */
+    DisplayColourOptions colour {};
 };
 
 /* The device memory budget and what the process holds against it. */
@@ -107,14 +114,16 @@ public:
      * The service retains only the opposite endpoint used by its worker, so
      * guest closure and numeric descriptor reuse cannot make service teardown
      * close an unrelated file. */
+    [[nodiscard]] uml::platform::UniqueDescriptor takeConnectionDescriptor();
+    [[nodiscard]] uml::platform::UniqueDescriptor takeInputConnectionDescriptor();
     [[nodiscard]] std::string takeConnectionName();
     [[nodiscard]] std::string takeInputConnectionName();
 
     /* The guest the connection served has gone. Ends that connection, which
      * resets the device and destroys the renderer with everything the old
      * guest created in it, including its share of the device memory pool, and
-     * opens a fresh one for the next guest; take*ConnectionName() then hand
-     * out the new endpoints. The display carries on, cleared until the next
+     * opens a fresh one for the next guest, whose endpoints can then be
+     * taken. The display carries on, cleared until the next
      * guest scans out, and so do the clients on it. Display input that
      * arrives while no connection exists is dropped.
      *
@@ -130,6 +139,8 @@ public:
      * have no connection, and a later call tries again. Throws
      * std::logic_error after stop(). */
     void startNextConnection();
+    /* Retires the current device and input channel while keeping the display. */
+    void stopConnection() noexcept;
 
     /* Ends the connection and the display. */
     void stop() noexcept;
@@ -150,6 +161,18 @@ public:
      * runs none, until startNextConnection(). */
     [[nodiscard]] bool holdRequests(
         std::chrono::milliseconds budget) noexcept;
+    /* The same hold, taken once the guest's requests have been quiet for
+     * `quiet`, or at `deadline` whichever comes first, and reported as which
+     * (RequestGate::holdWhenQuiet). The gate stays open until then, so the
+     * work the guest is finishing finishes; "quiet" is no request running, no
+     * request deferred behind a fence and not yet answered, and none begun or
+     * ended for the quiet time. The decision and the closing are one step.
+     * `drain` is the wait for a running request that a hold at the limit
+     * makes, as `budget` is for holdRequests(). */
+    [[nodiscard]] RequestGate::QuietHold holdRequestsWhenQuiet(
+        std::chrono::milliseconds quiet,
+        RequestGate::Clock::time_point deadline,
+        std::chrono::milliseconds drain) noexcept;
     void releaseRequests() noexcept;
     [[nodiscard]] bool requestsHeld() const noexcept;
 
@@ -209,6 +232,17 @@ public:
         std::size_t maximumHolders,
         std::chrono::milliseconds minimumIdle,
         std::uint64_t minimumBytes) const;
+
+    /* The guest processes that have a request waiting behind the closed gate:
+     * the owners the ledger knows of the contexts the gate names (the
+     * transport notes a context when the device leaves one of its requests
+     * unanswered, and forgets it when the context is destroyed), each process
+     * once. Writes up to `out.size()` of them and returns how many; none while
+     * the gate is open, and when no process can be named (a guest kernel
+     * without the process naming). It reads counters, waits for no request
+     * and may be called from any thread, whether or not requests are held. */
+    [[nodiscard]] std::size_t heldWaiters(
+        std::span<ProcessIdentity> out) const noexcept;
 
     /* The port a VNC display listens on, or nothing for any other display. */
     [[nodiscard]] std::optional<std::uint16_t> vncPort() const noexcept;

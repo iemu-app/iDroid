@@ -372,7 +372,6 @@ void misordered_drain_is_safe_stale_and_recoverable() {
   require_incompatible(
       capability_mismatch,
       "a host-capability mismatch borrowed another profile's executor");
-
   arm64::release_jit_cache_run_session();
   const auto drained = arm64::jit_executor_pool_diagnostics();
   require(!drained.active && !drained.draining && drained.created == 0,

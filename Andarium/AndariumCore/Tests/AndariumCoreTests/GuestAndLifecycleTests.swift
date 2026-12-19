@@ -239,6 +239,10 @@ struct LifecycleTests {
         #expect(RunEnd(result: -102, rescuePrompt: true).phase == .home)
         let reset = RunEnd(result: -103, factoryReset: true)
         #expect(reset.released && !reset.poweredOff && reset.phase == .home)
+        // A start stopped before the runtime ran still ends at Home, and says so.
+        let before = RunEnd(result: 0, stoppedByUser: true, beforeRuntime: true)
+        #expect(before.phase == .home && before.beforeRuntime)
+        #expect(!RunEnd(result: 0, stoppedByUser: true).beforeRuntime)
     }
 
     @Test func theFailureReportSaysTheStopWasTheirs() {

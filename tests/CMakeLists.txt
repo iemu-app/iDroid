@@ -100,7 +100,11 @@ if(UML_BUILD_INTEGRATION_TESTS)
     # add themselves to this aggregate; the finalization below adds every
     # target a registered command names.
     add_custom_target(integration-test-binaries)
-    add_subdirectory(integration)
+    if(TARGET uml-darwin-android17 AND NOT TARGET uml-darwin)
+        add_subdirectory(integration/android)
+    else()
+        add_subdirectory(integration)
+    endif()
 endif()
 
 # Suite aggregates are derived from the actual target-backed CTest commands,
@@ -119,6 +123,16 @@ if(UML_BUILD_TOOLING_TESTS)
         uml_arm64_aarch32_corpus)
     if(TARGET uml_arm64_aot_runtime)
         add_dependencies(tooling-test-binaries uml_arm64_aot_runtime)
+    endif()
+    # arm64-jit-executor-product-carries-no-measurement reads this target's
+    # objects.
+    if(TARGET uml_arm64_jit_executor)
+        add_dependencies(tooling-test-binaries uml_arm64_jit_executor)
+    endif()
+    # arm64-jit-measurement-fails-packaging and
+    # arm64-jit-measurement-named-by-packaging read this target's objects.
+    if(TARGET uml_arm64_jit_measurement_probe)
+        add_dependencies(tooling-test-binaries uml_arm64_jit_measurement_probe)
     endif()
     # memory-product-carries-no-count-audit reads this target's objects.
     if(TARGET uml_static_mmu)

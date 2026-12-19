@@ -14,6 +14,17 @@ private func release(
     )
 }
 
+/// A value a hook can change while the file calls, which are `Sendable`, hold it.
+private final class Box<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
 private func temporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("andarium-instance-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -230,6 +241,9 @@ struct DecisionVectorTests {
 struct InstanceFileTests {
     private func started() throws -> (InstanceFiles, URL, ReleaseIdentity) {
         let root = try temporaryDirectory()
+        // The caller removes the directory once it has it.
+        var handedOver = false
+        defer { if !handedOver { try? FileManager.default.removeItem(at: root) } }
         let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
         let first = release("rel-a", build: 100, sha: String(repeating: "a", count: 64))
         let decision = try files.decide(for: first)
@@ -237,6 +251,7 @@ struct InstanceFileTests {
         try files.apply(decision, release: first)
         try files.writeData("android data")
         try files.writeMetadata("metadata")
+        handedOver = true
         return (files, root, first)
     }
 
@@ -303,6 +318,67 @@ struct InstanceFileTests {
         try files.complete(release: numbered)
         #expect(try files.decide(for: old).action == .refuseDowngrade)
         #expect(try files.decide(for: release("rel-c", build: 27, sha: String(repeating: "c", count: 64))).action == .update)
+    }
+
+    /// The record of a finished update is visible before its directory flush;
+    /// when that flush fails the call throws, and the retry finds a record with
+    /// no pending update. The copy of the data from before the update must
+    /// still go, once the record is durable.
+    @Test(arguments: ["booted", "complete"])
+    func anUpdateWhoseRecordFailedToFlushLosesItsCopyOnTheRetry(_ ending: String) throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
+        let r13 = release("r13", build: 13, sha: String(repeating: "a", count: 64))
+        let r15 = release("r15", build: 15, sha: String(repeating: "b", count: 64))
+        try files.apply(try files.decide(for: r13), release: r13)
+        try files.writeData("data written on r13")
+        try files.complete(release: r13)
+        try files.apply(try files.decide(for: r15), release: r15)
+        let copy = files.dataSnapshot(for: "r15")
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+
+        let failing = Box(true)
+        var io = SnapshotFileOperations.live
+        let live = io.flush
+        io.flush = { url in
+            if failing.value, url.path == files.directory.path { throw POSIXError(.EIO) }
+            try live(url)
+        }
+        let flaky = InstanceFiles(directory: files.directory, io: io)
+        func end() throws {
+            if ending == "booted" { try flaky.booted(release: r15) } else { try flaky.complete(release: r15) }
+        }
+        // The record is renamed into place and then the flush throws.
+        #expect(throws: POSIXError.self) { try end() }
+        #expect(try files.readState()?.pendingUpdate == nil)
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+        // A retry whose flush fails again leaves the copy: the record is not durable yet.
+        #expect(throws: POSIXError.self) { try end() }
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+        failing.value = false
+        try end()
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(files.readData() == "data written on r13")
+    }
+
+    /// With no copy there is nothing to wait for the record's durability over.
+    @Test func aBootWithNoUpdateCopyFlushesNothing() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = InstanceFiles(directory: root.appendingPathComponent("Guest"))
+        let r13 = release("r13", build: 13, sha: String(repeating: "a", count: 64))
+        try files.apply(try files.decide(for: r13), release: r13)
+        try files.booted(release: r13)
+        let flushes = Box(0)
+        var io = SnapshotFileOperations.live
+        let live = io.flush
+        io.flush = { url in
+            flushes.value += 1
+            try live(url)
+        }
+        try InstanceFiles(directory: files.directory, io: io).booted(release: r13)
+        #expect(flushes.value == 0)
     }
 
     /// The sequence that lost a week of user data: r13 settles, r15 updates and
@@ -440,14 +516,21 @@ struct InstanceFileTests {
     /// real installation's values belong in a test.
     private static let identityContent = Data(
         #"{"ethernet_mac": "02:aa:bb:cc:dd:ee", "schema": 1, "serialno": "0123456789abcdef"}"#.utf8)
+    /// And the Bluetooth values it keeps in the file beside that one.
+    private static let bluetoothContent = Data(
+        (#"{"bluetooth_address": "0a:51:62:73:84:95", "bluetooth_salt": ""#
+            + String(repeating: "ab", count: 32)
+            + #"", "schema": 1, "serialno": "0123456789abcdef"}"#).utf8)
 
     @Test func theInstallationIdentityGoesThroughUpdatesRetriesAndRestoresUntouched() throws {
         let (files, root, _) = try started()
         defer { try? FileManager.default.removeItem(at: root) }
         try Self.identityContent.write(to: files.identity)
+        try Self.bluetoothContent.write(to: files.bluetooth)
         let manager = FileManager.default
         func unchanged(_ step: String) throws {
             #expect(try Data(contentsOf: files.identity) == Self.identityContent, "\(step)")
+            #expect(try Data(contentsOf: files.bluetooth) == Self.bluetoothContent, "\(step)")
         }
 
         let second = release("rel-b", build: 200)
@@ -466,32 +549,44 @@ struct InstanceFileTests {
         #expect(boot.action == .boot)
         try files.apply(boot, release: second)
         try unchanged("a boot")
-        #expect(manager.fileExists(atPath: files.identity.path))
+        #expect(manager.fileExists(atPath: files.identity.path) && manager.fileExists(atPath: files.bluetooth.path))
     }
 
     @Test func resetAndANewDataFolderEndTheInstallationIdentity() throws {
         let (files, root, first) = try started()
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = FileManager.default
-        let leftover = files.directory.appendingPathComponent(InstanceFiles.identityFile + ".tmp-123")
-        try Self.identityContent.write(to: files.identity)
-        try Data("half".utf8).write(to: leftover)
+        let leftovers = [
+            files.directory.appendingPathComponent(InstanceFiles.identityFile + ".tmp-123"),
+            files.directory.appendingPathComponent(InstanceFiles.bluetoothFile + ".tmp-124-0a1b2c3d"),
+        ]
+        func write() throws {
+            try Self.identityContent.write(to: files.identity)
+            try Self.bluetoothContent.write(to: files.bluetooth)
+            for leftover in leftovers { try Data("half".utf8).write(to: leftover) }
+        }
+        func gone(_ step: String) {
+            for file in [files.identity, files.bluetooth] + leftovers {
+                #expect(!manager.fileExists(atPath: file.path), "\(step): \(file.lastPathComponent)")
+            }
+        }
+        try write()
 
-        // An erase and the tooling's reset delete the file and what a crash left of a write of it.
+        // An erase and the tooling's reset delete both files and what a crash left of a write of either.
         let reset = try files.decide(for: first, flags: InstanceFlags(reset: true))
         #expect(reset.action == .reset)
         try files.apply(reset, release: first)
-        #expect(!manager.fileExists(atPath: files.identity.path) && !manager.fileExists(atPath: leftover.path))
+        gone("a reset")
 
         // A data folder that is gone starts a new installation, whatever lies beside it.
-        try Self.identityContent.write(to: files.identity)
+        try write()
         try files.writeData("data")
         try files.writeMetadata("metadata")
         try manager.removeItem(at: files.dataFolder)
         let created = try files.decide(for: first)
         #expect(created.action == .create)
         try files.apply(created, release: first)
-        #expect(!manager.fileExists(atPath: files.identity.path))
+        gone("a new data folder")
         // A metadata folder left without its data belongs to no installation.
         #expect(!manager.fileExists(atPath: files.metadataFolder.path))
     }

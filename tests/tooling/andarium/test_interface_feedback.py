@@ -23,7 +23,7 @@ import re
 import sys
 import unittest
 
-SOURCES = ("Andarium/Andarium", "GuestHost/Sources", "Kernarium")
+SOURCES = ("Andarium/Andarium", "GuestHost/Sources", "GuestHost/UI", "Kernarium")
 # The one file that calls SwiftUI's modifier.
 MODIFIER = "Andarium/Andarium/Shared/InterfaceFeedback.swift"
 # Feedback a view plays on its own, which the launch's setting must reach.
@@ -76,6 +76,16 @@ class InterfaceFeedbackSources(unittest.TestCase):
                 self.assertEqual(
                     len(INTERFACE_CALL.findall(code(self.root / relative))),
                     count)
+
+    def test_each_ruler_attaches_feedback(self) -> None:
+        source = code(self.root / "Andarium/Andarium/Shared/Ruler.swift")
+        for view, attachment in (
+            ("Ruler", r"GuestRuler\(.*?^\s*\)\s*\.rulerFeedback\(index:\s*index\)"),
+        ):
+            with self.subTest(view=view):
+                declaration = re.search(rf"(?ms)^struct {view}: View \{{(.*?)^}}", source)
+                self.assertIsNotNone(declaration, f"{view} declaration not found")
+                self.assertRegex(declaration[1], "(?ms)" + attachment, f"{view} has no ruler feedback attachment")
 
 
 if __name__ == "__main__":

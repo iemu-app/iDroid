@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import Foundation
+import GuestHostCore
 
 /// How far a boot has got, in the order a boot passes through it.
 public enum BootMilestone: Int, Comparable, Sendable {
@@ -27,10 +28,14 @@ public enum BootMilestone: Int, Comparable, Sendable {
 /// keeps the unfinished line.
 public struct ConsoleScanner: Sendable {
     /// A line longer than this is dropped: no marker is that long.
-    static let maximumLine = 4096
+    static let maximumLine = ConsoleLineSplitter.maximumLineBytes
 
-    private var pending = ""
-    private var discarding = false
+    private var lines = ConsoleLineSplitter()
+    private let retainOutput: Bool
+    private var quote: ConsoleQuote?
+    /// Up to 4 KiB of whole lines from this boot. A line the scanner drops
+    /// cannot displace the last lines that could be quoted and masked.
+    public var outputTail: String { quote.map { String(decoding: $0.tail, as: UTF8.self) } ?? "" }
     /// How many boots Android has reported finished: init's
     /// `sys.boot_completed=1` or, a moment before it, apexd's report that the
     /// system booted (the runtime's console signal accepts both, so a restart
@@ -41,35 +46,121 @@ public struct ConsoleScanner: Sendable {
     /// that did (init's then confirms it and counts nothing more).
     private var completedByApex = false
     private var completionCounted = false
+    /// How many times Android has begun to power off or restart: init's own record that it accepted the request
+    /// and began the shutdown (`shutdownRecord`). It comes before init stops the system's services (adbd among
+    /// them) and the kernel goes down. The line init prints when it receives the request says nothing of that:
+    /// init prints it before it has judged the value, and refuses some.
+    public private(set) var shutdownStartedCount = 0
+    /// How many times init has started the zygote (`zygoteStartRecord`). A boot's first start comes before its
+    /// completion; one after it is the framework restarting without a new kernel (the watchdog's kill of
+    /// system_server, a rooted guest's soft reboot), which builds Android's services anew and completes again.
+    public private(set) var zygoteStartedCount = 0
 
-    public init() {}
+    /// What one console line reports, for the lines that report anything.
+    public struct Report: Equatable, Sendable {
+        /// The boot milestone the line completes.
+        public var milestone: BootMilestone?
+        /// The line is a boot completion that counts (`bootCompletedCount`).
+        public var bootCompleted = false
+        /// The line is init's record of a shutdown it accepted.
+        public var shutdownStarted = false
+        /// The line is init's record of starting the zygote.
+        public var zygoteStarted = false
+
+        var isEmpty: Bool { self == Report() }
+    }
+
+    public init(retainOutput: Bool = false) {
+        self.retainOutput = retainOutput
+        quote = retainOutput ? ConsoleQuote() : nil
+    }
 
     /// The milestones the text completes, in order of appearance.
     public mutating func feed(_ text: String) -> [BootMilestone] {
-        var found: [BootMilestone] = []
-        // Scalars, not characters: "\r\n" is one character.
-        for scalar in text.unicodeScalars {
-            if scalar == "\n" || scalar == "\r" {
-                if !discarding {
-                    if let milestone = Self.milestone(in: pending) { found.append(milestone) }
-                    noteCompletion(in: pending)
-                }
-                pending.removeAll(keepingCapacity: true)
-                discarding = false
-            } else if !discarding {
-                pending.unicodeScalars.append(scalar)
-                if pending.utf8.count > Self.maximumLine {
-                    pending.removeAll(keepingCapacity: true)
-                    discarding = true
-                }
-            }
-        }
-        return found
+        reports(feeding: text).compactMap(\.milestone)
     }
 
     public mutating func feed(_ data: Data) -> [BootMilestone] {
-        feed(String(decoding: data, as: UTF8.self))
+        reports(feeding: data).compactMap(\.milestone)
     }
+
+    /// What the lines the text completes report, one entry per line that reports anything, in the order of the
+    /// lines: a reader that acts on a boot's completion and on its shutdown gets them in the order they happened,
+    /// whatever the chunk boundaries.
+    public mutating func reports(feeding data: Data) -> [Report] {
+        quote?.feed(data)
+        return scan(String(decoding: data, as: UTF8.self))
+    }
+
+    public mutating func reports(feeding text: String) -> [Report] {
+        quote?.feed(text.utf8)
+        return scan(text)
+    }
+
+    private mutating func scan(_ text: String) -> [Report] {
+        // Move the splitter out while the line callback updates this scanner.
+        var splitter = ConsoleLineSplitter()
+        swap(&splitter, &lines)
+        var found: [Report] = []
+        splitter.feed(text) { line in
+            var report = Report()
+            report.milestone = Self.milestone(in: line)
+            let completed = bootCompletedCount
+            noteCompletion(in: line)
+            report.bootCompleted = bootCompletedCount > completed
+            if Self.isRecord(line, Self.shutdownRecord) {
+                shutdownStartedCount += 1
+                report.shutdownStarted = true
+            }
+            if Self.isRecord(line, Self.zygoteStartRecord) {
+                zygoteStartedCount += 1
+                report.zygoteStarted = true
+            }
+            if !report.isEmpty { found.append(report) }
+        }
+        swap(&splitter, &lines)
+        return found
+    }
+
+    private struct ConsoleQuote: Sendable {
+        var tail: [UInt8] = []
+        private var line: [UInt8] = []
+        private var discarding = false
+
+        /// Match FixedText::printable_text for console bytes. In particular,
+        /// CR separates milestone lines but must not split a value we mask.
+        mutating func feed(_ bytes: some Sequence<UInt8>) {
+            for byte in bytes {
+                switch byte {
+                case 0x0d: continue
+                case 0x0a:
+                    if !discarding { keepLine() }
+                    line.removeAll(keepingCapacity: true)
+                    discarding = false
+                default:
+                    if discarding { continue }
+                    if line.count == ConsoleScanner.maximumLine - 1 {
+                        discarding = true
+                    } else {
+                        line.append(byte == 0x09 || (0x20..<0x7f).contains(byte) ? byte : 0x3f)
+                    }
+                }
+            }
+        }
+
+        private mutating func keepLine() {
+            let excess = tail.count + line.count + 1 - ConsoleScanner.maximumLine
+            if excess > 0, let end = tail.dropFirst(excess - 1).firstIndex(of: 0x0a) {
+                tail.removeFirst(end + 1)
+            }
+            tail.append(contentsOf: line)
+            tail.append(0x0a)
+        }
+    }
+
+    /// The boot screen closed. Release the quote while continuing to
+    /// recognise running-session events such as Android's accepted shutdown.
+    public mutating func stopKeepingOutput() { quote = nil }
 
     /// The guest restarted itself in place: what follows is another boot's.
     /// The line the old boot left unfinished and what it counted of its own
@@ -77,8 +168,8 @@ public struct ConsoleScanner: Sendable {
     /// leave the next boot's completion looking like the old one's. The counts
     /// only grow, as a reader that compares them expects.
     public mutating func beginBoot() {
-        pending.removeAll(keepingCapacity: true)
-        discarding = false
+        lines.reset()
+        quote = retainOutput ? ConsoleQuote() : nil
         completedByApex = false
         completionCounted = false
     }
@@ -105,6 +196,29 @@ public struct ConsoleScanner: Sendable {
 
     static let bootCompletedLine = "processing action (sys.boot_completed=1)"
     static let apexCompletedLine = "apexd: markBootCompleted() received by ApexService"
+    /// What init prints, as its own line, when it has accepted a request to power off or restart and begins the
+    /// shutdown (`HandlePowerctlMessage`).
+    static let shutdownRecord = "init: Clear action queue and start shutdown trigger"
+    /// What init prints, as its own line, when it starts the 64-bit zygote (the secondary zygote has its own name).
+    static let zygoteStartRecord = "init: starting service 'zygote'..."
+
+    /// Whether `line` is `record` and nothing else, as init prints it: with the kernel's prefix (bracketed
+    /// groups and a space) or none. A service that quotes the words, or says more after them, does not match.
+    static func isRecord(_ line: String, _ record: String) -> Bool {
+        var rest = Substring(line)
+        while let last = rest.last, last == " " || last == "\t" { rest.removeLast() }
+        guard rest.hasSuffix(record) else { return false }
+        var prefix = rest.dropLast(record.count)
+        if prefix.isEmpty { return true }
+        guard prefix.last == " " else { return false }
+        prefix.removeLast()
+        guard !prefix.isEmpty else { return false }
+        while !prefix.isEmpty {
+            guard prefix.first == "[", let close = prefix.firstIndex(of: "]") else { return false }
+            prefix = prefix[prefix.index(after: close)...]
+        }
+        return true
+    }
 
     static func milestone(in line: String) -> BootMilestone? {
         if line.contains(bootCompletedLine) || line.contains(apexCompletedLine) { return .ready }

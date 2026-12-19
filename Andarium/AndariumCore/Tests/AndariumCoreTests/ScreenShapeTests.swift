@@ -96,8 +96,8 @@ struct DeviceScreensTests {
     private func reading(
         _ width: CGFloat, _ height: CGFloat, top: CGFloat, bottom: CGFloat, corner: CGFloat = 0,
         covers: Bool = true, phone: Bool = true
-    ) -> ScreenReading {
-        ScreenReading(
+    ) -> ScreenShapeReading {
+        ScreenShapeReading(
             screenSize: CGSize(width: width, height: height), coversScreen: covers, topInset: top,
             bottomInset: bottom, cornerRadius: corner, isPhone: phone)
     }
@@ -149,7 +149,7 @@ struct DeviceScreensTests {
 
 /// The shapes Android is told of (`GuestDisplayCutout`) and their text.
 struct GuestDisplayCutoutTests {
-    private func shapes(_ model: String, scale: Double, reading: ScreenReading? = nil) -> [GuestScreenShape] {
+    private func shapes(_ model: String, scale: Double, reading: ScreenShapeReading? = nil) -> [GuestScreenShape] {
         GuestDisplayCutout.shapes(of: DeviceScreens.screens(model: model, reading: reading), scale: scale)
     }
 
@@ -214,7 +214,7 @@ struct GuestDisplayCutoutTests {
     }
 
     @Test func anIPadHasBothShapesWithCornersAndTheIndicatorOnly() throws {
-        let reading = ScreenReading(
+        let reading = ScreenShapeReading(
             screenSize: CGSize(width: 834, height: 1210), coversScreen: true, topInset: 24, bottomInset: 20,
             cornerRadius: 30, isPhone: false)
         let all = shapes("iPad17,1", scale: 2, reading: reading)
@@ -223,7 +223,7 @@ struct GuestDisplayCutoutTests {
     }
 
     @Test func aScreenWithNothingToTellGivesNoArgument() {
-        let homeButton = ScreenReading(
+        let homeButton = ScreenShapeReading(
             screenSize: CGSize(width: 375, height: 667), coversScreen: true, topInset: 20, bottomInset: 0,
             cornerRadius: 0, isPhone: true)
         #expect(shapes("iPhone99,9", scale: 2, reading: homeButton).isEmpty)

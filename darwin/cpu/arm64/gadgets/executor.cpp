@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "executor.hpp"
 #if UML_AOT
+#include "cpu/arm64/aot/aot_entry_loop.hpp"
 #include "cpu/arm64/aot/aot_runtime.hpp"
-#include "cpu/arm64/memory_transfer.hpp"
 #if UML_AOT_DIAGNOSTICS
 #include "cpu/arm64/aot/aot_diagnostics.hpp"
 #endif
@@ -579,6 +579,29 @@ std::atomic<unsigned> stress_renewal_period{64};
 std::atomic<std::size_t> stress_live_spaces{};
 std::atomic<std::uint64_t> stress_closes{};
 std::atomic<std::uint64_t> stress_limbo_pushes{};
+thread_local std::size_t stress_release_locks{};
+thread_local stress::RetirementScan stress_retirement_scan{};
+thread_local unsigned stress_held_shard_locks{};
+
+class ShardMutex final {
+public:
+	void lock()
+	{
+		mutex_.lock();
+		++stress_held_shard_locks;
+	}
+
+	void unlock() noexcept
+	{
+		--stress_held_shard_locks;
+		mutex_.unlock();
+	}
+
+private:
+	std::mutex mutex_;
+};
+#else
+using ShardMutex = std::mutex;
 #endif
 
 [[nodiscard]] inline std::size_t renewal_floor() noexcept
@@ -901,34 +924,49 @@ public:
 	void release(Body *body, bool stale)
 	{
 		auto &shard = shard_of(body->guest_address);
-		const std::lock_guard guard{shard.mutex};
-		const auto number =
-			shard.links.find_number(body->guest_address);
-		auto *record =
-			number != 0 ? shard.links.record_at(number) : nullptr;
-		assert(body->holders != 0);
-		const bool last = --body->holders == 0;
-		if (record != nullptr) {
-			auto &companion = shard.links.companion_at(number);
-			if (companion.indexed() == body && (last || stale))
-				companion.set_indexed(nullptr);
+		{
+			const std::lock_guard guard{shard.mutex};
+#if UML_GADGET_SWEEP_STRESS
+			++stress_release_locks;
+#endif
+			if (!release_locked(shard, body, stale))
+				return;
 		}
-		if (!last)
-			return;
-		/* Only a body that leaves can leave a record nothing names. */
-		if (key_.owner != nullptr)
-			++departed_;
-		else
-			note_released(*body);
-		/* Nothing names it from here on; executors that loaded the
-		 * record before this may still be running it, so it waits for
-		 * them in limbo. */
-		if (record != nullptr && record->names(*body))
-			record->reset();
+		queue_released(body);
+	}
+
+	/* Only the last slot to let go can queue a body. The space's links
+	 * already leave it unreachable, but readers may still be in it. */
+	void queue_released(Body *body) noexcept
+	{
 #if UML_GADGET_SWEEP_STRESS
 		stress_limbo_pushes.fetch_add(1, std::memory_order_relaxed);
 #endif
 		limbo_.push(body);
+	}
+
+	static constexpr std::size_t shard_count = 8;
+
+	[[nodiscard]] static std::size_t body_shard(const Body &body) noexcept
+	{
+		return shard_index(body.guest_address);
+	}
+
+	template <typename Visit>
+	void release_shard(std::size_t index, Visit visit)
+	{
+		auto &shard = shards_[index];
+		std::unique_lock guard{shard.mutex, std::defer_lock};
+		visit([&](Body *body) {
+			assert(body_shard(*body) == index);
+			if (!guard.owns_lock()) {
+				guard.lock();
+#if UML_GADGET_SWEEP_STRESS
+				++stress_release_locks;
+#endif
+			}
+			return release_locked(shard, body, false);
+		});
 	}
 
 	/* Link the record for `pc` to `body`, which the caller holds and
@@ -1223,10 +1261,8 @@ public:
 #endif
 
 private:
-	static constexpr std::size_t shard_count = 8;
-
 	struct Shard final {
-		mutable std::mutex mutex;
+		mutable ShardMutex mutex;
 		/* These grow with the code the address space runs. The records
 		 * live in chunks, so each stays where translated link cells name
 		 * it, until a sweep of a private address space releases what
@@ -1238,6 +1274,34 @@ private:
 		std::vector<std::uint32_t> live_links;
 		std::vector<arm64::gadgets::IndirectLink *> live_indirect;
 	};
+
+	[[nodiscard]] bool release_locked(Shard &shard, Body *body, bool stale)
+	{
+		const auto number =
+			shard.links.find_number(body->guest_address);
+		auto *record =
+			number != 0 ? shard.links.record_at(number) : nullptr;
+		assert(body->holders != 0);
+		const bool last = --body->holders == 0;
+		if (record != nullptr) {
+			auto &companion = shard.links.companion_at(number);
+			if (companion.indexed() == body && (last || stale))
+				companion.set_indexed(nullptr);
+		}
+		if (!last)
+			return false;
+		/* Only a body that leaves can leave a record nothing names. */
+		if (key_.owner != nullptr)
+			++departed_;
+		else
+			note_released(*body);
+		/* Nothing names it from here on; executors that loaded the
+		 * record before this may still be running it, so it waits for
+		 * them in limbo. */
+		if (record != nullptr && record->names(*body))
+			record->reset();
+		return true;
+	}
 
 	[[nodiscard]] static std::size_t shard_index(std::uint64_t key) noexcept
 	{
@@ -2314,10 +2378,10 @@ private:
 	 * buys nothing. The bodies stay as they are for the executors still
 	 * running the space, which may adopt one this cache held or release the
 	 * slot of one it shares; a count of holders above the slots that hold it
-	 * only keeps the body until the space goes. A space still open is let
-	 * go of body by body: it may stay in use and have its arena renewed,
-	 * which counts the bodies released. A generation the MMU destroyed is
-	 * never entered again, so its space is let go of like a doomed one.
+	 * only keeps the body until the space goes. An open space may stay in
+	 * use and have its arena renewed, which counts the bodies released.
+	 * A generation the MMU destroyed is never entered again, so its space
+	 * is let go of like a doomed one.
 	 *
 	 * The generation's number leaves the window's order unless `tombstone`
 	 * keeps its place there (leave_gone). A number in the order that names
@@ -2337,17 +2401,7 @@ private:
 		 * retirable again. */
 		window_.reserve_id();
 		const bool doomed = tombstone || space->doomed();
-		if (owner->second.slots_complete) {
-			for (const auto index : owner->second.slots)
-				release(slot_at(index), id, doomed);
-		} else {
-			for (auto &slab : slabs_) {
-				if (!slab)
-					continue;
-				for (auto &slot : slab->slots)
-					release(slot, id, doomed);
-			}
-		}
+		release_slots(owner->second, doomed);
 		if (link_memo_)
 			for (auto &entry : *link_memo_)
 				if (entry.generation == generation)
@@ -2374,21 +2428,129 @@ private:
 			SpaceRegistry::instance().close(&space);
 	}
 
-	/* Let go of the translation in `slot` if it is one of the address space
-	 * `owner`'s: the slot is emptied and, unless the space is `doomed`
-	 * (retire()), the space is told. */
-	void release(Slot &slot, std::uint16_t owner, bool doomed)
+	/* Group the retiring slots in place so concurrent executors can hand
+	 * off each shard lock once, instead of once per released body. */
+	void release_slots(Generation &state, bool doomed)
 	{
-		if (slot.body() == nullptr || slot.owner() != owner)
+		const auto id = state.id;
+		const auto held = [id](const Slot &slot) {
+			return slot.owner() == id && slot.body() != nullptr;
+		};
+		const auto visit_slabs = [this](auto visit) {
+			for (std::size_t slab = 0; slab < slab_count; ++slab) {
+				if (!slabs_[slab])
+					continue;
+				for (std::size_t offset = 0; offset < slab_slots;
+				     ++offset) {
+#if UML_GADGET_SWEEP_STRESS
+					++stress_retirement_scan.slots;
+					if (stress_held_shard_locks != 0)
+						++stress_retirement_scan.locked_slots;
+#endif
+					visit(static_cast<std::uint32_t>(
+						slab * slab_slots + offset));
+				}
+			}
+		};
+		if (doomed) {
+			const auto vacate = [&](auto index) {
+				auto &slot = slot_at(index);
+				if (held(slot)) {
+					note_retired_slot(slot);
+					slot.vacate();
+				}
+			};
+			if (state.slots_complete)
+				for (const auto index : state.slots)
+					vacate(index);
+			else
+				visit_slabs(vacate);
 			return;
+		}
+
+		auto &slots = state.slots;
+		if (!state.slots_complete) {
+			/* Build the list before taking any shard lock. Allocation
+			 * failure leaves the slots untouched for the old walk. */
+			try {
+				std::vector<std::uint32_t> found;
+				visit_slabs([&](auto index) {
+					const auto &slot = slot_at(index);
+					if (!held(slot))
+						return;
+#if UML_GADGET_SWEEP_STRESS
+					stress_retirement_scan.shards |=
+						1U << Space::body_shard(*slot.body());
+#endif
+					found.push_back(index);
+				});
+				slots = std::move(found);
+			} catch (const std::bad_alloc &) {
+				visit_slabs([&](auto index) {
+					auto &slot = slot_at(index);
+					if (held(slot)) {
+						note_retired_slot(slot);
+						state.space->release(slot.body(), false);
+						slot.vacate();
+					}
+				});
+				return;
+			}
+		} else {
+			std::erase_if(slots, [&](auto index) {
+				return !held(slot_at(index));
+			});
+		}
+
+#if UML_GADGET_CACHE_CENSUS
+		/* Record each occupied slot once, before taking a shard lock:
+		 * departure history can allocate. */
+		std::sort(slots.begin(), slots.end());
+		slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+		for (const auto index : slots)
+			note_retired_slot(slot_at(index));
+#endif
+
+		auto first = slots.begin();
+		const auto end = slots.end();
+		for (std::size_t shard = 0; shard < Space::shard_count; ++shard) {
+			const auto last = std::partition(first, end, [&](auto index) {
+				return Space::body_shard(*slot_at(index).body()) == shard;
+			});
+			auto queued = first;
+			state.space->release_shard(shard, [&](auto release) {
+				for (auto entry = first; entry != last; ++entry) {
+					auto &slot = slot_at(*entry);
+					/* The slot list can name a slot twice. */
+					if (!held(slot))
+						continue;
+					if (release(slot.body())) {
+						/* Reuse the retired slot and list entry
+						 * to carry the body to limbo after unlock. */
+						slot.tag = 0;
+						*queued++ = *entry;
+					} else {
+						slot.vacate();
+					}
+				}
+			});
+			for (; first != queued; ++first) {
+				auto &slot = slot_at(*first);
+				auto *body = slot.body();
+				slot.vacate();
+				state.space->queue_released(body);
+			}
+			first = last;
+		}
+	}
+
+	void note_retired_slot([[maybe_unused]] const Slot &slot) noexcept
+	{
 #if UML_GADGET_CACHE_CENSUS
 		history_.depart(generation_of(slot), slot.key(),
 			body_digest(*slot.body()), body_bytes(*slot.body()),
 			census::Departure::retired);
 #endif
-		if (!doomed)
-			space_of(slot).release(slot.body(), false);
-		slot.vacate();
 	}
 
 	/* The address space a slot's translation belongs to. */
@@ -2923,32 +3085,9 @@ struct GadgetExecutor::AotState final {
 		std::unique_ptr<arm64::gadgets::BuildResult> built;
 	};
 	static constexpr std::size_t step_slots = 2048;
-	arm64::aot::Binder binder;
+	/* The series of entries one dispatch makes (cpu/arm64/aot). */
+	arm64::aot::EntryState entry;
 	std::array<StepSlot, step_slots> steps{};
-	/* The address of the last instruction the engine ran for rewritten code
-	 * and that faulted (1: none). The guest resumes at it once the fault is
-	 * handled, and the engine runs it again: a copy into fresh memory
-	 * faults once per page, and entering rewritten code at each resume costs
-	 * more than the page's copy. */
-	std::uint64_t retry_pc{1};
-	/* How many entries in a row at an address retired fewer instructions
-	 * than aot_short_entry, by address. */
-	struct ShortSlot final {
-		std::uint64_t pc{1};
-		std::uint8_t streak{};
-		std::uint8_t skipped{};
-	};
-	static constexpr std::size_t short_slots = 4096;
-	std::array<ShortSlot, short_slots> shorts{};
-	/* The learning_epoch retry_pc and shorts were learned in. */
-	std::uint64_t learning_epoch{};
-	/* The engine loop's run (begin_aot_run): its interrupt token, its
-	 * instruction budget and the instructions it counted; `polls` says
-	 * whether a spent budget may ask the host to go on (aot::Poll). */
-	::uml::cpu::InterruptToken interrupt{};
-	std::size_t run_budget{};
-	std::size_t run_retired{};
-	bool polls{};
 };
 #else
 struct GadgetExecutor::AotState final {};
@@ -3256,7 +3395,11 @@ void note_exit_histogram(GadgetCacheDiagnostics &d, Programs &programs,
 		if ((d.exits_indirect_miss & 4095) == 0)
 			d.miss_by_site_targets = programs.miss_distribution();
 	}
-	else if (executed >= 4096)
+	else if (executed + block_instruction_count >= 4096)
+		/* The chain-limit exit stops before the successor and reports only
+		 * what ran, so it sits within one block of 4096. Any other
+		 * continued exit that ends in that last block-sized interval, an
+		 * unlinked one or a linked FPCR-enable one, is counted with it. */
 		++d.exits_chain_limit;
 	else
 		++d.exits_unlinked;
@@ -3454,57 +3597,45 @@ GadgetExecutor::run_block_body(
 #endif
 
 #if UML_AOT
-/* One AOT call runs at most as many instructions as the engine chains
- * between two returns to its dispatcher, which bounds how long a vCPU goes
- * without polling for an interrupt. */
-constexpr std::uint64_t aot_entry_budget = 4096;
-/* Entering and leaving rewritten code costs about what the engine takes for
- * half this many instructions, and an instruction in rewritten code still
- * costs a fraction of an engine instruction, so an entry pays only above the
- * break-even set here (chosen from a series at 48, 96 and 192). An address
- * whose entries keep retiring fewer is left to the engine, except for one
- * entry in aot_short_again, which tells whether it has become worth
- * entering. */
-constexpr std::uint64_t aot_short_entry = 96;
-constexpr std::uint8_t aot_short_streak = 2;
-constexpr std::uint8_t aot_short_again = 64;
-
-void GadgetExecutor::make_aot_state()
-{
-	aot_ = std::make_unique<AotState>();
-	/* Rewritten code runs an optional feature's instruction natively only
-	 * where this executor's gadgets would. */
-	aot_->binder.set_host_features(
-		build_options_.host_capabilities.has(ArmFeature::sha512) ?
-			arm64::aot::host_feature_sha512 : 0);
-	/* A crossing site moves its bytes as the engine's crossing access
-	 * does. */
-	aot_->binder.set_transfer(&uml_arm64_memory_transfer);
-}
-
-void GadgetExecutor::begin_aot_run(const ::uml::cpu::InterruptToken &interrupt,
-	std::size_t instruction_budget) noexcept
-{
-	if (!aot_)
-		make_aot_state();
-	aot_->interrupt = interrupt;
-	aot_->run_budget = instruction_budget;
-	aot_->run_retired = 0;
-	/* A callback is the engine loop's to make, between its blocks. */
-	aot_->polls = interrupt.poll == nullptr;
-}
-
-void GadgetExecutor::note_aot_retired(std::size_t instructions) noexcept
-{
-	if (aot_)
-		aot_->run_retired += instructions;
-}
-
-void GadgetExecutor::end_aot_run() noexcept
-{
-	if (aot_)
-		aot_->polls = false;
-}
+/* The instructions the entry loop runs before it returns to the dispatcher:
+ * four times the engine's chaining limit (4096), counted as the budget the
+ * entries paid plus, for each entry, the unpaid run it may have started with
+ * (RUN_LIMIT, 32: an entry that lands at a word that is not a charge point
+ * pays nothing for the instructions up to the next one) and the instructions
+ * the engine stepped. The last entry may run to the end of what it was given,
+ * one unpaid run and two instructions more, so 16384 + 32 + 2 bounds how long
+ * a vCPU goes without polling, however many entries the loop makes: a call
+ * that ran any of them returns to the dispatcher, whatever it reported, and
+ * does not fall through to the engine's own block. Whatever waits for that
+ * return waits this long: interrupt and signal delivery, the quiesce of a
+ * mapping change or shootdown, and the stop token. 16418 instructions are
+ * tens of microseconds, against the milliseconds of a timer tick or an audio
+ * period. The step the loop leaves to the engine is one instruction here,
+ * inside that bound. The loop is shared with the JIT's host
+ * (aot_entry_loop.hpp), which takes its own chaining limit (4096) as its
+ * budget and whose step is a translated block of up to 64 instructions, so
+ * its bound is 4096 + 32 + 64 = 4192 (jit_executor_execution.cpp).
+ *
+ * The count an entry reports, and so `total` and what the dispatcher sums, is
+ * the budget the entry spent, exact only in the layouts that count each
+ * instruction (UML_AOT_COUNT_RETIRED). A charge point pays for the run that
+ * follows it before the run executes, so an entry that leaves early (a system
+ * call, a fault, an instruction the engine steps) reports the paid rest of
+ * the run as retired, up to RUN_LIMIT for each charge point on its path (a
+ * guest RET pays 33), and an instruction the engine then steps is counted
+ * again by the step. A landing at a word that is not a charge point pays
+ * nothing, which leaves the instructions of its run (at most RUN_LIMIT) out
+ * of the count. A call that ran an entry reports at least one, except one
+ * that ends at a stepped instruction that does not retire (a fault, an
+ * illegal instruction), which reports what it paid: 0 after an unpaid
+ * prefix. One entry of a call may report 0 after an unpaid run. A call
+ * retried after its step could not be built (the JIT's compilation of the
+ * block failed) may charge the charge point it paid before again. The
+ * count ends the dispatch slice, and nothing the guest can observe reads it,
+ * so a difference from the engine's count moves only the point at which the
+ * vCPU returns to the dispatcher. The differential test pins the number of
+ * each such path. */
+constexpr std::uint64_t aot_entry_budget = 16384;
 
 ::uml::cpu::EngineEvent GadgetExecutor::step_aot(
 	arm64::CpuState &cpu, StaticGuestMemory &memory, std::size_t &executed)
@@ -3513,21 +3644,11 @@ void GadgetExecutor::end_aot_run() noexcept
 	if (!memory.fetch(cpu.pc,
 		    std::as_writable_bytes(std::span{&instruction, 1})))
 		return fetch_fault(tlb_, memory);
-#if UML_AOT_DIAGNOSTICS
-	arm64::aot::diagnostics::note_step_word(instruction);
-#endif
 	/* A transaction (guest trap enables) and the illegal encodings are
 	 * the cold path's. */
 	if (arm64::detail::needs_floating_exception_transaction(
 		    cpu.effective_fpcr(), instruction))
 		return run_trap_enabled_instruction(cpu, memory, executed);
-	/* SVC needs no program: Builder's is the svc gadget alone, which sets
-	 * the PC after it and reports the call, which retires. */
-	if ((instruction & 0xffe0'001fU) == 0xd400'0001U) {
-		cpu.pc += sizeof(instruction);
-		executed = 1;
-		return ::uml::cpu::EngineEvent::system_call;
-	}
 	auto &slot = aot_->steps[(cpu.pc >> 2) % AotState::step_slots];
 	if (slot.pc != cpu.pc || slot.word != instruction ||
 	    slot.built == nullptr) {
@@ -3546,11 +3667,8 @@ void GadgetExecutor::end_aot_run() noexcept
 	const auto &program = slot.built->program;
 	cpu.gadget_indirect_miss = nullptr;
 	cpu.gadget_target_tier = nullptr;
-	/* The guest's floating-point environment stays loaded, as between the
-	 * engine's own blocks: rewritten code ran with it, and the next entry
-	 * or block runs with it too. */
-	const auto event = arm64::gadgets::execute_preserving_native_fp_environment(
-		program, cpu, tlb_, executed);
+	arm64::gadgets::restore_native_fp_environment(cpu);
+	const auto event = arm64::gadgets::execute(program, cpu, tlb_, executed);
 	correct_terminal_instruction_count(program, event, cpu.pc, executed);
 	cpu.gadget_indirect_miss = nullptr;
 	/* A one-instruction fallthrough ends in Builder's synthetic interrupt
@@ -3565,202 +3683,40 @@ std::optional<::uml::cpu::EngineEvent> GadgetExecutor::run_aot(
 	std::size_t &executed)
 {
 	if (!aot_)
-		make_aot_state();
-	if (aot_->learning_epoch != arm64::aot::learning_epoch()) {
-		aot_->learning_epoch = arm64::aot::learning_epoch();
-		aot_->retry_pc = 1;
-		aot_->shorts.fill(AotState::ShortSlot{});
-	}
-#if UML_AOT_DIAGNOSTICS
-	namespace diag = arm64::aot::diagnostics;
-	auto give_up = diag::EngineReason::no_progress;
-	unsigned finds = 0, entries = 0;
-#endif
-	if (cpu.pc == aot_->retry_pc) {
-#if UML_AOT_DIAGNOSTICS
-		diag::note_engine_dispatch(aot_->binder, generation, cpu.pc,
-			diag::EngineReason::retry);
-		diag::note_dispatch(0, 0);
-#endif
-		return std::nullopt;
-	}
-	aot_->retry_pc = 1;
-	/* The sequences are the ones run_block read: the lookups below
-	 * validate against them, the engine's ISB compares with them
-	 * (cpu.code_sequence_seen) and the loop leaves when either has moved
-	 * since, so a change published after that read cannot go unseen. */
-	arm64::aot::note_run_start();
-	std::size_t total = 0;
-	const auto first = cpu.pc;
-	/* What a spent budget asks about before it leaves: everything this
-	 * loop and the engine's own loop would stop for (aot::Poll). */
-	arm64::aot::Poll poll_state{};
-	if (aot_->polls)
-		poll_state = {aot_->interrupt, execution_context_, code_changes,
-			mapping_changes, renewal_stuck_ ? nullptr : renew_, 0};
-	for (;;) {
-		/* An open exclusive monitor (the JIT records it in
-		 * exclusive_size, the gadget engine in exclusive_key) is the
-		 * engine's to complete. The rewritten code ignores the top
-		 * address byte, as every Android process runs with, and keeps SP
-		 * 16-byte aligned, which the engine checks for every SP-based
-		 * access; a guest that has neither is the engine's alone. */
-		if (cpu.exclusive_size != 0U || cpu.exclusive_key != 0U) {
-			arm64::aot::note_refusal(
-				arm64::aot::Refusal::exclusive_monitor);
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::EngineReason::exclusive_monitor;
-#endif
-			break;
+		aot_ = std::make_unique<AotState>();
+	/* What the series of entries (cpu/arm64/aot) asks of this executor. */
+	struct Host final {
+		GadgetExecutor &executor;
+		[[nodiscard]] static constexpr std::uint64_t entry_budget() noexcept
+		{
+			return aot_entry_budget;
 		}
-		if (!cpu.tbi_enabled) {
-			arm64::aot::note_refusal(arm64::aot::Refusal::tbi_disabled);
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::EngineReason::tbi_disabled;
-#endif
-			break;
+		[[nodiscard]] void *execution_context() const noexcept
+		{
+			return executor.execution_context_;
 		}
-		if ((cpu.sp & 0xfU) != 0U) {
-			arm64::aot::note_refusal(arm64::aot::Refusal::sp_misaligned);
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::EngineReason::sp_misaligned;
-#endif
-			break;
+		[[nodiscard]] bool single_step() const noexcept
+		{
+			return executor.single_step_;
 		}
-		/* FPCR.FIZ, AH and NEP change what an FP instruction computes
-		 * beyond what the host does under the same rounding mode,
-		 * flush-to-zero and default-NaN bits; the engine's twin gadgets
-		 * cover them, rewritten code does not. A state the runtime has
-		 * not loaded yet keeps its FPCR aside. */
-		if ((cpu.effective_fpcr() & arm64::fpcr_afp_controls) != 0U) {
-			arm64::aot::note_refusal(arm64::aot::Refusal::fp_environment);
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::EngineReason::fp_environment;
-#endif
-			break;
+		[[nodiscard]] std::optional<arm64::aot::EnterResult> enter(
+			arm64::CpuState &cpu, const arm64::aot::Hit &hit,
+			std::uint64_t budget, const arm64::aot::CrossTable &cross) const
+		{
+			return arm64::aot::enter(cpu, executor.tlb_, hit, budget, cross);
 		}
-		auto &shorty = aot_->shorts[(cpu.pc >> 2) % AotState::short_slots];
-		if (shorty.pc == cpu.pc && shorty.streak >= aot_short_streak &&
-		    ++shorty.skipped % aot_short_again != 0U) {
-			arm64::aot::note_refusal(arm64::aot::Refusal::short_entry);
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::EngineReason::short_entry;
-#endif
-			break;
+		/* The engine runs the one instruction the rewritten code left
+		 * to it, and the series goes on after an ordinary one. */
+		[[nodiscard]] arm64::aot::StepResult step(arm64::CpuState &cpu,
+			StaticGuestMemory &memory, std::size_t &stepped) const
+		{
+			const auto event = executor.step_aot(cpu, memory, stepped);
+			return {event, event == ::uml::cpu::EngineEvent::continued};
 		}
-#if UML_AOT_DIAGNOSTICS
-		++finds;
-#endif
-		const auto hit = aot_->binder.find(memory, execution_context_,
-			generation, code_changes, cpu.pc);
-#if UML_AOT_DIAGNOSTICS
-		diag::note_after_exit(hit.native != nullptr);
-#endif
-		if (hit.native == nullptr) {
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::find_reason();
-#endif
-			break;
-		}
-#if UML_AOT_DIAGNOSTICS
-		++entries;
-#endif
-		const auto start = cpu.pc;
-		/* Rewritten code reads and writes the vector registers in place. */
-		cpu.access_fp_state();
-		cpu.gadget_indirect_miss = nullptr;
-		const auto counted = aot_->run_retired + total;
-		poll_state.allowance = aot_->run_budget > counted ?
-			aot_->run_budget - counted : 0;
-		const auto &table = aot_->binder.cross(generation, code_changes,
-			aot_->polls ? &poll_state : nullptr);
-		const auto result = arm64::aot::enter(cpu, tlb_, hit,
-			aot_entry_budget - total, table);
-#if UML_AOT_DIAGNOSTICS
-		diag::note_exit(table, cpu, result.reason, memory, generation);
-#endif
-		total += static_cast<std::size_t>(result.retired);
-		if (shorty.pc != start) {
-			shorty.pc = start;
-			shorty.streak = 0;
-			shorty.skipped = 0;
-		}
-		if (result.retired < aot_short_entry &&
-		    result.reason != arm64::aot::Reason::step) {
-			if (shorty.streak < 255U)
-				++shorty.streak;
-		} else {
-			shorty.streak = 0;
-		}
-		if (result.reason == arm64::aot::Reason::step) {
-			/* The engine runs the one instruction the rewritten code
-			 * left to it: it needs the guest's floating-point
-			 * environment the way a stepped instruction does, and
-			 * reports faults and system calls as any block does. */
-			std::size_t stepped = 0;
-			const auto began = arm64::aot::step_begin();
-			const auto event = step_aot(cpu, memory, stepped);
-			arm64::aot::step_end(began);
-			total += stepped;
-			if (event != ::uml::cpu::EngineEvent::continued) {
-				if (event == ::uml::cpu::EngineEvent::memory_fault)
-					aot_->retry_pc = cpu.pc;
-				executed = total;
-#if UML_AOT_DIAGNOSTICS
-				diag::note_dispatch(finds, entries);
-#endif
-				return event;
-			}
-			/* An IC IVAU at an address the address space maps nothing at
-			 * faults like a load, and the entry loop reports it at the
-			 * instruction (the one before the PC) from the note the
-			 * helper left. No instruction may run after it, or the loop
-			 * would report the fault at whatever instruction the run
-			 * stopped after. The kernel maps the page and the
-			 * instruction runs again, in the engine. */
-			if (arm64::has_unmapped_code_synchronization()) [[unlikely]] {
-				aot_->retry_pc = cpu.pc - sizeof(std::uint32_t);
-				executed = total;
-#if UML_AOT_DIAGNOSTICS
-				diag::note_dispatch(finds, entries);
-#endif
-				return ::uml::cpu::EngineEvent::continued;
-			}
-		} else if (cpu.pc == start && result.retired == 0) {
-#if UML_AOT_DIAGNOSTICS
-			give_up = diag::EngineReason::no_progress;
-#endif
-			break;
-		}
-		/* What run_block checks on entry is rechecked here before the
-		 * next entry; any change returns to it. */
-		const auto now = darwin_uml_static_vm_execution_context_sequences(
-			execution_context_);
-		if (total >= aot_entry_budget || single_step_ ||
-		    now.execution_interrupt != 0U ||
-		    now.code_changes != code_changes ||
-		    now.mapping_changes != mapping_changes ||
-		    cpu.svcr != 0U ||
-		    (cpu.effective_fpcr() &
-		     arm64::detail::fpcr_exception_enable_mask) != 0U)
-			break;
-	}
-	if (total == 0) {
-		if (cpu.pc == first) {
-#if UML_AOT_DIAGNOSTICS
-			diag::note_engine_dispatch(aot_->binder, generation, first,
-				give_up);
-			diag::note_dispatch(finds, entries);
-#endif
-			return std::nullopt;
-		}
-		total = 1;
-	}
-	executed = total;
-#if UML_AOT_DIAGNOSTICS
-	diag::note_dispatch(finds, entries);
-#endif
-	return ::uml::cpu::EngineEvent::continued;
+	};
+	Host host{*this};
+	return arm64::aot::EntryLoop<Host>::run(host, aot_->entry, cpu, memory,
+		generation, code_changes, mapping_changes, executed);
 }
 #endif
 
@@ -4282,6 +4238,16 @@ std::uint64_t closes() noexcept
 std::uint64_t limbo_pushes() noexcept
 {
 	return stress_limbo_pushes.load(std::memory_order_relaxed);
+}
+
+std::size_t release_locks() noexcept
+{
+	return stress_release_locks;
+}
+
+RetirementScan take_retirement_scan() noexcept
+{
+	return std::exchange(stress_retirement_scan, {});
 }
 
 void set_renewal_period(unsigned stores) noexcept

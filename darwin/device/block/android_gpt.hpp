@@ -11,7 +11,8 @@
 #include <string_view>
 #include <vector>
 
-/* The GUID partition table of the Android system disk. The host checks the
+/* The GUID partition table of the Android system disk, and the builder the
+ * disks the host makes share (sparse_gpt_disk.hpp). The host checks the system
  * disk's table byte for byte against the table its layout implies. The layout
  * is the release's partition-layout.json (android_layout.hpp). */
 namespace uml::android {
@@ -74,6 +75,8 @@ GptImage buildGpt(std::uint64_t diskBytes, std::uint32_t entryCount,
 class File final {
 public:
 	explicit File(const std::filesystem::path &path);
+	/* Duplicates a descriptor of a regular file, retaining its identity. */
+	explicit File(int descriptor);
 	/* The regular file `name` in the open directory `directory`, opened
 	 * without following a link at `name`; its size and type are read from
 	 * the opened descriptor. */
@@ -94,6 +97,10 @@ private:
  * exactly the metadata of `expected` and has its size. */
 void verifyGpt(const File &disk, const GptImage &expected,
 	       std::string_view label);
+
+/* Writes the metadata of `image` to the descriptor of a file already extended
+ * to image.diskBytes. */
+void writeGpt(int descriptor, const GptImage &image);
 
 /* pwrite of the whole payload; throws std::system_error. */
 void writeAll(int descriptor, std::uint64_t offset,

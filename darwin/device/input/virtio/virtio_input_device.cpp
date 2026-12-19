@@ -10,7 +10,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -174,6 +173,14 @@ void EventQueue::queueSwitchLocked() noexcept
     queueLocked(report);
 }
 
+void EventQueue::queueInitialLocked() noexcept
+{
+    queueSwitchLocked();
+    if (pluggable_ || resetReport_.empty())
+        return;
+    queueLocked(resetReport_);
+}
+
 bool EventQueue::holdLocked(
     std::span<const protocol::InputEvent> events) noexcept
 {
@@ -271,7 +278,23 @@ void EventQueue::setSwitch(Switch state) noexcept
         events_.clear();
         guestHolds_.reset();
         dropped_ = false;
-        queueSwitchLocked();
+        queueInitialLocked();
+    }
+    wake();
+}
+
+void EventQueue::setResetReport(
+    std::span<const protocol::InputEvent> report) noexcept
+{
+    if (pluggable_)
+        return;
+    {
+        std::lock_guard lock(mutex_);
+        resetReport_.assign(report.begin(), report.end());
+        events_.clear();
+        guestHolds_.reset();
+        dropped_ = false;
+        queueInitialLocked();
     }
     wake();
 }
@@ -444,6 +467,10 @@ void EventQueue::guestStatus(const protocol::InputEvent& event) noexcept
         std::lock_guard lock(mutex_);
         if (!pluggable_)
             return;
+        /* A configuration read carries no generation, so a notice that
+         * answers one plug can arrive after a later plug and be taken for
+         * its answer; that is harmless, because the driver answers the later
+         * change in turn. */
         if (connected_) {
             if (registered_ != on)
                 forgetGuestLocked();
@@ -507,7 +534,7 @@ void EventQueue::reset() noexcept
     reportedHoldOverflow_ = false;
     probed_ = !pluggable_;
     registered_ = !pluggable_;
-    queueSwitchLocked();
+    queueInitialLocked();
 }
 
 void EventQueue::clear() noexcept
@@ -614,6 +641,17 @@ void VirtioInputDevice::reset() noexcept
     events_->reset();
 }
 
+void VirtioInputDevice::ringEnabledAgain(std::uint32_t queueIndex) noexcept
+{
+    /* A suspended guest reads nothing, and its input device keeps the keys it
+     * held. What the host sent meanwhile would replay as a stroke the user
+     * finished long ago, and a stroke the guest holds would never end: the
+     * stylus forgets the queue and leads with its neutral report, as after a
+     * reset. The other devices' reports are not state a replay can harm. */
+    if (kind_ == DeviceKind::stylus && queueIndex == protocol::eventQueue)
+        events_->reset();
+}
+
 int VirtioInputDevice::eventDescriptor() const noexcept
 {
     return events_->descriptor();
@@ -641,18 +679,28 @@ void VirtioInputDevice::clearConfigChange() noexcept
 
 namespace {
 
+/* The range of an absolute axis. The wire carries the limits as 32-bit words
+ * that the guest's input core reads as signed, so a negative minimum is its
+ * two's complement. */
 void setRange(
     protocol::InputConfig& config,
-    std::uint32_t maximum)
+    std::int32_t minimum,
+    std::int32_t maximum,
+    std::uint32_t resolution = 0)
 {
     const protocol::InputAbsoluteInfo info {
-        .minimum = 0,
-        .maximum = maximum,
+        .minimum = static_cast<std::uint32_t>(minimum),
+        .maximum = static_cast<std::uint32_t>(maximum),
         .fuzz = 0,
         .flat = 0,
-        .resolution = 0,
+        .resolution = resolution,
     };
     copyValue(config, info);
+}
+
+void setRange(protocol::InputConfig& config, std::uint32_t maximum)
+{
+    setRange(config, 0, static_cast<std::int32_t>(maximum));
 }
 
 void touchscreenEventBits(
@@ -669,6 +717,54 @@ void touchscreenEventBits(
         setBit(config.value.bitmap, protocol::absoluteMtPositionY);
         setBit(config.value.bitmap, protocol::absoluteMtToolType);
         setBit(config.value.bitmap, protocol::absoluteMtTrackingId);
+    }
+}
+
+/* A tablet that reports a pen or an eraser in range, touching or not, and the
+ * barrel button, with its position, pressure, tilt and hover distance. */
+void stylusEventBits(protocol::InputConfig& config, std::uint8_t subselect)
+{
+    if (subselect == protocol::eventKey) {
+        setBit(config.value.bitmap, protocol::buttonToolPen);
+        setBit(config.value.bitmap, protocol::buttonToolRubber);
+        setBit(config.value.bitmap, protocol::buttonTouch);
+        setBit(config.value.bitmap, protocol::buttonStylus);
+    } else if (subselect == protocol::eventAbsolute) {
+        setBit(config.value.bitmap, protocol::absoluteX);
+        setBit(config.value.bitmap, protocol::absoluteY);
+        setBit(config.value.bitmap, protocol::absolutePressure);
+        setBit(config.value.bitmap, protocol::absoluteTiltX);
+        setBit(config.value.bitmap, protocol::absoluteTiltY);
+        setBit(config.value.bitmap, protocol::absoluteDistance);
+    }
+}
+
+void stylusAbsoluteInfo(
+    protocol::InputConfig& config,
+    std::uint8_t subselect)
+{
+    switch (subselect) {
+    case protocol::absoluteX:
+    case protocol::absoluteY:
+        setRange(
+            config, 0,
+            static_cast<std::int32_t>(protocol::touchscreenAbsoluteMaximum),
+            protocol::stylusPositionResolution);
+        break;
+    case protocol::absolutePressure:
+        setRange(config, 0, protocol::stylusPressureMaximum);
+        break;
+    case protocol::absoluteDistance:
+        setRange(config, 0, protocol::stylusDistanceMaximum);
+        break;
+    case protocol::absoluteTiltX:
+    case protocol::absoluteTiltY:
+        setRange(
+            config, -protocol::stylusTiltMaximum,
+            protocol::stylusTiltMaximum, protocol::stylusTiltResolution);
+        break;
+    default:
+        break;
     }
 }
 
@@ -749,59 +845,6 @@ void pointerEventBits(protocol::InputConfig& config, std::uint8_t subselect)
     }
 }
 
-/* A tablet's pen, direct on the display: the tool, the contact and the two
- * barrel buttons, the position on the touchscreen's range, the pressure, the
- * hover distance and the tilt. */
-void stylusEventBits(protocol::InputConfig& config, std::uint8_t subselect)
-{
-    if (subselect == protocol::eventKey) {
-        setBit(config.value.bitmap, protocol::buttonToolPen);
-        setBit(config.value.bitmap, protocol::buttonTouch);
-        setBit(config.value.bitmap, protocol::buttonStylus);
-        setBit(config.value.bitmap, protocol::buttonStylus2);
-    } else if (subselect == protocol::eventAbsolute) {
-        setBit(config.value.bitmap, protocol::absoluteX);
-        setBit(config.value.bitmap, protocol::absoluteY);
-        setBit(config.value.bitmap, protocol::absolutePressure);
-        setBit(config.value.bitmap, protocol::absoluteDistance);
-        setBit(config.value.bitmap, protocol::absoluteTiltX);
-        setBit(config.value.bitmap, protocol::absoluteTiltY);
-    }
-}
-
-/* The stylus's axis `axis`, if it has one. The tilt's minimum is negative,
- * which the configuration carries as its 32-bit two's complement. */
-std::optional<protocol::InputAbsoluteInfo> stylusAxis(std::uint8_t axis)
-{
-    const auto range = [](std::int32_t minimum, std::uint32_t maximum,
-                           std::uint32_t resolution = 0) {
-        return protocol::InputAbsoluteInfo {
-            .minimum = static_cast<std::uint32_t>(minimum),
-            .maximum = maximum,
-            .fuzz = 0,
-            .flat = 0,
-            .resolution = resolution,
-        };
-    };
-    switch (axis) {
-    case protocol::absoluteX:
-    case protocol::absoluteY:
-        return range(0, protocol::touchscreenAbsoluteMaximum);
-    case protocol::absolutePressure:
-        return range(0, protocol::stylusPressureMaximum);
-    case protocol::absoluteDistance:
-        return range(0, protocol::stylusDistanceMaximum);
-    case protocol::absoluteTiltX:
-    case protocol::absoluteTiltY:
-        return range(
-            -protocol::stylusTiltMaximum,
-            static_cast<std::uint32_t>(protocol::stylusTiltMaximum),
-            protocol::stylusTiltResolution);
-    default:
-        return std::nullopt;
-    }
-}
-
 } // namespace
 
 protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
@@ -834,9 +877,9 @@ protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
         break;
     }
     case protocol::configPropertyBits:
-        if (plugged && subselect_ == 0 &&
-            (kind_ == DeviceKind::touchscreen ||
-             kind_ == DeviceKind::stylus)) {
+        if (plugged &&
+            (kind_ == DeviceKind::touchscreen || kind_ == DeviceKind::stylus) &&
+            subselect_ == 0) {
             setBit(config.value.bitmap, protocol::propertyDirect);
             config.size = bitmapSize(config.value.bitmap);
         }
@@ -869,7 +912,9 @@ protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
     case protocol::configAbsoluteInfo:
         if (!plugged)
             break;
-        if (kind_ == DeviceKind::touchscreen &&
+        if (kind_ == DeviceKind::stylus) {
+            stylusAbsoluteInfo(config, subselect_);
+        } else if (kind_ == DeviceKind::touchscreen &&
             (subselect_ == protocol::absoluteX ||
              subselect_ == protocol::absoluteY ||
              subselect_ == protocol::absoluteMtPositionX ||
@@ -900,9 +945,6 @@ protocol::InputConfig VirtioInputDevice::selectedConfiguration() const
                     static_cast<std::uint32_t>(
                         protocol::touchscreenTrackingIdMaximum) :
                     protocol::pointerAbsoluteMaximum);
-        } else if (kind_ == DeviceKind::stylus) {
-            if (const auto info = stylusAxis(subselect_))
-                copyValue(config, *info);
         }
         break;
     default:

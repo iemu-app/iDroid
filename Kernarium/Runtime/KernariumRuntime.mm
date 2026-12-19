@@ -9,9 +9,15 @@
 #endif
 #include "KernariumConsoleInput.hpp"
 #include "KernariumConsoleOutput.hpp"
+#include "KernariumDisplayEdges.hpp"
+#include "KernariumEngine.hpp"
 #include "KernariumGpuHold.hpp"
 #include "KernariumGuestTimeZone.hpp"
 #include "KernariumHostFeatures.hpp"
+#include "KernariumImageBoot.hpp"
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+#include "KernariumImageJitReservation.hpp"
+#endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
 #include "KernariumIdentity.hpp"
 #endif
@@ -22,18 +28,23 @@
 #include "KernariumRestartLoop.hpp"
 #include "KernariumSettle.hpp"
 #include "KernariumStatistics.hpp"
+#include "KernariumStylus.hpp"
+#include "KernariumVcpuQos.hpp"
+#include "guest_end.hpp"
 #if KERNARIUM_AUTOMATION_HARNESS
 #include "KernariumHarness.hpp"
-#endif
-#if KERNARIUM_AUTOMATION_JOB_AT_START
-#include "KernariumAutomationJob.hpp"
 #endif
 #if KERNARIUM_AUTOMATION_ADB_AUTH
 #include "KernariumAdbAuthorization.hpp"
 #endif
+#if KERNARIUM_SIMULATOR_AUDIO_OUTPUT
+#include "KernariumAudioOutput.hpp"
+#endif
 
+#include "audio/audio_background.hpp"
 #include "audio/in_process_service.hpp"
 #include "audio/microphone_switch.hpp"
+#include "platform/background_figures.hpp"
 #include "platform/host_environment.hpp"
 #include "platform/microphone_authorization.hpp"
 #include "video/in_process_service.hpp"
@@ -70,11 +81,17 @@
 #include "input/virtio/touchscreen.hpp"
 #include "block/android_boot.hpp"
 #include "block/boot_initramfs.hpp"
+#include "block/image_data_disk.hpp"
 #include "block/ubd_path.hpp"
 #include "gpu_budget_plan.hpp"
 #include "options.hpp"
+#include "start_descriptors.hpp"
 #include "start_refusal.hpp"
 #include "runtime/execution_engine.hpp"
+#if DARWIN_UML_X86_64_USERSPACE_ONLY
+#include "runtime/context.hpp"
+#endif
+#include "runtime/guest_hold_participant.hpp"
 #include "runtime/guest_memory_budget.hpp"
 #include "runtime/memory_pressure_response.hpp"
 #include "runtime/session_record.hpp"
@@ -208,6 +225,9 @@ std::mutex activeInputMutex;
 uml::input::virtio::InProcessInputService* activeTouchscreen;
 uml::input::virtio::Touchscreen touchscreenContacts;
 uml::input::virtio::InProcessInputService* activeKeyboard;
+/* The guest's stylus, for a run whose request asked for it (null otherwise).
+ * Its encoder keeps no state. */
+uml::input::virtio::InProcessInputService* activeStylus;
 /* The way into the running guest's vsock device. Callers copy the pointer and
  * open their stream without the mutex, which an open can hold for seconds. */
 std::mutex activeVsockMutex;
@@ -251,6 +271,14 @@ kernarium::console::InputRegistry& consoleInputs =
  * run loop reads between boots: a stop, a quiesce, the GPU hold. Process
  * lifetime, like the callers that reach it. */
 kernarium::restart::Lifecycle& lifecycle = *new kernarium::restart::Lifecycle;
+/* The raise of the vCPU carriers' quality of service the application last
+ * asked for, and the overrides that carry it out. Process lifetime, like the
+ * callers that reach it; a guest's end and a restart end the overrides, whose
+ * threads are gone. */
+kernarium::vcpu::QosRaise& vcpuQosRaise = *new kernarium::vcpu::QosRaise;
+/* The run holds a callback that closes the raise when the guest reports its
+ * shutdown (`VcpuQosForRun`); a boot opens the raise only while it does. */
+std::atomic_bool vcpuQosGuestEndHooked;
 /* The GPU hold the application last asked for (the lifecycle knows whether it
  * is asked for), applied to the guest's GPU service while a guest runs. A hold
  * asked for before the guest's GPU exists takes effect when it does. */
@@ -299,7 +327,7 @@ void wakeGuestForLocation()
         return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         {
-            std::lock_guard lifecycle(emulatorLifecycleMutex);
+            std::lock_guard hold(emulatorLifecycleMutex);
             if (activeEmulator != nullptr)
                 uml_emulator_wake(activeEmulator);
         }
@@ -317,21 +345,14 @@ void callInputStatus(int status, bool on)
 [[nodiscard]] int registrationStatus(
     uml::input::virtio::RegistrationSummary::Group group) noexcept
 {
-    using Group = uml::input::virtio::RegistrationSummary::Group;
-    switch (group) {
-    case Group::keyboard:
-        return KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED;
-    case Group::pointer:
-        return KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED;
-    case Group::stylus:
-        return KERNARIUM_RUNTIME_INPUT_STATUS_STYLUS_REGISTERED;
-    }
-    return KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED;
+    return group == uml::input::virtio::RegistrationSummary::Group::keyboard ?
+        KERNARIUM_RUNTIME_INPUT_STATUS_KEYBOARD_REGISTERED :
+        KERNARIUM_RUNTIME_INPUT_STATUS_POINTER_REGISTERED;
 }
 
 /* Android's lock lights and the pointer capture, and whether the guest has
- * registered its keyboard, its pointer and its stylus, from the guest's side of
- * the hardware input. */
+ * registered its keyboard and its pointer, from the guest's side of the
+ * hardware keyboard and mouse. */
 void publishInputStatus(uml::input::virtio::HardwareStatus status, bool on)
 {
     using uml::input::virtio::HardwareStatus;
@@ -351,8 +372,7 @@ void publishInputStatus(uml::input::virtio::HardwareStatus status, bool on)
         break;
     case HardwareStatus::keyboardRegistered:
     case HardwareStatus::mouseRegistered:
-    case HardwareStatus::pointerRegistered:
-    case HardwareStatus::stylusRegistered: {
+    case HardwareStatus::pointerRegistered: {
         std::lock_guard lock(inputStatusCallbackMutex);
         if (const auto edge = inputRegistrations.update(status, on))
             callInputStatus(registrationStatus(edge->group), edge->on);
@@ -385,7 +405,7 @@ void wakeGuestForHardwareInput()
             false, true, std::chrono::steady_clock::now()))
         return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        std::lock_guard lifecycle(emulatorLifecycleMutex);
+        std::lock_guard hold(emulatorLifecycleMutex);
         if (activeEmulator != nullptr)
             uml_emulator_wake(activeEmulator);
     });
@@ -432,6 +452,54 @@ const std::shared_ptr<uml::audio::MicrophoneSwitch>& microphoneSwitch()
     return instance;
 }
 
+/* The sound's mode and its activity channel live as long as the process too,
+ * so a setting made between two boots, or before the first, reaches the device
+ * of any boot. The output follows the mode from its first period. The hub is
+ * also what the library's hold on a quiesced guest asks, through the one slot
+ * the runtime has for it: the library's threads are stopped only at a moment
+ * when the output holds no claim on the audio session. */
+const std::shared_ptr<uml::audio::AudioBackground>& audioBackground()
+{
+    static const auto& instance = *[] {
+        auto* const hub = new std::shared_ptr<uml::audio::AudioBackground>(
+            std::make_shared<uml::audio::AudioBackground>());
+        static const uml::runtime::GuestHoldParticipant participant {
+            .context = hub->get(),
+            .begin = [](void* context) noexcept {
+                return static_cast<uml::audio::AudioBackground*>(context)->beginHold();
+            },
+            .settled = [](void* context) noexcept {
+                return static_cast<const uml::audio::AudioBackground*>(context)->holdSettled();
+            },
+            .end = [](void* context) noexcept {
+                static_cast<uml::audio::AudioBackground*>(context)->endHold();
+            },
+        };
+        uml::runtime::set_guest_hold_participant(&participant);
+        return hub;
+    }();
+    return instance;
+}
+
+static_assert(
+    KERNARIUM_RUNTIME_AUDIO_EVENT_STARTED ==
+        static_cast<int>(uml::audio::ActivityEvent::started) &&
+    KERNARIUM_RUNTIME_AUDIO_EVENT_STOPPED ==
+        static_cast<int>(uml::audio::ActivityEvent::stopped) &&
+    KERNARIUM_RUNTIME_AUDIO_EVENT_RELEASED ==
+        static_cast<int>(uml::audio::ActivityEvent::released) &&
+    KERNARIUM_RUNTIME_AUDIO_EVENT_SILENT ==
+        static_cast<int>(uml::audio::ActivityEvent::silent) &&
+    KERNARIUM_RUNTIME_AUDIO_EVENT_SOUND ==
+        static_cast<int>(uml::audio::ActivityEvent::sound));
+static_assert(
+    KERNARIUM_RUNTIME_AUDIO_BACKGROUND_FRONT ==
+        static_cast<int>(uml::audio::BackgroundMode::front) &&
+    KERNARIUM_RUNTIME_AUDIO_BACKGROUND_PAUSED ==
+        static_cast<int>(uml::audio::BackgroundMode::paused) &&
+    KERNARIUM_RUNTIME_AUDIO_BACKGROUND_MEDIA ==
+        static_cast<int>(uml::audio::BackgroundMode::media));
+
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
 /* The application's way to the camera: the one receiver of the camera state
  * and the rotation it states. They live as long as the process, so a device of
@@ -453,6 +521,16 @@ kernarium::camera::ModeControl& cameraModeControl()
 kernarium::camera::Rotation& cameraRotation()
 {
     static auto& instance = *new kernarium::camera::Rotation;
+    return instance;
+}
+
+/* The shape of the screen's edges the run's boots are told: the run's request
+ * states the first boot's, and the application replaces what the restarts carry
+ * (runtimeSetAndroidDisplayEdges). Like the camera's, it lives as long as the
+ * process, so a call that arrives between two boots reaches it. */
+kernarium::displayedges::NextBoot& androidDisplayEdges()
+{
+    static auto& instance = *new kernarium::displayedges::NextBoot;
     return instance;
 }
 
@@ -599,14 +677,30 @@ struct PublishedNetwork final {
 };
 PublishedNetwork publishedNetwork;
 
+class NetworkRead final {
+public:
+    NetworkRead() noexcept
+    {
+        publishedNetwork.readers.fetch_add(1, std::memory_order_seq_cst);
+        context = publishedNetwork.context.load(std::memory_order_seq_cst);
+    }
+
+    ~NetworkRead()
+    {
+        publishedNetwork.readers.fetch_sub(1, std::memory_order_release);
+    }
+
+    NetworkRead(const NetworkRead&) = delete;
+    NetworkRead& operator=(const NetworkRead&) = delete;
+    void* context {};
+};
+
 bool readPublishedNetwork(uml::runtime::SessionNetworkCounts& counts) noexcept
 {
-    publishedNetwork.readers.fetch_add(1, std::memory_order_seq_cst);
+    const NetworkRead network;
     uml_slirp_net_counters read {};
-    void* context = publishedNetwork.context.load(std::memory_order_seq_cst);
-    const bool ok = context != nullptr &&
-        uml_slirp_net_read_counters(context, &read) == 0;
-    publishedNetwork.readers.fetch_sub(1, std::memory_order_release);
+    const bool ok = network.context != nullptr &&
+        uml_slirp_net_read_counters(network.context, &read) == 0;
     if (!ok)
         return false;
     counts = {
@@ -692,6 +786,9 @@ std::uint64_t wiredBytes() noexcept
     vm_address_t address = 0;
     natural_t depth = 0;
     for (;;) {
+        /* A region that merged with the one before it since the last lookup
+         * starts behind the cursor, and its first part is counted already. */
+        const vm_address_t cursor = address;
         vm_size_t size = 0;
         vm_region_submap_info_data_64_t information {};
         mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
@@ -707,9 +804,13 @@ std::uint64_t wiredBytes() noexcept
             ++depth;
             continue;
         }
-        if (information.user_wired_count != 0)
-            wired += static_cast<std::uint64_t>(information.pages_resident) *
-                vm_page_size;
+        if (information.user_wired_count != 0) {
+            const std::uint64_t repeated =
+                address < cursor ? (cursor - address) / vm_page_size : 0;
+            wired += (information.pages_resident > repeated
+                    ? information.pages_resident - repeated
+                    : 0) * vm_page_size;
+        }
         address += size;
     }
     return wired;
@@ -950,16 +1051,60 @@ public:
         const ActiveEmulatorRegistration&) = delete;
 };
 
+/* Closes the raise of the carriers' quality of service before they can be
+ * retired, on every path a guest ends by, and ends what the application held
+ * on them when the run ends.
+ *
+ * A guest that powers off, halts or restarts says so (`darwin_uml_guest_shutdown`)
+ * before it shuts any driver down, and the carriers are joined well after that,
+ * at the end of the kernel's `main`: the callback below runs between the two.
+ * The application's stop (`runtimeRequestStop`) closes the raise itself before
+ * it asks the guest to stop. A kernel that panics ends the process, and one that
+ * ends with no report and no stop request has no hook before its carriers go
+ * (nothing is raised for a boot that never ran, and the end below ends the
+ * rest): a hook there is the kernel's to add. If the registry has no free slot
+ * the raise stays closed for the run. Each boot opens it again
+ * (`RestartableGuest::startBoot`) before it has a carrier. */
+class VcpuQosForRun final {
+public:
+    VcpuQosForRun()
+    {
+        try {
+            registration_.emplace(&kernarium::vcpu::closeAtGuestEnd, &vcpuQosRaise);
+            vcpuQosGuestEndHooked.store(true, std::memory_order_release);
+        } catch (...) {
+            vcpuQosGuestEndHooked.store(false, std::memory_order_release);
+            (void)vcpuQosRaise.close();
+            std::fputs("Kernarium: no guest-end hook for the vCPU priority raise; it stays off\n", stderr);
+        }
+    }
+    VcpuQosForRun(const VcpuQosForRun&) = delete;
+    VcpuQosForRun& operator=(const VcpuQosForRun&) = delete;
+    ~VcpuQosForRun()
+    {
+        /* Unregistering waits for a callback that is running. */
+        registration_.reset();
+        vcpuQosGuestEndHooked.store(false, std::memory_order_release);
+        (void)vcpuQosRaise.close();
+        kernarium::vcpu::endBackgroundPolicy(vcpuQosRaise);
+    }
+
+private:
+    std::optional<uml::device::GuestEndRegistration> registration_;
+};
+
 class ActiveInputRegistration final {
 public:
     ActiveInputRegistration(
         uml::input::virtio::InProcessInputService& touchscreen,
-        uml::input::virtio::InProcessInputService& keyboard)
+        uml::input::virtio::InProcessInputService& keyboard,
+        uml::input::virtio::InProcessInputService* stylus)
     {
         std::lock_guard lock(activeInputMutex);
         touchscreenContacts = {};
         activeTouchscreen = &touchscreen;
         activeKeyboard = &keyboard;
+        activeStylus = stylus;
     }
 
     ~ActiveInputRegistration()
@@ -967,6 +1112,7 @@ public:
         std::lock_guard lock(activeInputMutex);
         activeTouchscreen = nullptr;
         activeKeyboard = nullptr;
+        activeStylus = nullptr;
     }
 
     ActiveInputRegistration(const ActiveInputRegistration&) = delete;
@@ -1323,6 +1469,18 @@ const char* selectedGuestHibernation()
     return "auto";
 }
 
+#if KERNARIUM_SIMULATOR_AUDIO_OUTPUT
+/* The guest's audio output on the iOS Simulator: the null output when the
+ * launch asks for it (KernariumAudioOutput.hpp), so that a test run makes no
+ * sound on the Mac. The line it prints is how a run shows which output it
+ * got. */
+uml::audio::OutputMode selectedAudioOutput()
+{
+    return kernarium::audiooutput::selectOutput<uml::audio::OutputMode>(
+        std::getenv(kernarium::audiooutput::outputVariable), stderr);
+}
+#endif
+
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
 /* Whether the release's guest follows a change of the camera mode during a
  * boot, as its own command line says (uml::camera::coverFollowedArgument). A
@@ -1364,7 +1522,9 @@ void appendKernelCommandLine(
         kernarium::timezone::prefix,
         uml::camera::layoutArgumentPrefix,
         uml::android::displayCutoutPrefix,
-        kernarium::network::bootPrefix};
+        kernarium::network::bootPrefix,
+        uml::android::safeModePrefix,
+        uml::android::displayEdgesPrefix};
     /* A run that has the installation's serial number drops the release's
      * fixed one; a run that has none leaves the release's command line as it
      * is. */
@@ -1588,6 +1748,8 @@ struct GuestRequest final {
     /* The host features an Android guest is told, the known bits of the boot
      * request's android_host_features; a Linux guest ignores them. */
     std::uint32_t hostFeatures {};
+    /* The boot request asked for the guest's stylus (stylus). */
+    bool stylus {};
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
     /* The boot request asked for a launch without the ahead-of-time component
      * (android_aot_disabled): the release is not stated to the emulator. */
@@ -1602,6 +1764,9 @@ struct GuestRequest final {
 #endif
     /* Where the run records how the session ended, empty for nowhere. */
     std::string sessionRecordPath;
+    /* The engine the request stated (use_jit, kernarium::engine), or zero for
+     * a request that leaves it to the environment. */
+    std::uint32_t statedEngine {};
     /* The JIT cache budget of a run on the JIT engine, in bytes, or zero for
      * the gadget engine. Only a request that asked for the JIT, on a runtime
      * that has one and found its executable memory ready, sets it. */
@@ -1628,10 +1793,17 @@ struct GuestRequest final {
     uml::android::RootMode androidRoot {};
     /* The KernelSU switch of every boot of the run (android_kernelsu). */
     kernarium::androidroot::KernelSU androidKernelSU {};
+    /* Whether the run's first boot carries the one-shot safe-mode argument
+     * (android_safe_mode); a restart of the run never does. */
+    bool androidSafeMode {};
 #else
     std::string rootfsPath;
     std::string overlayPath;
     bool derivativeRootfs {};
+    /* The image boot's request, which replaces the rootfs, the overlay and the
+     * run's initrd: the guest then has the image, the data disk and the seed
+     * as its disks and boots the image's own init. */
+    std::optional<kernarium::imageboot::ImageRequest> image;
     /* The run's initrd and the systemd target, both fixed for the launch. */
     std::string initrdArgument;
     std::string systemdUnit;
@@ -1812,10 +1984,16 @@ public:
     }
 #endif
 
-    kernarium::restart::BootStart startBoot(unsigned restarts) override
+    kernarium::restart::BootStart startBoot(
+        unsigned restarts, [[maybe_unused]] bool retry) override
     {
         dropBoot();
         bootIndex.store(restarts, std::memory_order_release);
+        /* The boot has no carrier yet: a raise may begin for it, unless the
+         * application's stop is already on its way (runtimeRequestStop). */
+        if (vcpuQosGuestEndHooked.load(std::memory_order_acquire))
+            kernarium::vcpu::openForBoot(
+                vcpuQosRaise, [] { return lifecycle.stopRequested(); });
         /* What the session record says of this boot: an Android guest's
          * console reports when the boot finished, and the record counts the
          * restarts before it. */
@@ -1827,8 +2005,10 @@ public:
         try {
             ignoreBrokenPipes();
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-            if (const auto waits = chooseAndroidBoot())
-                return *waits;
+            if (!retry) {
+                if (const auto waits = chooseAndroidBoot())
+                    return *waits;
+            }
             /* The record says which ramdisk this boot starts with, so that an
              * application reads from it, and not from what it asked for,
              * whether a boot that did not finish was the root ramdisk's. */
@@ -1865,11 +2045,14 @@ public:
 
     int enter() override
     {
-        return uml_emulator_run(
+        if (stopRequested())
+            return 0;
+        return uml::emulator::run_with_descriptors(
             emulator_,
             static_cast<int>(boot_->pointers.size()),
             boot_->pointers.data(),
-            nullptr);
+            nullptr,
+            std::move(boot_->descriptors));
     }
 
     bool startRefusedForMemory() noexcept override
@@ -1917,6 +2100,15 @@ public:
     void stopBoot() noexcept override
     {
         dropBoot();
+        gpu_.stopConnection();
+#if KERNARIUM_AUTOMATION_HARNESS && !KERNARIUM_RUNTIME_ANDROID_GUEST
+        if (request_.automation != nullptr)
+            request_.automation->stopRelay();
+#endif
+        /* The old guest's carriers are gone with it, and the new guest's have
+         * neither the raise nor the throttle until the application asks again;
+         * the raise was closed before they went, and this ends what stands. */
+        kernarium::vcpu::endBackgroundPolicy(vcpuQosRaise);
         /* The guest records no more; its sound device is gone, so nothing
          * reports after this. */
         microphoneSwitch()->reportCapture(
@@ -2017,7 +2209,8 @@ private:
 #endif
 
     struct Boot final {
-#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        uml::emulator::StartDescriptors descriptors;
+#if KERNARIUM_RUNTIME_HARDWARE_INPUT
         /* Before the devices whose threads call it, so it outlives them. */
         std::shared_ptr<uml::input::virtio::HardwareInput> hardwareInput;
 #endif
@@ -2038,17 +2231,20 @@ private:
          * mode for a guest that follows a change. */
         std::unique_ptr<uml::gpu::InProcessVhostUserService> camera;
         std::shared_ptr<uml::camera::CameraModeSwitch> cameraModeSwitch;
-        /* The hardware keyboard, mouse, pointer and stylus, the last Virtio
-         * devices of the boot. */
+#endif
+#if KERNARIUM_RUNTIME_HARDWARE_INPUT
+        /* The hardware keyboard, mouse and pointer, the last Virtio devices
+         * of the boot. */
         std::unique_ptr<uml::input::virtio::InProcessInputService>
             hardwareKeyboard;
         std::unique_ptr<uml::input::virtio::InProcessInputService>
             hardwareMouse;
         std::unique_ptr<uml::input::virtio::InProcessInputService>
             hardwarePointer;
-        std::unique_ptr<uml::input::virtio::InProcessInputService>
-            hardwareStylus;
 #endif
+        /* The stylus, when the request asked for it: the last Virtio device of
+         * the boot, in either guest flavour. */
+        std::unique_ptr<uml::input::virtio::InProcessInputService> stylus;
         std::optional<ConsoleBridge> console;
         std::vector<std::string> arguments;
         std::vector<const char*> pointers;
@@ -2057,8 +2253,12 @@ private:
         std::optional<ActiveVsockRegistration> vsockRegistration;
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         std::optional<ActiveGnssRegistration> gnssRegistration;
+#endif
+#if KERNARIUM_RUNTIME_HARDWARE_INPUT
         std::optional<ActiveHardwareInputRegistration>
             hardwareInputRegistration;
+#endif
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* The host end of the image's AAC components; it stops first. */
         std::unique_ptr<uml::audio_codec::Service> audioCodec;
 #endif
@@ -2073,8 +2273,13 @@ private:
         boot->keyboard =
             std::make_unique<uml::input::virtio::InProcessInputService>(
                 uml::input::virtio::DeviceKind::keyboard);
-        boot->audio = uml::audio::makeInProcessService(
-            {.microphone = microphoneSwitch()});
+        uml::audio::ServiceOptions audioOptions {
+            .microphone = microphoneSwitch(),
+            .background = audioBackground()};
+#if KERNARIUM_SIMULATOR_AUDIO_OUTPUT
+        audioOptions.output = selectedAudioOutput();
+#endif
+        boot->audio = uml::audio::makeInProcessService(audioOptions);
         if (!uml::platform::videoDecodeCapabilities().empty())
             boot->video = uml::video::makeInProcessService(
                 sharedMemoryRegions_, videoPictures_);
@@ -2089,7 +2294,9 @@ private:
         auto& arguments = boot->arguments;
         arguments = {
             "uml-kernarium",
-            std::string {"--execution-engine="} + selectedExecutionEngine(),
+            std::string {"--execution-engine="} +
+                kernarium::engine::starting(
+                    request_.statedEngine, selectedExecutionEngine),
             std::string {"--guest-hibernation="} + selectedGuestHibernation(),
             "mem=" + std::to_string(request_.guestMemoryMiB) + "M",
             "ncpus=" + std::to_string(request_.guestProcessorCount),
@@ -2155,66 +2362,78 @@ private:
             arguments.emplace_back(root);
         arguments.emplace_back(boot->console->kernelArgument());
 #else
-        arguments.emplace_back(request_.initrdArgument);
-        arguments.emplace_back(uml::boot::missingInitArgument);
-        arguments.emplace_back("console=tty0");
-        arguments.emplace_back("console=ttyS0");
-        arguments.emplace_back(fbconFontArgument(request_.dotsPerInch));
-        arguments.emplace_back(boot->console->kernelArgument());
-        arguments.emplace_back("ubd1=" + request_.overlayPath);
+        if (request_.image) {
+            /* An image boot has no initrd and no overlay: the kernel mounts
+             * the image's EROFS as its root and runs the image's own init,
+             * with the data disk and the seed beside it. */
+            arguments.emplace_back(boot->console->kernelArgument());
+            for (auto& argument :
+                 kernarium::imageboot::kernelArguments(*request_.image))
+                arguments.push_back(std::move(argument));
+        } else {
+            arguments.emplace_back(request_.initrdArgument);
+            arguments.emplace_back(uml::boot::missingInitArgument);
+            arguments.emplace_back("console=tty0");
+            arguments.emplace_back("console=ttyS0");
+            arguments.emplace_back(fbconFontArgument(request_.dotsPerInch));
+            arguments.emplace_back(boot->console->kernelArgument());
+            arguments.emplace_back("ubd1=" + request_.overlayPath);
+        }
 #endif
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            gpu_.takeConnectionName(),
-            uml::gpu::protocol::virtioGpuDeviceId));
+        boot->descriptors.append_virtio(arguments,
+            gpu_.takeConnectionDescriptor(),
+            uml::gpu::protocol::virtioGpuDeviceId);
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* Android's vendor policy labels the battery's sysfs path by its
          * position among the Virtio devices
          * (android/lineage-24/overlay/sepolicy/vendor/genfs_contexts). Straight
          * after the GPU it is always virtio-uml.1/virtio1, whatever optional
          * devices follow. */
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            boot->battery->takeConnectionName(),
-            uml::battery::protocol::deviceId));
+        boot->descriptors.append_virtio(arguments,
+            boot->battery->takeConnectionDescriptor(),
+            uml::battery::protocol::deviceId);
 #endif
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            boot->touchscreen->takeConnectionName(),
-            uml::input::virtio::protocol::deviceId));
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            boot->keyboard->takeConnectionName(),
-            uml::input::virtio::protocol::deviceId));
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            boot->audio->takeConnectionName(),
-            uml::audio::protocol::deviceId));
+        boot->descriptors.append_virtio(arguments,
+            boot->touchscreen->takeConnectionDescriptor(),
+            uml::input::virtio::protocol::deviceId);
+        boot->descriptors.append_virtio(arguments,
+            boot->keyboard->takeConnectionDescriptor(),
+            uml::input::virtio::protocol::deviceId);
+        boot->descriptors.append_virtio(arguments,
+            boot->audio->takeConnectionDescriptor(),
+            uml::audio::protocol::deviceId);
         if (boot->video) {
-            arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-                boot->video->takeConnectionName(), uml::video::deviceId));
+            boot->descriptors.append_virtio(arguments,
+                boot->video->takeConnectionDescriptor(),
+                uml::video::deviceId);
         }
         if (boot->videoEncoder) {
-            arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-                boot->videoEncoder->takeConnectionName(),
-                uml::video::encoderDeviceId));
+            boot->descriptors.append_virtio(arguments,
+                boot->videoEncoder->takeConnectionDescriptor(),
+                uml::video::encoderDeviceId);
         }
 #if KERNARIUM_AUTOMATION_HARNESS && !KERNARIUM_RUNTIME_ANDROID_GUEST
         if (request_.automation != nullptr) {
-            if (auto relay = request_.automation->relayDeviceArgument();
-                !relay.empty())
-                arguments.emplace_back(std::move(relay));
+            if (auto relay = request_.automation->takeRelayDescriptor();
+                relay.get() >= 0)
+                boot->descriptors.append_virtio(arguments, std::move(relay),
+                    uml::console::protocol::deviceId);
         }
 #endif
         /* Appended after the devices that existed before it, so that no other
          * device's index moves. */
         boot->vsock.emplace(uml::vsock::makeInProcessService());
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            boot->vsock->service->takeConnectionName(),
-            uml::vsock::protocol::deviceId));
+        boot->descriptors.append_virtio(arguments,
+            boot->vsock->service->takeConnectionDescriptor(),
+            uml::vsock::protocol::deviceId);
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* Present in every Android launch, with or without a position, so the
          * guest's /dev/gnss0 always exists; it is found by class, never by the
          * device's index. */
         boot->gnss.emplace(uml::gnss::makeInProcessService());
-        arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-            boot->gnss->service->takeConnectionName(),
-            uml::gnss::protocol::deviceId));
+        boot->descriptors.append_virtio(arguments,
+            boot->gnss->service->takeConnectionDescriptor(),
+            uml::gnss::protocol::deviceId);
         /* The cameras, after the GNSS receiver. A session that is blocked
          * lists the same cameras and delivers black frames, and its side keys
          * report Android's camera lens cover; a host with no camera gets no
@@ -2268,18 +2487,20 @@ private:
             boot->camera = uml::camera::makeInProcessCameraService(
                 cameras_.source, std::move(cameraOptions),
                 sharedMemoryRegions_);
-            arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-                boot->camera->takeConnectionName(),
-                uml::camera::cameraDeviceId));
+            boot->descriptors.append_virtio(arguments,
+                boot->camera->takeConnectionDescriptor(),
+                uml::camera::cameraDeviceId);
         }
         if (uml::camera::lensCoverAdvertised(
                 cameraMode, cameras_.layout, request_.camera.coverFollowed))
             boot->keyboard->setSwitch(
                 {uml::input::virtio::protocol::switchCameraLensCover,
                  cameraMode == uml::camera::CameraMode::blocked});
-        /* The hardware keyboard, mouse, pointer and stylus come last, in
-         * that order, and stay unplugged until the application plugs them;
-         * they are found by name, never by the device's index. */
+#endif
+#if KERNARIUM_RUNTIME_HARDWARE_INPUT
+        /* The hardware keyboard, mouse and pointer come last and stay
+         * unplugged until the application plugs them; they are found by name,
+         * never by the device's index. */
         {
             using uml::input::virtio::DeviceKind;
             using uml::input::virtio::InProcessInputService;
@@ -2289,23 +2510,30 @@ private:
                 std::make_unique<InProcessInputService>(DeviceKind::mouse);
             boot->hardwarePointer =
                 std::make_unique<InProcessInputService>(DeviceKind::pointer);
-            boot->hardwareStylus =
-                std::make_unique<InProcessInputService>(DeviceKind::stylus);
             boot->hardwareInput =
                 std::make_shared<uml::input::virtio::HardwareInput>(
                     boot->hardwareKeyboard->events(),
                     boot->hardwareMouse->events(),
-                    boot->hardwarePointer->events(),
-                    boot->hardwareStylus->events());
+                    boot->hardwarePointer->events());
             for (auto* device :
                  {boot->hardwareKeyboard.get(), boot->hardwareMouse.get(),
-                  boot->hardwarePointer.get(), boot->hardwareStylus.get()}) {
-                arguments.emplace_back(uml::gpu::virtioDeviceArgument(
-                    device->takeConnectionName(),
-                    uml::input::virtio::protocol::deviceId));
+                  boot->hardwarePointer.get()}) {
+                boot->descriptors.append_virtio(arguments,
+                    device->takeConnectionDescriptor(),
+                    uml::input::virtio::protocol::deviceId);
             }
         }
 #endif
+        /* The stylus comes after every other device, so that no other device's
+         * index moves, and is found by name like the devices before it. */
+        if (request_.stylus) {
+            boot->stylus =
+                std::make_unique<uml::input::virtio::InProcessInputService>(
+                    uml::input::virtio::DeviceKind::stylus);
+            boot->descriptors.append_virtio(arguments,
+                boot->stylus->takeConnectionDescriptor(),
+                uml::input::virtio::protocol::deviceId);
+        }
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* The release's read-only system disk is the guest's only block
          * device, and the instance's folders (and the shared storage's, when
@@ -2339,24 +2567,54 @@ private:
             request_.identity.serial,
             request_.displayCutout,
             request_.networkMode);
+        /* The person's safe start is the run's first boot alone: a restart
+         * inside the run (Android's Restart, a reboot from a root manager)
+         * boots without it. */
+        if (const auto safe = uml::android::safeModeArgument(
+                request_.androidSafeMode,
+                bootIndex.load(std::memory_order_acquire), false);
+            !safe.empty()) {
+            arguments.emplace_back(safe);
+            std::fputs(
+                "Kernarium: the first boot starts in safe mode\n", stderr);
+        }
+        /* The shape of the screen's edges this boot is told, which the
+         * release's file cannot state: the run's first boot carries its
+         * request's value, every restart the one the application holds
+         * then. */
+        if (auto edges = androidDisplayEdges().argument(
+                false, bootIndex.load(std::memory_order_acquire) == 0);
+            !edges.empty()) {
+            arguments.push_back(std::move(edges));
+            std::fputs(
+                "Kernarium: Android is told the screen's shape at this boot\n",
+                stderr);
+        }
 #else
-        /* A sealed ext4 derivative is attached read-only; the per-run /init
-         * mounts either kind of image beneath the overlay. */
-        if (request_.derivativeRootfs)
-            arguments.emplace_back("ubd0cr=" + request_.rootfsPath);
-        arguments.emplace_back("systemd.unit=" + request_.systemdUnit);
-        arguments.emplace_back("plymouth.enable=0");
+        if (!request_.image) {
+            /* A sealed ext4 derivative is attached read-only; the per-run
+             * /init mounts either kind of image beneath the overlay. */
+            if (request_.derivativeRootfs)
+                arguments.emplace_back("ubd0cr=" + request_.rootfsPath);
+            arguments.emplace_back("systemd.unit=" + request_.systemdUnit);
+            arguments.emplace_back("plymouth.enable=0");
+        }
 #endif
         boot->pointers.reserve(arguments.size());
         for (const auto& argument : arguments)
             boot->pointers.push_back(argument.c_str());
         requireKernelCommandLineFits(boot->pointers);
         boot->consoleRegistration.emplace(*boot->console);
-        boot->inputRegistration.emplace(*boot->touchscreen, *boot->keyboard);
+        boot->inputRegistration.emplace(
+            *boot->touchscreen, *boot->keyboard, boot->stylus.get());
         boot->vsockRegistration.emplace(boot->vsock->endpoint);
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         boot->gnssRegistration.emplace(boot->gnss->endpoint);
+#endif
+#if KERNARIUM_RUNTIME_HARDWARE_INPUT
         boot->hardwareInputRegistration.emplace(boot->hardwareInput);
+#endif
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
         boot->audioCodec = std::make_unique<uml::audio_codec::Service>(
             [endpoint = boot->vsock->endpoint] {
                 return endpoint->connect(uml::audio_codec::protocol::port,
@@ -2390,7 +2648,8 @@ private:
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
     /* Every boot, the first and each restart, acts on the guest's bootloader
-     * message first. With nothing chosen, what the boot waits for when the
+     * message first (a retry of the same boot keeps its choice). With nothing
+     * chosen, what the boot waits for when the
      * message holds RescueParty's request, which the application answers, or
      * Android's factory reset, which the application carries out, before the
      * guest boots again. A boot then places the release's seeds in the data
@@ -2459,6 +2718,9 @@ private:
 };
 
 constexpr std::uint64_t mebibyte = 1024ULL * 1024ULL;
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+kernarium::imagejit::Reservation imageJitReservation;
+#endif
 
 /* The host GPU's budget for a guest of `guestMemoryMiB` and
  * `guestProcessorCount` vCPUs with the launch parameters `boot` states, which
@@ -2476,11 +2738,20 @@ uml::emulator::GpuBudgetPlan planGpuBudget(
     const kernarium_runtime_boot* boot,
     std::uint32_t guestMemoryMiB,
     std::uint32_t guestProcessorCount,
-    bool usesPreparedJitMemory)
+    bool usesPreparedJitMemory
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+    , std::size_t reservedJitBytes = 0
+#endif
+    )
 {
     std::uint64_t unusedJitMemory = 0;
     if (!usesPreparedJitMemory)
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+        unusedJitMemory = kernarium::imagejit::charge(
+            uml::runtime::prepared_jit_region_bytes(), reservedJitBytes);
+#else
         unusedJitMemory = uml::runtime::prepared_jit_region_bytes();
+#endif
     auto plan = uml::emulator::plan_gpu_budget(
         static_cast<std::uint64_t>(guestMemoryMiB) * mebibyte,
         /* The host sets the limit; a launch states neither it nor the
@@ -2640,7 +2911,11 @@ std::size_t readyJitCacheBudget(
     return 0;
 }
 
+#if DARWIN_UML_X86_64_USERSPACE_ONLY
+int runGuest(
+#else
 int runtimeRun(
+#endif
     KernariumMetalView view,
     const kernarium_runtime_boot* boot)
 {
@@ -2748,10 +3023,13 @@ int runtimeRun(
         request.guestMemoryMiB = guestMemoryMiB;
         request.guestProcessorCount = guestProcessorCount;
         if (boot->struct_size >=
-                bootSizeBeforeJit + sizeof(boot->use_jit) &&
-            boot->use_jit != 0)
-            request.jitCacheBudget =
-                readyJitCacheBudget(guestMemoryMiB, guestProcessorCount);
+            bootSizeBeforeJit + sizeof(boot->use_jit)) {
+            request.statedEngine = boot->use_jit;
+            if (kernarium::engine::asksForJit(boot->use_jit))
+                request.jitCacheBudget =
+                    readyJitCacheBudget(guestMemoryMiB, guestProcessorCount);
+        }
+        request.stylus = kernarium::stylus::requested(*boot);
         if (boot->struct_size >= bootSizeWithHostMedia) {
             if (boot->host_sockets > KERNARIUM_RUNTIME_SOCKETS_HOST_NETWORK) {
                 std::fputs("Kernarium: invalid host sockets choice\n", stderr);
@@ -2834,6 +3112,11 @@ int runtimeRun(
             }
         }
         request.aotDisabled = kernarium::aot::aotDisabled(*boot);
+        /* The shape of the screen's edges the run's first boot is told. A
+         * value that is not valid is dropped here with a line, and the boot
+         * carries none: a screen shape never fails a boot. */
+        androidDisplayEdges().begin(
+            kernarium::displayedges::requestedValue(*boot, stderr));
         /* The identity a request states is kept as given: a value that is not
          * valid fails the run, since the caller wants exactly that one. */
         const auto statedIdentity = kernarium::identity::readRequest(*boot);
@@ -2858,6 +3141,13 @@ int runtimeRun(
                 "Kernarium: ignoring an invalid camera calibration path; "
                 "colour data stays in memory\n",
                 stderr);
+        if (const auto refusal = kernarium::imageboot::refusalFor(
+                kernarium::imageboot::shapesOf(boot),
+                kernarium::imageboot::androidRuntimeShapes);
+            !refusal.empty()) {
+            std::fprintf(stderr, "Kernarium: %s\n", refusal.c_str());
+            return -UML_EMULATOR_INVALID_ARGUMENT;
+        }
         std::string dataFolder;
         std::string metadataFolder;
         if (boot->android_release_path == nullptr ||
@@ -2885,7 +3175,9 @@ int runtimeRun(
             const auto prepared = uml::android::prepareInstallation(
                 folders,
                 kernarium::identity::identityRequest(
-                    statedIdentity, folders.data));
+                    statedIdentity, folders.data,
+                    { release / uml::android::releaseSystemDisk,
+                      release / uml::android::releaseRootBootImage }));
             const auto& resolved = prepared.identity;
             if (prepared.folders.dataCreated)
                 std::puts("Kernarium: made the instance's data folder");
@@ -2911,7 +3203,21 @@ int runtimeRun(
             case uml::android::IdentityOutcome::kept:
                 break;
             }
-            request.identity = resolved.identity;
+            /* The Bluetooth values are the application's controller's, which
+             * reads them from their file; the run keeps what the guest is
+             * given, and nothing of the runtime holds them past this call. */
+            if (resolved.outcome == uml::android::IdentityOutcome::kept &&
+                resolved.bluetoothOutcome ==
+                    uml::android::BluetoothOutcome::created)
+                std::puts(
+                    "Kernarium: made the installation's Bluetooth values");
+            else if (resolved.outcome != uml::android::IdentityOutcome::unsaved &&
+                     resolved.bluetoothOutcome ==
+                         uml::android::BluetoothOutcome::unsaved)
+                std::puts(
+                    "Kernarium: the Bluetooth values cannot be kept; this "
+                    "start uses values it will not keep");
+            request.identity = kernarium::identity::guestIdentity(resolved);
             request.androidStorage.emplace(
                 release, folders, request.hostMediaPath);
             request.camera.coverFollowed =
@@ -2919,6 +3225,7 @@ int runtimeRun(
             /* The root ramdisk is the release's own file; a release that has
              * none cannot be asked for root. */
             request.androidRoot = kernarium::androidroot::rootMode(*boot);
+            request.androidSafeMode = kernarium::androidroot::safeMode(*boot);
             if (request.androidRoot == uml::android::RootMode::on) {
                 if (!request.androidStorage->carriesRoot()) {
                     std::fputs(
@@ -2957,28 +3264,42 @@ int runtimeRun(
             return -UML_EMULATOR_INVALID_ARGUMENT;
         }
 #else
-        const char* rootfsPath = boot->rootfs_path;
-        const char* overlayPath = boot->overlay_path;
-        if (!usableFile(rootfsPath) || !immutableExt4Rootfs(rootfsPath) ||
-            !usableFile(overlayPath)) {
-            std::fputs("Kernarium: invalid rootfs or overlay path\n", stderr);
+        const auto shapes = kernarium::imageboot::shapesOf(boot);
+        if (const auto refusal = kernarium::imageboot::refusalFor(
+                shapes, kernarium::imageboot::linuxRuntimeShapes);
+            !refusal.empty()) {
+            std::fprintf(stderr, "Kernarium: %s\n", refusal.c_str());
             return -UML_EMULATOR_INVALID_ARGUMENT;
         }
-        /* Both are named in UBD kernel arguments, which cannot carry a path
-         * with whitespace, a quote, a comma or a colon as itself. */
-        if (!uml::block::usable_ubd_path(rootfsPath) ||
-            !uml::block::usable_ubd_path(overlayPath)) {
-            std::fprintf(
-                stderr,
-                "Kernarium: %s cannot be named on the kernel command line; "
-                "rename it without spaces, quotes, commas or colons\n",
-                uml::block::usable_ubd_path(rootfsPath) ? overlayPath
-                                                        : rootfsPath);
-            return -UML_EMULATOR_INVALID_ARGUMENT;
+        if (shapes == kernarium::imageboot::imageShape) {
+            const int status = kernarium::imageboot::prepareRequest(
+                boot, request.image);
+            if (status != 0)
+                return status;
+        } else {
+            const char* const rootfs = boot->rootfs_path;
+            const char* const overlayPath = boot->overlay_path;
+            if (!usableFile(rootfs) || !immutableExt4Rootfs(rootfs) ||
+                !usableFile(overlayPath)) {
+                std::fputs("Kernarium: invalid rootfs or overlay path\n", stderr);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
+            }
+            /* Both are named in UBD kernel arguments, which cannot carry a path
+             * with whitespace, a quote, a comma or a colon as itself. */
+            if (!uml::block::usable_ubd_path(rootfs) ||
+                !uml::block::usable_ubd_path(overlayPath)) {
+                std::fprintf(
+                    stderr,
+                    "Kernarium: %s cannot be named on the kernel command line; "
+                    "rename it without spaces, quotes, commas or colons\n",
+                    uml::block::usable_ubd_path(rootfs) ? overlayPath
+                                                        : rootfs);
+                return -UML_EMULATOR_INVALID_ARGUMENT;
+            }
+            request.rootfsPath = rootfs;
+            request.overlayPath = overlayPath;
+            request.derivativeRootfs = ext4Rootfs(rootfs);
         }
-        request.rootfsPath = rootfsPath;
-        request.overlayPath = overlayPath;
-        request.derivativeRootfs = ext4Rootfs(rootfsPath);
 #endif
         /* A stop asked for before this run is not carried into it, and the
          * disposition every later run of the library returns to is set before
@@ -3005,9 +3326,22 @@ int runtimeRun(
         const PublishNetworkCounts publishedCounts {network};
 #endif
         const auto* networkCallbacks = network.callbacks();
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+        constexpr bool releaseOnPowerOff = true;
+#else
+        const bool releaseOnPowerOff = request.image.has_value();
+#endif
         const auto destroy = &uml_emulator_destroy;
         std::unique_ptr<uml_emulator, decltype(destroy)> emulator {nullptr, destroy};
         int result = 0;
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+        std::size_t reservedJitBytes = 0;
+        std::optional<kernarium::imagejit::Reservation::GadgetRun> imageGadgets;
+        if (request.image && request.jitCacheBudget == 0) {
+            imageGadgets.emplace(imageJitReservation);
+            reservedJitBytes = imageGadgets->bytes();
+        }
+#endif
         {
             /* The host-visible shared-memory region belongs to the GPU backend,
              * and the video decoder fills capture buffers that live in it, so
@@ -3036,7 +3370,11 @@ int runtimeRun(
              * with the floor. */
             const auto gpuBudget = planGpuBudget(
                 boot, guestMemoryMiB, guestProcessorCount,
-                request.jitCacheBudget != 0);
+                request.jitCacheBudget != 0
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+                , reservedJitBytes
+#endif
+                );
             /* The pool the GPU service gets is the budget less the host-side
              * memory of a live camera session, which the same limit holds. */
             std::uint64_t cameraReserve = 0;
@@ -3114,33 +3452,50 @@ int runtimeRun(
              * now and the capability check at each boot finds it done or nearly. */
             uml::platform::prepareVideoEncodeCapabilities();
 #if !KERNARIUM_RUNTIME_ANDROID_GUEST
+            /* The generic Linux boot's initrd, systemd target and automation
+             * payload; an image boot has none of them. */
+            std::optional<RunInitrd> initrd;
 #if KERNARIUM_AUTOMATION_HARNESS
-            const auto automation =
-                kernarium::harness::AutomationBoot::fromEnvironment(
-                    kernarium::console::output().stdoutMutex());
-            if (automation)
-                std::fprintf(
-                    stderr,
-                    "Kernarium: automation boot with a %zu-byte payload and "
-                    "target %s\n",
-                    automation->payload().size(),
-                    automation->systemdUnit().empty()
-                        ? "graphical.target"
-                        : automation->systemdUnit().c_str());
-            const RunInitrd initrd {
-                request.derivativeRootfs,
-                automation ? automation->payload()
-                           : std::span<const std::byte> {}};
-            request.automation = automation.get();
-            request.systemdUnit =
-                automation && !automation->systemdUnit().empty()
-                ? automation->systemdUnit()
-                : std::string {"graphical.target"};
+            std::unique_ptr<kernarium::harness::AutomationBoot> automation;
+            if (!request.image) {
+                automation =
+                    kernarium::harness::AutomationBoot::fromEnvironment(
+                        kernarium::console::output().stdoutMutex());
+                if (automation)
+                    std::fprintf(
+                        stderr,
+                        "Kernarium: automation boot with a %zu-byte payload "
+                        "and target %s\n",
+                        automation->payload().size(),
+                        automation->systemdUnit().empty()
+                            ? "graphical.target"
+                            : automation->systemdUnit().c_str());
+                initrd.emplace(
+                    request.derivativeRootfs,
+                    automation ? automation->payload()
+                               : std::span<const std::byte> {});
+                request.automation = automation.get();
+                request.systemdUnit =
+                    automation && !automation->systemdUnit().empty()
+                    ? automation->systemdUnit()
+                    : std::string {"graphical.target"};
+            }
 #else
-            const RunInitrd initrd {request.derivativeRootfs, {}};
-            request.systemdUnit = "graphical.target";
+            if (!request.image) {
+                initrd.emplace(
+                    request.derivativeRootfs, std::span<const std::byte> {});
+                request.systemdUnit = "graphical.target";
+            }
 #endif
-            request.initrdArgument = initrd.kernelArgument();
+            if (initrd)
+                request.initrdArgument = initrd->kernelArgument();
+#endif
+#if !KERNARIUM_RUNTIME_ANDROID_GUEST
+            /* What the emulator takes as its own rootfs is the request's, the
+             * one the command line check read (requireKernelCommandLineFits):
+             * a Linux boot's rootfs, and for an image boot nothing, its image
+             * being a disk argument of the guest's own. */
+            const std::string emulatorRootfs = request.rootfsPath;
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
             const auto cameraRequest = request.camera;
@@ -3170,7 +3525,8 @@ int runtimeRun(
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
                 .rootfs_path = nullptr,
 #else
-                .rootfs_path = rootfsPath,
+                .rootfs_path = emulatorRootfs.empty()
+                    ? nullptr : emulatorRootfs.c_str(),
 #endif
                 .kernel_image = uml_elf_start,
                 .kernel_image_size = static_cast<std::size_t>(
@@ -3199,21 +3555,22 @@ int runtimeRun(
                  * next guest's GPU, and a stop reaches the loop. */
                 ActiveEmulatorRegistration registration {emulator.get()};
                 ActiveGpuRegistration gpuRegistration {gpuService};
-#if KERNARIUM_RUNTIME_ANDROID_GUEST
+                const VcpuQosForRun qosForRun;
+#if KERNARIUM_RUNTIME_HARDWARE_INPUT
                 const ActiveHardwareInputRun hardwareInputRequests;
 #endif
                 const FootprintReporter footprintReporter;
                 result = kernarium::restart::run(guest);
             }
         }
-#if KERNARIUM_RUNTIME_ANDROID_GUEST
-        // Only Android's own clean power-off may return a reusable process,
-        // and its restart into a factory reset or a rescue that the run leaves
-        // to the application; a request found before the first boot ends a
-        // run that never claimed the guest.
-        const bool leftToApplication = result == KERNARIUM_RUNTIME_RESULT_FACTORY_RESET ||
-            result == KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT;
-        if (result == 0 || leftToApplication) {
+        // Android and image boots can run again after a clean power-off, and
+        // so can Android's restart into a factory reset or a rescue that the
+        // run leaves to the application; a request found before the first
+        // boot ends a run that never claimed the guest.
+        const bool leftToApplication = KERNARIUM_RUNTIME_ANDROID_GUEST &&
+            (result == KERNARIUM_RUNTIME_RESULT_FACTORY_RESET ||
+             result == KERNARIUM_RUNTIME_RESULT_RESCUE_PROMPT);
+        if ((releaseOnPowerOff && result == 0) || leftToApplication) {
             uml_emulator_run_end end {.struct_size = sizeof(end)};
             const bool read = uml_emulator_get_run_end(emulator.get(), &end) == UML_EMULATOR_OK;
             const uml_emulator_run_end_kind released =
@@ -3238,7 +3595,6 @@ int runtimeRun(
                     result = status;
             }
         }
-#endif
         std::printf("Kernarium: guest exited with status %d\n", result);
         return result;
     } catch (const std::exception& error) {
@@ -3250,12 +3606,26 @@ int runtimeRun(
     }
 }
 
+#if DARWIN_UML_X86_64_USERSPACE_ONLY
+int runtimeRun(KernariumMetalView view, const kernarium_runtime_boot* boot)
+{
+    const int status = runGuest(view, boot);
+    if (boot != nullptr && kernarium::imageboot::imagePath(boot) != nullptr)
+        return kernarium::imageboot::sessionResult(status,
+            uml::runtime::process_guest_spent());
+    return status;
+}
+#endif
+
 void runtimeRequestStop(void)
 {
     /* The handle drops a stop made while it is idle, which is what the gap
      * between two boots is, so the loop keeps the request itself and looks at
      * it before every run. */
-    lifecycle.requestStop();
+    /* The carriers retire once the guest has stopped: the raise ends first,
+     * while they live, and no later one starts. The request goes first, so a
+     * boot that begins meanwhile closes the raise again. */
+    kernarium::vcpu::closeForStop(vcpuQosRaise, [] { lifecycle.requestStop(); });
     std::lock_guard lock(activeEmulatorMutex);
     if (activeEmulator != nullptr)
         uml_emulator_request_stop(activeEmulator);
@@ -3317,13 +3687,36 @@ int runtimeQuiesceResident(kernarium_runtime_settle* settle)
 
 void runtimeResume(void)
 {
-    {
-        std::lock_guard lock(emulatorLifecycleMutex);
-        if (activeEmulator != nullptr)
-            uml_emulator_resume(activeEmulator);
-    }
-    /* After the library has restored what it hibernated. */
-    lifecycle.resume();
+    std::lock_guard lock(emulatorLifecycleMutex);
+    const int result = activeEmulator == nullptr ? 0 :
+        uml_emulator_resume(activeEmulator);
+    kernarium::restart::resumeAfterWake(lifecycle, result, [](int) {});
+}
+
+/* Port forwarding (runtime API 63) belongs to a user network that forwards
+ * the application's choices, which no guest of this runtime has: an Android
+ * guest's network is the host's (network_mode), where a guest service listens
+ * on the host itself, and a Linux guest's user network forwards what
+ * KERNARIUM_HOST_FORWARD states. Every call says so. */
+int runtimeSetPortForwards(const kernarium_runtime_port_forward*,
+    const kernarium_runtime_port_forward*, kernarium_runtime_port_forward_state*)
+{
+    return -ENOTSUP;
+}
+
+int runtimeEnablePortForwarding(int)
+{
+    return -ENOTSUP;
+}
+
+int runtimePortForwardStates(kernarium_runtime_port_forward_state*, size_t)
+{
+    return -ENOTSUP;
+}
+
+int runtimeCheckPortForwards()
+{
+    return -ENOTSUP;
 }
 
 int runtimeSetMicrophone(int enabled)
@@ -3380,12 +3773,6 @@ static_assert(
     KERNARIUM_RUNTIME_WHEEL_DETENT ==
     uml::input::virtio::protocol::wheelDetent);
 
-static_assert(
-    KERNARIUM_RUNTIME_STYLUS_BUTTON_PRIMARY ==
-        uml::input::virtio::stylusButtonPrimary &&
-    KERNARIUM_RUNTIME_STYLUS_BUTTON_SECONDARY ==
-        uml::input::virtio::stylusButtonSecondary);
-
 void runtimeSendTouch(
     uint32_t slot,
     uint32_t x,
@@ -3397,6 +3784,21 @@ void runtimeSendTouch(
         const auto report = touchscreenContacts.touch(slot, x, y, pressed != 0);
         activeTouchscreen->send(report.span());
     }
+}
+
+void runtimeSendStylus(const kernarium_runtime_stylus_sample* sample)
+{
+    const auto converted = kernarium::stylus::sampleOf(sample);
+    if (!converted)
+        return;
+    const auto report = uml::input::virtio::encodeStylus(*converted);
+    if (!report)
+        return;
+    /* No wake: a stylus, like a touch, never wakes a guest that suspended
+     * itself. */
+    std::lock_guard lock(activeInputMutex);
+    if (activeStylus != nullptr)
+        activeStylus->send(report->span());
 }
 
 void runtimeCancelTouch(uint32_t slot)
@@ -3413,7 +3815,7 @@ void runtimeCancelTouch(uint32_t slot)
 void wakeGuestAsync()
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        std::lock_guard lifecycle(emulatorLifecycleMutex);
+        std::lock_guard hold(emulatorLifecycleMutex);
         if (activeEmulator != nullptr)
             uml_emulator_wake(activeEmulator);
     });
@@ -3495,6 +3897,47 @@ int runtimeSetGpuHold(int held)
 #else
     return gpuGate.set(held, nullptr, [](const std::string&) {});
 #endif
+}
+
+static_assert(
+    KERNARIUM_RUNTIME_GPU_IDLE_NO_GUEST ==
+        static_cast<int>(kernarium::gpu_hold::IdleOutcome::noGuest) &&
+    KERNARIUM_RUNTIME_GPU_IDLE_QUIET ==
+        static_cast<int>(kernarium::gpu_hold::IdleOutcome::idle) &&
+    KERNARIUM_RUNTIME_GPU_IDLE_LIMIT ==
+        static_cast<int>(kernarium::gpu_hold::IdleOutcome::limit) &&
+    KERNARIUM_RUNTIME_GPU_IDLE_ALREADY_HELD ==
+        static_cast<int>(kernarium::gpu_hold::IdleOutcome::alreadyHeld));
+
+int runtimeHoldGpuWhenIdle(
+    std::uint32_t quietMs,
+    std::uint32_t limitMs,
+    kernarium_runtime_gpu_idle_hold* report)
+{
+    if (report != nullptr && report->struct_size < sizeof(*report))
+        return -EINVAL;
+    namespace gpu_hold = kernarium::gpu_hold;
+    gpu_hold::IdleReport idle;
+    const std::chrono::milliseconds quiet {quietMs};
+    const std::chrono::milliseconds limit {limitMs};
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    /* The camera's video ends first, as for the plain hold, inside the limit. */
+    const int result = gpuGate.setWhenIdle(
+        quiet, limit, cameraBackgroundVideo().get(),
+        [](const std::string& line) {
+            std::fprintf(stderr, "Kernarium: %s; the GPU is held as it is\n",
+                         line.c_str());
+        },
+        idle);
+#else
+    const int result = gpuGate.setWhenIdle(
+        quiet, limit, nullptr, [](const std::string&) {}, idle);
+#endif
+    if (report != nullptr) {
+        report->outcome = static_cast<std::uint32_t>(idle.outcome);
+        report->waited_ms = gpu_hold::reportedMilliseconds(idle.waited);
+    }
+    return result;
 }
 
 int runtimeGuestDisplayActive()
@@ -3602,6 +4045,38 @@ int runtimeReadGraphicsMemory(kernarium_runtime_graphics_memory* memory)
     return 0;
 }
 
+int runtimeReadGpuWaiters(kernarium_runtime_gpu_waiters* waiters)
+{
+    if (waiters == nullptr || waiters->struct_size < sizeof(*waiters))
+        return -EINVAL;
+    std::array<uml::gpu::ProcessIdentity, KERNARIUM_RUNTIME_GPU_WAITERS> found;
+    std::size_t count = 0;
+    bool held = false;
+    {
+        std::lock_guard lock(activeGpuMutex);
+        if (activeGpu == nullptr)
+            return -ENODEV;
+        held = activeGpu->requestsHeld();
+        count = activeGpu->heldWaiters(found);
+    }
+    std::array<kernarium::statistics::GpuWaiterFigures,
+        KERNARIUM_RUNTIME_GPU_WAITERS> figures;
+    count = std::min(count, figures.size());
+    for (std::size_t index = 0; index < count; ++index) {
+        /* The name ends at its terminator, or at the end of the room. */
+        figures[index] = {
+            .pid = found[index].pid,
+            .command = std::string_view {
+                found[index].command.data(),
+                ::strnlen(found[index].command.data(),
+                          found[index].command.size())},
+        };
+    }
+    *waiters = kernarium::statistics::gpuWaitersReading(
+        held, std::span {figures.data(), count});
+    return 0;
+}
+
 int runtimeReadGuestMemory(kernarium_runtime_guest_memory* memory)
 {
     if (memory == nullptr || memory->struct_size < sizeof(*memory))
@@ -3634,40 +4109,26 @@ int runtimeReadGuestMemory(kernarium_runtime_guest_memory* memory)
 
 int runtimeSetBackgroundThrottle(int enabled)
 {
-    thread_act_array_t threads = nullptr;
-    mach_msg_type_number_t count = 0;
-    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS)
-        return -1;
-    int changed = 0;
-    for (mach_msg_type_number_t index = 0; index < count; ++index) {
-        thread_extended_info_data_t info {};
-        mach_msg_type_number_t infoCount = THREAD_EXTENDED_INFO_COUNT;
-        if (thread_info(
-                threads[index],
-                THREAD_EXTENDED_INFO,
-                reinterpret_cast<thread_info_t>(&info),
-                &infoCount) == KERN_SUCCESS &&
-            std::strncmp(info.pth_name, "uml-vcpu-", 9) == 0) {
+    /* The session record counts the time some thread was held down. */
+    return kernarium::vcpu::applyBackgroundThrottle(
+        enabled != 0,
+        [enabled](thread_act_t thread) {
             thread_background_policy_data_t policy {
                 .priority = enabled != 0 ?
                     THREAD_BACKGROUND_POLICY_DARWIN_BG :
                     0,
             };
-            if (thread_policy_set(
-                    threads[index],
-                    THREAD_BACKGROUND_POLICY,
-                    reinterpret_cast<thread_policy_t>(&policy),
-                    THREAD_BACKGROUND_POLICY_COUNT) == KERN_SUCCESS) {
-                ++changed;
-            }
-        }
-        (void)mach_port_deallocate(mach_task_self(), threads[index]);
-    }
-    (void)vm_deallocate(
-        mach_task_self(),
-        reinterpret_cast<vm_address_t>(threads),
-        count * sizeof(thread_act_t));
-    return changed;
+            return thread_policy_set(
+                       thread,
+                       THREAD_BACKGROUND_POLICY,
+                       reinterpret_cast<thread_policy_t>(&policy),
+                       THREAD_BACKGROUND_POLICY_COUNT) == KERN_SUCCESS;
+        });
+}
+
+int runtimeSetBackgroundQos(int raised)
+{
+    return vcpuQosRaise.set(raised != 0);
 }
 
 int runtimeSetFrameSink(
@@ -3839,7 +4300,7 @@ int runtimeConnectVsock(uint32_t port, uint32_t timeoutMilliseconds)
      * answer either, and the open times out. It can wait on the guest's
      * console, which is why this call leaves the main thread. */
     {
-        std::lock_guard lifecycle(emulatorLifecycleMutex);
+        std::lock_guard hold(emulatorLifecycleMutex);
         if (activeEmulator != nullptr)
             uml_emulator_wake(activeEmulator);
     }
@@ -3886,7 +4347,7 @@ int runtimeConnectGuestSocket(uint32_t uid, uint32_t type, const char* address,
     const int on = 1;
     (void)setsockopt(ends[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
     {
-        std::lock_guard lifecycle(emulatorLifecycleMutex);
+        std::lock_guard lock(emulatorLifecycleMutex);
         if (activeEmulator != nullptr)
             uml_emulator_wake(activeEmulator);
     }
@@ -3906,7 +4367,7 @@ int runtimeSharedStorageChanged(const char* const* paths, uint32_t count)
     if (paths == nullptr && count != 0)
         return -EINVAL;
     const std::string tag {uml::android::mediaShareTag};
-    std::lock_guard lifecycle(emulatorLifecycleMutex);
+    std::lock_guard lock(emulatorLifecycleMutex);
     if (activeEmulator == nullptr)
         return -ENODEV;
     const int result = uml_emulator_host_directory_changed(
@@ -3919,7 +4380,7 @@ int runtimeSharedStorageChanged(const char* const* paths, uint32_t count)
 }
 
 /* The composer's port for a held display's layer lists. */
-constexpr std::uint32_t heldVideoLayersPort = 5564;
+constexpr std::uint32_t heldVideoLayersPort = 5568;
 
 /* Hands a held display's video layers to the application's receiver on the
  * main thread, which owns the receiver. The layers hold their images until
@@ -4167,6 +4628,85 @@ void runtimeSetMemoryPressureCallback(
     receiver.set(callback, context);
 }
 
+void runtimeSetAudioActivityCallback(
+    kernarium_runtime_audio_activity_callback callback,
+    void* context)
+{
+    /* The hub holds its lock while it calls the observer, so once this
+     * returns the previous callback is neither running nor about to start. */
+    audioBackground()->setObserver(
+        callback == nullptr
+            ? uml::audio::AudioBackground::Observer {}
+            : uml::audio::AudioBackground::Observer {
+                  [callback, context](uml::audio::ActivityEvent event, int detail) {
+                      callback(context, static_cast<int>(event), detail);
+                  }});
+}
+
+int runtimeGetAudioActivity(int* stream, int* silence)
+{
+    if (stream == nullptr || silence == nullptr)
+        return -EINVAL;
+    /* One load of the pair the sound thread published. */
+    const auto activity = audioBackground()->activity();
+    *stream = static_cast<int>(activity.stream);
+    *silence = static_cast<int>(activity.silence);
+    return 0;
+}
+
+int runtimeSetAudioBackground(int mode)
+{
+    if (!uml::audio::validBackgroundMode(mode))
+        return -EINVAL;
+    audioBackground()->setMode(static_cast<uml::audio::BackgroundMode>(mode));
+    return 0;
+}
+
+int runtimeSetAudioMediaPaused(int paused)
+{
+    audioBackground()->setMediaPaused(paused != 0);
+    return 0;
+}
+
+int runtimeSetAudioCushion(uint32_t milliseconds)
+{
+    if (milliseconds > KERNARIUM_RUNTIME_AUDIO_CUSHION_MAXIMUM_MS)
+        return -EINVAL;
+    audioBackground()->setCushion(milliseconds);
+    return 0;
+}
+
+int runtimeAudioCushionCommand(int command)
+{
+    switch (command) {
+    case KERNARIUM_RUNTIME_AUDIO_CUSHION_HOLD:
+        audioBackground()->setPlaybackHeld(true);
+        return 0;
+    case KERNARIUM_RUNTIME_AUDIO_CUSHION_RESUME:
+        audioBackground()->setPlaybackHeld(false);
+        return 0;
+    case KERNARIUM_RUNTIME_AUDIO_CUSHION_FLUSH:
+        audioBackground()->flushCushion();
+        return 0;
+    default:
+        return -EINVAL;
+    }
+}
+
+int runtimeSetAndroidDisplayEdges(const char* value)
+{
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    return androidDisplayEdges().set(value, stderr);
+#else
+    /* A Linux guest has no such argument; the value is still judged, so that a
+     * caller gets the same answer from either flavour. */
+    const bool states = value != nullptr && value[0] != '\0';
+    return states && kernarium::displayedges::readValue(value, stderr).empty()
+        ? -EINVAL
+        : 0;
+#endif
+}
+
 int runtimeSetCameraRotation(uint32_t degrees)
 {
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
@@ -4220,9 +4760,6 @@ int runtimeSetInputConnected(int device, int connected)
             0 : -ENODEV;
     case KERNARIUM_RUNTIME_INPUT_MOUSE:
         return hardwareInputRun.request(Device::mouse, connected != 0) ?
-            0 : -ENODEV;
-    case KERNARIUM_RUNTIME_INPUT_STYLUS:
-        return hardwareInputRun.request(Device::stylus, connected != 0) ?
             0 : -ENODEV;
     default:
         return -EINVAL;
@@ -4288,53 +4825,6 @@ int runtimeSendMouse(
     return 0;
 }
 
-int runtimeSendStylus(const kernarium_runtime_stylus_state* state)
-{
-    using State = uml::input::virtio::StylusSample::State;
-    if (state == nullptr ||
-        state->struct_size < sizeof(kernarium_runtime_stylus_state))
-        return -EINVAL;
-    State kind;
-    switch (state->state) {
-    case KERNARIUM_RUNTIME_STYLUS_OUT_OF_RANGE:
-        kind = State::outOfRange;
-        break;
-    case KERNARIUM_RUNTIME_STYLUS_HOVERING:
-        kind = State::hovering;
-        break;
-    case KERNARIUM_RUNTIME_STYLUS_TOUCHING:
-        kind = State::touching;
-        break;
-    default:
-        return -EINVAL;
-    }
-    if (kind != State::outOfRange &&
-        (state->x > KERNARIUM_RUNTIME_TOUCH_MAXIMUM ||
-         state->y > KERNARIUM_RUNTIME_TOUCH_MAXIMUM ||
-         !std::isfinite(state->pressure) || !std::isfinite(state->distance) ||
-         !std::isfinite(state->altitude) || !std::isfinite(state->azimuth)))
-        return -EINVAL;
-    const auto input = currentHardwareInput();
-    if (input == nullptr)
-        return -ENODEV;
-    uml::input::virtio::StylusSample sample {.state = kind};
-    if (kind != State::outOfRange) {
-        const auto tilt =
-            uml::input::virtio::stylusTilt(state->altitude, state->azimuth);
-        sample.x = state->x;
-        sample.y = state->y;
-        sample.pressure = uml::input::virtio::stylusPressure(state->pressure);
-        sample.distance = uml::input::virtio::stylusDistance(state->distance);
-        sample.tiltX = tilt.x;
-        sample.tiltY = tilt.y;
-        sample.buttons =
-            state->buttons & uml::input::virtio::stylusButtonMask;
-    }
-    if (input->stylus(sample))
-        wakeGuestForHardwareInput();
-    return 0;
-}
-
 int runtimePrepareJit(
     int enable,
     std::uint32_t guestMemoryMiB,
@@ -4346,10 +4836,29 @@ int runtimePrepareJit(
     }
     if (guestMemoryMiB == 0 || guestProcessorCount == 0)
         return KERNARIUM_RUNTIME_JIT_FAILED;
+#if DARWIN_UML_X86_64_USERSPACE_ONLY && DARWIN_UML_X86_64_JIT
+    const auto memory = static_cast<std::size_t>(guestMemoryMiB) * mebibyte;
+    constexpr auto perExecutor = uml::emulator::default_jit_executor_cache_budget;
+    const auto budget = uml::runtime::jit_cache_budget_for(memory, guestProcessorCount);
+    const auto bytes = uml::runtime::x86_jit_preparation_region_bytes(
+        budget, guestProcessorCount, perExecutor);
+    if (bytes == 0)
+        return KERNARIUM_RUNTIME_JIT_FAILED;
+    if (!imageJitReservation.beginPreparation(bytes))
+        return KERNARIUM_RUNTIME_JIT_OTHER_SETTINGS;
+    const auto answer = uml::runtime::x86_jit_prepare_memory(
+        budget, guestProcessorCount, perExecutor);
+    // A rejected request may still own a mapping the debugger can touch.
+    using JitStatus = uml::runtime::JitMemoryStatus;
+    imageJitReservation.endPreparation(answer != JitStatus::no_debugger &&
+        answer != JitStatus::unsupported && answer != JitStatus::other_settings);
+    switch (answer) {
+#else
     switch (uml::runtime::prepare_jit_memory(
         static_cast<std::size_t>(guestMemoryMiB) * mebibyte,
         guestProcessorCount,
         uml::emulator::default_jit_executor_cache_budget)) {
+#endif
     case uml::runtime::JitMemoryStatus::ready:
         return KERNARIUM_RUNTIME_JIT_READY;
     case uml::runtime::JitMemoryStatus::unsupported:
@@ -4362,6 +4871,20 @@ int runtimePrepareJit(
         break;
     }
     return KERNARIUM_RUNTIME_JIT_FAILED;
+}
+
+int runtimeJitMatchesPrepared(
+    std::uint32_t guestMemoryMiB,
+    std::uint32_t guestProcessorCount)
+{
+    if (guestMemoryMiB == 0 || guestProcessorCount == 0)
+        return 0;
+    return uml::runtime::jit_memory_prepared_for(
+               static_cast<std::size_t>(guestMemoryMiB) * mebibyte,
+               guestProcessorCount,
+               uml::emulator::default_jit_executor_cache_budget)
+        ? 1
+        : 0;
 }
 
 int runtimeAnswerRescuePrompt(
@@ -4457,13 +4980,29 @@ const kernarium_runtime_api runtimeApi {
     .set_camera_rotation = runtimeSetCameraRotation,
     .plan_camera_reserve = runtimePlanCameraReserve,
     .set_memory_pressure_callback = runtimeSetMemoryPressureCallback,
+    .set_audio_activity_callback = runtimeSetAudioActivityCallback,
+    .set_audio_background = runtimeSetAudioBackground,
+    .get_audio_activity = runtimeGetAudioActivity,
+    .jit_matches_prepared = runtimeJitMatchesPrepared,
+    .hold_gpu_when_idle = runtimeHoldGpuWhenIdle,
+    .set_android_display_edges = runtimeSetAndroidDisplayEdges,
+    .set_background_qos = runtimeSetBackgroundQos,
+    .set_audio_media_paused = runtimeSetAudioMediaPaused,
+    .read_gpu_waiters = runtimeReadGpuWaiters,
+    .set_audio_cushion = runtimeSetAudioCushion,
+    .audio_cushion_command = runtimeAudioCushionCommand,
+    .send_stylus = runtimeSendStylus,
+    .set_memory_planning_limit = uml::platform::set_memory_planning_limit_bytes,
+    .set_port_forwards = runtimeSetPortForwards,
+    .enable_port_forwarding = runtimeEnablePortForwarding,
+    .port_forward_states = runtimePortForwardStates,
+    .check_port_forwards = runtimeCheckPortForwards,
     .set_display_layers_callback = runtimeSetDisplayLayersCallback,
     .display_alpha_at = runtimeDisplayAlphaAt,
     .set_video_frames_callback = runtimeSetVideoFramesCallback,
     .set_video_layers_callback = runtimeSetVideoLayersCallback,
     .set_held_video_layers = runtimeSetHeldVideoLayers,
     .answer_rescue_prompt = runtimeAnswerRescuePrompt,
-    .send_stylus = runtimeSendStylus,
     .set_microphone_state_callback = runtimeSetMicrophoneStateCallback,
     .set_camera_mode = runtimeSetCameraMode,
     .connect_guest_socket = runtimeConnectGuestSocket,
@@ -4472,53 +5011,18 @@ const kernarium_runtime_api runtimeApi {
 
 } // namespace
 
-#if KERNARIUM_AUTOMATION_JOB_AT_START
-/* An automation runtime tells the application whether the launch asked for the
- * background job to start with the guest (see KernariumRuntime.h). The
- * application finds this symbol only in a runtime built for automation. */
-extern "C" KERNARIUM_RUNTIME_EXPORT int
-kernarium_runtime_automation_job_at_start(void)
-{
-    using kernarium::automation::JobAtStart;
-    const char* value =
-        std::getenv(kernarium::automation::jobAtStartVariable);
-    switch (kernarium::automation::parseJobAtStart(value)) {
-    case JobAtStart::on:
-        return 1;
-    case JobAtStart::invalid:
-        std::fprintf(
-            stderr,
-            "Kernarium: %s must be 0 or 1, not '%s'; no job is started\n",
-            kernarium::automation::jobAtStartVariable,
-            value);
-        return 0;
-    case JobAtStart::off:
-        break;
-    }
-    return 0;
-}
+#define KERNARIUM_RUNTIME_STAMP_TEXT_(value) #value
+#define KERNARIUM_RUNTIME_STAMP_TEXT(value) \
+    KERNARIUM_RUNTIME_STAMP_TEXT_(value)
 
-/* The delay an automation launch asked for before the guest's GPU is held in
- * the background (see KernariumRuntime.h). */
-extern "C" KERNARIUM_RUNTIME_EXPORT int
-kernarium_runtime_automation_hold_delay_ms(void)
-{
-    const char* value =
-        std::getenv(kernarium::automation::holdDelayVariable);
-    const auto delay = kernarium::automation::parseHoldDelayMs(value);
-    if (!delay.valid) {
-        std::fprintf(
-            stderr,
-            "Kernarium: %s must be a whole number of milliseconds from 0 to "
-            "%d, not '%s'; the GPU is held at once\n",
-            kernarium::automation::holdDelayVariable,
-            kernarium::automation::holdDelayMaximumMs,
-            value);
-        return 0;
-    }
-    return delay.milliseconds;
-}
-#endif
+/* The API version this binary was compiled for, as text that scripts/
+ * check-runtime-api-version.py reads without loading the runtime: the
+ * packagers refuse a runtime of another version, which the application's
+ * loader would refuse at launch. */
+extern "C" __attribute__((used, visibility("default"))) const char
+    kernarium_runtime_api_stamp[] =
+        "kernarium-runtime-api-version="
+        KERNARIUM_RUNTIME_STAMP_TEXT(KERNARIUM_RUNTIME_API_VERSION);
 
 extern "C" const kernarium_runtime_api* kernarium_runtime_get_api_v28(void)
 {

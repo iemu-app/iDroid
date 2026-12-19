@@ -11,30 +11,35 @@ public enum RootReport {
     public static let name = "andarium/root.txt"
 
     /// `lastBoot` is the ramdisk the last boot used as the runtime's record of
-    /// that boot says (`SessionRecord.ramdisk`), nil when no record says. A
+    /// that boot says (`SessionRecord.ramdisk`), nil when no record says.
+    /// `safeStart` is that this process's last start was the person's "Start in
+    /// safe mode"; the runtime's own start log carries what it did with it. A
     /// release with KernelSU (`kernelSU`) is reported by its own lines, with
     /// the switch the last boot stated (`lastKernelSU`, `SessionRecord.kernelSU`).
     public static func entry(
-        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil,
+        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil, safeStart: Bool = false,
         kernelSU: KernelSURelease? = nil, lastKernelSU: SessionRecord.BootKernelSU? = nil
     ) -> BugReportArchive.Entry {
         .init(
             name: name,
             data: Data(
-                text(state: state, release: release, lastBoot: lastBoot, kernelSU: kernelSU, lastKernelSU: lastKernelSU)
-                    .utf8))
+                text(
+                    state: state, release: release, lastBoot: lastBoot, safeStart: safeStart, kernelSU: kernelSU,
+                    lastKernelSU: lastKernelSU
+                ).utf8))
     }
 
     public static func text(
-        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil,
+        state: RootState, release: RootRelease?, lastBoot: SessionRecord.BootRamdisk? = nil, safeStart: Bool = false,
         kernelSU: KernelSURelease? = nil, lastKernelSU: SessionRecord.BootKernelSU? = nil
     ) -> String {
-        if kernelSU != nil { return kernelSUText(state: state, lastBoot: lastKernelSU) }
+        if kernelSU != nil { return kernelSUText(state: state, lastBoot: lastKernelSU, safeStart: safeStart) }
         let booted = lastBoot.map { $0 == .root ? "yes" : "no" } ?? "unknown"
         var lines = [
             "root switch: \(state.on ? "on" : "off")",
             "last start booted the Magisk ramdisk: \(booted)",
         ]
+        if safeStart { lines.append("last start: safe mode") }
         lines.append(contentsOf: attentionLines(state.attention))
         lines.append("the release carries root: \(release.map { "Magisk \($0.versionName) (\($0.versionCode))" } ?? "no")")
         lines.append(
@@ -54,11 +59,12 @@ public enum RootReport {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    static func kernelSUText(state: RootState, lastBoot: SessionRecord.BootKernelSU?) -> String {
+    static func kernelSUText(state: RootState, lastBoot: SessionRecord.BootKernelSU?, safeStart: Bool) -> String {
         var lines = [
             "root switch: \(state.on ? "on" : "off")",
             "last start's KernelSU switch: \(lastBoot?.rawValue ?? "unknown")",
         ]
+        if safeStart { lines.append("last start: safe mode") }
         lines.append(contentsOf: attentionLines(state.attention))
         lines.append("the release carries root: KernelSU")
         return lines.joined(separator: "\n") + "\n"

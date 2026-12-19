@@ -193,6 +193,9 @@ uml_add_unit_test(
 uml_add_unit_test(
     NAME runtime-waiting-start-memory-limit
     COMMAND uml_runtime_sequential_run_tests waiting-start-memory-limit)
+uml_add_unit_test(
+    NAME runtime-waiting-start-spent-guest
+    COMMAND uml_runtime_sequential_run_tests waiting-start-spent-guest)
 # Where the build has the ahead-of-time component: the release of a cleanly
 # powered-off guest ends its session, and the next one chooses the component
 # afresh, whatever the last one did.
@@ -217,7 +220,9 @@ if(TARGET uml_arm64_aot_framework)
     foreach(_uml_aot_mode IN ITEMS release-race-off-then-on
             release-race-on-then-off release-race-mismatched
             restart-keeps-aot-on restart-keeps-aot-off
-            failed-start-keeps-aot-choice failed-restart-keeps-aot-choice)
+            failed-start-keeps-aot-choice failed-restart-keeps-aot-choice
+            unfunded-budget-refuses-aot-on unfunded-budget-is-jit-alone
+            gadgets-take-aot-whatever-the-jit-budget)
         uml_add_unit_test(
             NAME runtime-${_uml_aot_mode}
             COMMAND uml_runtime_sequential_run_tests ${_uml_aot_mode})
@@ -226,6 +231,11 @@ if(TARGET uml_arm64_aot_framework)
 else()
     target_compile_definitions(uml_runtime_sequential_run_tests PRIVATE
         UML_TEST_AOT=0 UML_TEST_KERNEL_RUNNER=0)
+    # A build without it refuses a launch that insists on it, and says that
+    # is why, not the JIT's cache budget.
+    uml_add_unit_test(
+        NAME runtime-no-component-budget
+        COMMAND uml_runtime_sequential_run_tests no-component-budget)
 endif()
 
 add_executable(uml_runtime_x86_tier_tests x86_tier_tests.cpp)
@@ -259,6 +269,30 @@ uml_add_unit_test(
     TIMEOUT 120)
 set_tests_properties(runtime-thread-fence
     runtime-thread-fence-registry-overflow PROPERTIES RUN_SERIAL TRUE)
+
+add_executable(uml_runtime_kernel_thread_claim_tests kernel_thread_claim_tests.cpp)
+target_link_libraries(uml_runtime_kernel_thread_claim_tests PRIVATE
+    UML::RuntimeThreadFence)
+uml_add_unit_test(
+    NAME runtime-kernel-thread-claim-held-wait
+    COMMAND uml_runtime_kernel_thread_claim_tests held-wait
+    TIMEOUT 30)
+uml_add_unit_test(
+    NAME runtime-kernel-thread-claim-reclaimed-slot
+    COMMAND uml_runtime_kernel_thread_claim_tests reclaimed-slot
+    TIMEOUT 30)
+uml_add_unit_test(
+    NAME runtime-kernel-thread-claim-freeing-slot
+    COMMAND uml_runtime_kernel_thread_claim_tests freeing-slot
+    TIMEOUT 30)
+uml_add_unit_test(
+    NAME runtime-kernel-thread-claim-confirm-full
+    COMMAND uml_runtime_kernel_thread_claim_tests confirm-full
+    TIMEOUT 30)
+set_tests_properties(runtime-kernel-thread-claim-held-wait
+    runtime-kernel-thread-claim-reclaimed-slot
+    runtime-kernel-thread-claim-freeing-slot
+    runtime-kernel-thread-claim-confirm-full PROPERTIES RUN_SERIAL TRUE)
 
 # The session record's checkpoint thread is held by the fence, and keeps its
 # cadence.

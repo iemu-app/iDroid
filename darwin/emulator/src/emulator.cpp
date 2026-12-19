@@ -13,6 +13,7 @@
 #include "guest_console.hpp"
 #include "guest_hand_back.hpp"
 #include "guest_hibernation.hpp"
+#include "guest_hold_participant.hpp"
 #include "guest_statistics.hpp"
 #include "kernel_signal_scope.hpp"
 #include "memory_pressure_response.hpp"
@@ -20,6 +21,7 @@
 #include "session_record.hpp"
 #include "stall_watch.hpp"
 #include "start_refusal.hpp"
+#include "start_descriptors.hpp"
 #include "thread_fence.hpp"
 #include "virtual_jetsam.hpp"
 #include "x86_runtime_support.hpp"
@@ -220,13 +222,48 @@ void write_line(const char *before, unsigned number,
 	(void)!::write(STDERR_FILENO, line, size);
 }
 
-/* The fence's condition for the plain hold, with every thread stopped: none
- * of them owns the guest file registry, so the release and the restore of the
- * disk locks cannot wait on a stopped owner. */
-[[nodiscard]] bool registry_idle(void *) noexcept
+/* What both holds accept a moment on, with every thread stopped: none of them
+ * owns the guest file registry, so the release and the restore of the disk
+ * locks cannot wait on a stopped owner; and the process's audio has given way
+ * to the hold, so none of them is inside the system's audio session. */
+[[nodiscard]] bool guest_hold_condition() noexcept
 {
-	return ::uml::runtime::guest_file_registry_idle();
+	return ::uml::runtime::guest_file_registry_idle() &&
+		::uml::runtime::guest_hold_settled();
 }
+
+[[nodiscard]] bool guest_hold_condition(void *) noexcept
+{
+	return guest_hold_condition();
+}
+
+/* The hold the process's audio participant is under for one handle, begun
+ * when the guest's suspension is confirmed and ended where the host gives the
+ * guest back, or with the handle. It is declared before the handle's
+ * hibernation and fence, so that its end comes after theirs. */
+class ParticipantHold final {
+public:
+	ParticipantHold() = default;
+	ParticipantHold(const ParticipantHold &) = delete;
+	ParticipantHold &operator=(const ParticipantHold &) = delete;
+	~ParticipantHold() { end(); }
+
+	/* A hold that is on, here or in another handle, is not begun again. */
+	void begin() noexcept
+	{
+		if (!began_)
+			began_ = ::uml::runtime::begin_guest_hold();
+	}
+
+	void end() noexcept
+	{
+		if (std::exchange(began_, false))
+			::uml::runtime::end_guest_hold();
+	}
+
+private:
+	bool began_{};
+};
 
 [[nodiscard]] int guest_request_result(
 	::uml::device::GuestRequest request) noexcept
@@ -357,6 +394,7 @@ std::atomic<std::uintptr_t> test_native_kernel_window_start{
 /* Where the pre-start RAM trial of a run is made, instead of in the run's
  * window; 0 for the window. */
 std::atomic<std::uintptr_t> test_guest_ram_trial_start{0};
+std::atomic<std::uintptr_t> test_native_window_publish_end{0};
 /* Whether every run's window is one the host places, as on an iOS device. */
 std::atomic_bool test_native_kernel_window_by_the_host{false};
 #endif
@@ -439,13 +477,16 @@ private:
 	bool kept_{};
 };
 
-#if UML_EMULATOR_HAS_KERNEL_RUNNER
-/* What the loader calls as it enters the kernel (uml_elf_run). */
-void keep_aot_choice(void *scope) noexcept
-{
-	static_cast<AotChoiceScope *>(scope)->keep();
-}
-#endif
+struct KernelEntryState final {
+	AotChoiceScope &choice;
+	StartDescriptors &descriptors;
+
+	void enter() noexcept
+	{
+		choice.keep();
+		descriptors.release_to_kernel();
+	}
+};
 
 class ProcessAddressSpaceAdmission final {
 public:
@@ -540,6 +581,11 @@ void place_guest_ram_trial(std::uintptr_t start) noexcept
 	test_guest_ram_trial_start.store(start, std::memory_order_release);
 }
 
+void set_native_window_publish_end(std::uintptr_t end) noexcept
+{
+	test_native_window_publish_end.store(end, std::memory_order_release);
+}
+
 void set_guest_hand_back_hook(GuestHandBackHook hook, void *context) noexcept
 {
 	guest_hand_back_hook_context.store(context, std::memory_order_release);
@@ -617,7 +663,8 @@ public:
 	}
 
 	[[nodiscard]] int run(int argc, const char *const argv[],
-			      const char *const envp[])
+			      const char *const envp[],
+			      StartDescriptors &descriptors)
 	{
 		/* The mark of the last run of this handle is gone before anything of
 		 * this one can fail, so that a result this run returns for another
@@ -693,13 +740,44 @@ public:
 		 * A start that fails after it and before its guest runs puts the
 		 * session's choice back (AotChoiceScope). */
 		AotChoiceScope choice_scope;
+		[[maybe_unused]] KernelEntryState kernel_entry{choice_scope, descriptors};
 		if (!prepared.informational) {
 			::uml::runtime::AotRelease release{
 				.id = prepared.aot_release_id,
 				.manifest_sha256 = prepared.aot_manifest_sha256,
-				.system_sha256 = prepared.aot_system_sha256};
-			if (!::uml::runtime::select_aot(prepared.aot,
-				    prepared.aot_release_stated ? &release : nullptr))
+				.system_sha256 = prepared.aot_system_sha256,
+				.has_as_built = prepared.aot_as_built_stated,
+				.as_built_manifest_sha256 =
+					prepared.aot_as_built_manifest_sha256};
+			/* A JIT run's cache budget must fund the component's tables as
+			 * well as the JIT's caches (the geometry takes them out of the
+			 * budget, and the memory a device prepared for it fits): where
+			 * it cannot, the run is the JIT's alone, and a launch that
+			 * insists on the component does not start. A build without the
+			 * component has no tables to fund: select_aot gives its own
+			 * reason, and the budget is not blamed. */
+			auto aot = prepared.aot;
+			std::string_view forced_off;
+			if (::uml::runtime::aot_in_build() &&
+			    runtime_.execution_engine() ==
+				    ::uml::runtime::ExecutionEngine::jit &&
+			    !::uml::runtime::translation_cache_funds_aot(
+				    prepared.jit_cache_budget, prepared.guest_cpus,
+				    prepared.jit_executor_cache_budget)) {
+				if (aot == ::uml::runtime::AotSelection::on) {
+					std::fputs("Darwin AOT: not entered: the JIT's "
+						   "cache budget leaves no room for it; the "
+						   "launch asked for it and does not start\n",
+						stderr);
+					return -UML_EMULATOR_UNSUPPORTED;
+				}
+				aot = ::uml::runtime::AotSelection::off;
+				forced_off = "the JIT's cache budget leaves no room "
+					     "for it";
+			}
+			if (!::uml::runtime::select_aot(aot,
+				    prepared.aot_release_stated ? &release : nullptr,
+				    forced_off))
 				return -UML_EMULATOR_UNSUPPORTED;
 		}
 		/* The settings the whole process keeps, published only once the run owns
@@ -751,7 +829,8 @@ public:
 		 * kernel starts, and the run fails with a result of its own: past
 		 * this point the kernel answers a refused mapping by ending the
 		 * process. */
-		const auto native_layout = run_native_kernel_layout(
+		::uml::runtime::capture_process_entitlements();
+		auto native_layout = run_native_kernel_layout(
 			prepared.guest_memory_bytes);
 		if (!native_layout.valid)
 			return native_layout.reservation_failed ?
@@ -776,6 +855,11 @@ public:
 			    guest_ram_trial_layout(native_layout),
 			    prepared.guest_memory_bytes))
 			return refused_for_memory();
+#if UML_EMULATOR_TESTING
+		if (const auto end = test_native_window_publish_end.load(
+			    std::memory_order_acquire); end != 0)
+			native_layout.window_end = end;
+#endif
 		const ::uml::runtime::NativeKernelLayoutScope layout_scope{
 			native_layout};
 		if (!layout_scope.entered())
@@ -927,7 +1011,7 @@ public:
 			/* The kernel's own process state is the run's to restore, as
 			 * the loader restores it around a real kernel. */
 			const ::uml::runtime::KernelSignalScope kernel_signals{0, 0};
-			choice_scope.keep();
+			kernel_entry.enter();
 			return entry(static_cast<int>(arguments.size()),
 				argument_pointers.data(), environment_pointers.data());
 		}
@@ -954,7 +1038,9 @@ public:
 			native_layout.reserved ? native_layout.window_start : 0U,
 			native_layout.reserved ? native_layout.window_end : 0U,
 			static_cast<int>(arguments.size()), argument_pointers.data(),
-			environment_pointers.data(), keep_aot_choice, &choice_scope);
+			environment_pointers.data(), [](void *state) noexcept {
+				static_cast<KernelEntryState *>(state)->enter();
+			}, &kernel_entry);
 		return result;
 #else
 		return -UML_EMULATOR_UNSUPPORTED;
@@ -1113,6 +1199,11 @@ public:
 			::uml::runtime::SettleKind::quiesce_resident :
 			::uml::runtime::SettleKind::quiesce, outcome.storage,
 			outcome.suspension);
+		/* The process's audio gives way once the guest is known to sleep:
+		 * the hold below is accepted only after it has. A suspension that
+		 * was not confirmed is no hold. */
+		if (guest_suspension_ == ::uml::device::GuestSuspension::system)
+			participant_hold_.begin();
 		const auto result = ::uml::runtime::sync_guest_files();
 		/* Last, with the guest asleep and its files on disk. */
 		if (guest_suspension_ == ::uml::device::GuestSuspension::system)
@@ -1130,7 +1221,7 @@ public:
 		return static_cast<int>(result.failed);
 	}
 
-	void resume() noexcept
+	[[nodiscard]] int resume() noexcept
 	{
 		/* A hibernation still writing leaves what it has not reached in the
 		 * process. */
@@ -1140,18 +1231,25 @@ public:
 		 * woken. A restore that fails ends the process and does not
 		 * return; where the end is replaced, nothing is woken either. */
 		if (!bring_back_guest_locked())
-			return;
-		const auto suspension = std::exchange(guest_suspension_,
-			::uml::device::GuestSuspension::none);
+			return -UML_EMULATOR_RUNTIME_ERROR;
+		participant_hold_.end();
 		::uml::runtime::note_host_wake();
 		/* The host may have changed its thermal state or power mode while
 		 * the process was suspended, and the system's notice with it: the
 		 * stall watch reads them once. */
 		::uml::runtime::request_host_state_reading();
-		::uml::device::resume_guest(suspension);
+		const auto wake = ::uml::device::resume_guest(guest_suspension_);
+		if (wake != ::uml::device::GuestRequest::done) {
+			/* Host resources are already restored. Keep only the obligation
+			 * to confirm the wake, never treat this as known asleep again. */
+			guest_suspension_ = ::uml::device::GuestSuspension::unconfirmed;
+			return guest_request_result(wake);
+		}
+		guest_suspension_ = ::uml::device::GuestSuspension::none;
 		/* What was wanted while the guest slept, and a change that did not
 		 * go through before: one that fails stays owed. */
 		(void)apply_trimming(true);
+		return UML_EMULATOR_OK;
 	}
 
 	/* The guest's periodic trimmer runs while the application wants it or
@@ -1376,6 +1474,12 @@ public:
 		return ::uml::runtime::current_context() == &runtime_;
 	}
 
+	[[nodiscard]] bool guest_boot_completed() const noexcept
+	{
+		return boot_signal_ready_.load(std::memory_order_acquire) &&
+			guest_running() && ::uml::runtime::console_boot_completed();
+	}
+
 	[[nodiscard]] ::uml::runtime::ExecutionEngine
 	execution_engine() const noexcept
 	{
@@ -1514,6 +1618,7 @@ private:
 		if (guest_hold_ == GuestHold::fence)
 			guest_fence_->release();
 		guest_hold_ = GuestHold::none;
+		participant_hold_.end();
 		guest_hold_failure_logged_ = false;
 		guest_suspension_ = ::uml::device::GuestSuspension::none;
 		guest_file_locks_released_ = false;
@@ -1591,9 +1696,11 @@ private:
 		explicit RunEndRecorder(Emulator &emulator) noexcept
 			: emulator_{emulator}
 		{
+			emulator_.boot_signal_ready_.store(true, std::memory_order_release);
 		}
 		~RunEndRecorder()
 		{
+			emulator_.boot_signal_ready_.store(false, std::memory_order_release);
 			{
 				const LifecycleLock lock{emulator_};
 				(void)::uml::runtime::release_guest_file_locks(true);
@@ -1680,8 +1787,7 @@ private:
 			publish_hibernation(hibernation_.get());
 		}
 		if (!resident && hibernation_ != nullptr) {
-			switch (hibernation_->hold(
-				&::uml::runtime::guest_file_registry_idle)) {
+			switch (hibernation_->hold(&guest_hold_condition)) {
 			case ::uml::runtime::HibernationHold::held:
 				guest_hold_ = GuestHold::hibernation;
 				return true;
@@ -1699,7 +1805,7 @@ private:
 			return false;
 		}
 		if (!guest_fence_->hold(::uml::runtime::guest_hold_budget_ms,
-			    &registry_idle)) {
+			    &guest_hold_condition)) {
 			guest_hold_failure_ = guest_fence_->report().failure;
 			return false;
 		}
@@ -1846,6 +1952,9 @@ private:
 		bool held_{};
 	};
 	bool guest_file_locks_released_{};
+	/* The process's audio under the host's hold, ended after the threads and
+	 * the RAM are back (members are destroyed in reverse order). */
+	ParticipantHold participant_hold_;
 	/* What holds the quiesced guest's threads: its hibernation, or a fence
 	 * of the handle's own where the RAM is not hibernated. Guarded by the
 	 * lifecycle mutex, like the fence. */
@@ -1896,6 +2005,7 @@ private:
 	/* Set where a run is refused for want of memory before its kernel starts,
 	 * and cleared when the next run of the handle begins. */
 	std::atomic_bool start_refused_for_memory_{false};
+	std::atomic_bool boot_signal_ready_{false};
 
 	/* The result of a run refused for want of memory before its kernel
 	 * started, with the mark that says so: the same number also comes from a
@@ -1951,6 +2061,11 @@ bool start_refused_for_memory(const uml_emulator *emulator) noexcept
 {
 	return emulator != nullptr &&
 		emulator->implementation.start_refused_for_memory();
+}
+
+bool guest_boot_completed(const uml_emulator *emulator) noexcept
+{
+	return emulator != nullptr && emulator->implementation.guest_boot_completed();
 }
 
 } // namespace uml::emulator
@@ -2055,18 +2170,25 @@ extern "C" int uml_emulator_get_capabilities(
 	return UML_EMULATOR_OK;
 }
 
-extern "C" int uml_emulator_run(uml_emulator *emulator, int argc,
-			       const char *const argv[], const char *const envp[])
+int uml::emulator::run_with_descriptors(uml_emulator *emulator, int argc,
+	const char *const argv[], const char *const envp[],
+	StartDescriptors descriptors) noexcept
 {
 	if (emulator == nullptr)
 		return -UML_EMULATOR_INVALID_ARGUMENT;
 	try {
-		return emulator->implementation.run(argc, argv, envp);
+		return emulator->implementation.run(argc, argv, envp, descriptors);
 	} catch (const std::bad_alloc &) {
 		return -UML_EMULATOR_OUT_OF_MEMORY;
 	} catch (...) {
 		return -UML_EMULATOR_RUNTIME_ERROR;
 	}
+}
+
+extern "C" int uml_emulator_run(uml_emulator *emulator, int argc,
+			       const char *const argv[], const char *const envp[])
+{
+	return uml::emulator::run_with_descriptors(emulator, argc, argv, envp, {});
 }
 
 extern "C" int uml_emulator_get_run_end(const uml_emulator *emulator,
@@ -2156,10 +2278,11 @@ extern "C" int uml_emulator_quiesce_resident(uml_emulator *emulator,
 	return failed;
 }
 
-extern "C" void uml_emulator_resume(uml_emulator *emulator)
+extern "C" int uml_emulator_resume(uml_emulator *emulator)
 {
-	if (emulator != nullptr)
-		emulator->implementation.resume();
+	if (emulator == nullptr)
+		return -UML_EMULATOR_INVALID_ARGUMENT;
+	return emulator->implementation.resume();
 }
 
 extern "C" void uml_emulator_wake(uml_emulator *emulator)

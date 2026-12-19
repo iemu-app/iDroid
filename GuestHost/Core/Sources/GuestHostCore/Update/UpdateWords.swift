@@ -2,23 +2,27 @@
 
 import Foundation
 
-/// Every sentence of the update notice, in the application's four languages.
+/// Every sentence of the update notice, in the application's languages.
 /// They are the application's own: from the version file only the version,
 /// the build, the day and the size are shown, formatted here and nowhere else.
 /// The words live in this package's catalog (`Resources/Localizable.xcstrings`)
-/// so Kernarium and Andarium say them the same way; the application's name is
+/// so the applications say them the same way; the application's name is
 /// the one thing each passes in.
 ///
-/// Each sentence is read in the person's language, as the bundle negotiates it.
+/// Each sentence uses the language negotiated by the application bundle.
 /// A test reads one in another by `language`, so that it does not depend on the
 /// machine's.
 public nonisolated enum UpdateWords {
-    /// The language the words are read in: the one the resource bundle
-    /// negotiates for this process, unless a test names another.
+    /// An explicit language for a scoped lookup, used by the translation tests.
     @TaskLocal static var language: Locale?
 
     private static var locale: Locale {
-        language ?? Locale(identifier: Bundle.module.preferredLocalizations.first ?? "en")
+        language ?? applicationLocale(Bundle.main.preferredLocalizations)
+    }
+
+    static func applicationLocale(_ preferredLocalizations: [String]) -> Locale {
+        let language = preferredLocalizations.first ?? "en"
+        return Locale(identifier: language == "Base" ? "en" : language)
     }
 
     private static var bundle: LocalizedStringResource.BundleDescription { .atURL(Bundle.module.bundleURL) }
@@ -88,7 +92,7 @@ public nonisolated enum UpdateWords {
     public static var sameAppleID: String {
         String(
             localized: LocalizedStringResource(
-                "Install it with the same Apple ID and the same app as before, so it replaces this version and keeps your virtual machine.",
+                "Use the same Apple ID and app as before to keep your virtual machine.",
                 locale: locale, bundle: bundle))
     }
 
@@ -130,7 +134,7 @@ public nonisolated enum UpdateWords {
     public static var checkFootnote: String {
         String(
             localized: LocalizedStringResource(
-                "Checks once a day for a newer version. Sends no account, identifier or usage data.", locale: locale,
+                "Checks once a day. Sends no account, identifier or usage data.", locale: locale,
                 bundle: bundle))
     }
 

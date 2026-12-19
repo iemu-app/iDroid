@@ -39,6 +39,10 @@ file(READ "${REPLY_ROOT}/${CACHE_FILE}" CACHE_JSON)
 # A tree that names no platform is held to the iOS rules.
 set(APPLE_PLATFORM "unset")
 set(GPU_SOFTWARE_RENDERER_CACHE "")
+# A tree that names no slice is held to the arm64 rules.
+set(MAINLINE_KERNEL_SLICE "unset")
+set(X86_64_JIT_CACHE "")
+set(KERNARIUM_RUNTIME_CACHE "")
 string(JSON CACHE_ENTRY_COUNT LENGTH "${CACHE_JSON}" entries)
 foreach(INDEX RANGE 0 ${CACHE_ENTRY_COUNT})
     if(INDEX EQUAL CACHE_ENTRY_COUNT)
@@ -49,6 +53,15 @@ foreach(INDEX RANGE 0 ${CACHE_ENTRY_COUNT})
         string(JSON APPLE_PLATFORM GET "${CACHE_JSON}" entries ${INDEX} value)
     elseif(CACHE_ENTRY_NAME STREQUAL "UML_GPU_SOFTWARE_RENDERER")
         string(JSON GPU_SOFTWARE_RENDERER_CACHE
+            GET "${CACHE_JSON}" entries ${INDEX} value)
+    elseif(CACHE_ENTRY_NAME STREQUAL "UML_MAINLINE_KERNEL_SLICE")
+        string(JSON MAINLINE_KERNEL_SLICE
+            GET "${CACHE_JSON}" entries ${INDEX} value)
+    elseif(CACHE_ENTRY_NAME STREQUAL "UML_BUILD_X86_64_JIT")
+        string(JSON X86_64_JIT_CACHE
+            GET "${CACHE_JSON}" entries ${INDEX} value)
+    elseif(CACHE_ENTRY_NAME STREQUAL "UML_BUILD_KERNARIUM_RUNTIME")
+        string(JSON KERNARIUM_RUNTIME_CACHE
             GET "${CACHE_JSON}" entries ${INDEX} value)
     endif()
 endforeach()
@@ -103,7 +116,10 @@ set(UML_LAYER_EDGES_emulator api runtime device)
 set(UML_LAYER_EDGES_app api emulator device)
 
 function(uml_architecture_edge_allowed FROM TO OUTPUT)
-    if(FROM STREQUAL TO OR TO IN_LIST UML_LAYER_EDGES_${FROM})
+    # list(FIND), not if(IN_LIST): a script run with cmake -P sets no policy
+    # version, so CMP0057 is unset and IN_LIST is not an operator.
+    list(FIND UML_LAYER_EDGES_${FROM} "${TO}" EDGE_AT)
+    if(FROM STREQUAL TO OR NOT EDGE_AT EQUAL -1)
         set(${OUTPUT} TRUE PARENT_SCOPE)
     else()
         set(${OUTPUT} FALSE PARENT_SCOPE)
@@ -281,17 +297,261 @@ foreach(TARGET_NAME IN LISTS ARCHITECTURE_TARGETS)
     endif()
 endforeach()
 
-# The x86-64 JIT embeds FEXCore and is a macOS product only. Outside a macOS
-# configuration no target may be the engine, compile its sources or the
-# runtime seam, compile a source that includes the engine, or link FEXCore.
-# The source-tree audit lets nothing but the engine and the seam include the
-# engine's headers, so these rules keep it out of every iOS product.
-function(uml_audit_macos_only_x86_jit TARGET_NAME TARGET_JSON)
+# The x86-64 JIT embeds FEXCore. It is in two products: a macOS tree, and the
+# iOS device runtime of the x86_64 slice. Every other tree - the iOS Simulator
+# with any slice, the arm64 Linux and Android runtimes of the iOS device, and a
+# tree that names no platform or no slice - has no JIT target, compiles none of
+# its sources or the runtime seam, compiles no source that includes the engine,
+# does not select it in the cache, compiles with DARWIN_UML_X86_64_JIT at 0
+# and links no FEXCore. The source-tree audit lets nothing but the engine and
+# the seam include the engine's headers, so these rules keep it out of every
+# other iOS product. Within the iOS device tree the JIT has one final target,
+# KernariumRuntime.
+if(APPLE_PLATFORM STREQUAL "macos" OR
+   (APPLE_PLATFORM STREQUAL "ios" AND
+    MAINLINE_KERNEL_SLICE STREQUAL "x86_64"))
+    set(X86_64_JIT_SCOPE TRUE)
+else()
+    set(X86_64_JIT_SCOPE FALSE)
+endif()
+set(X86_64_JIT_PREFIX
+    "x86-64 JIT outside macOS and the iOS device x86_64 runtime, in a UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration of the ${MAINLINE_KERNEL_SLICE} kernel slice:")
+if(NOT X86_64_JIT_SCOPE AND X86_64_JIT_CACHE)
+    message(FATAL_ERROR
+        "${X86_64_JIT_PREFIX} cache UML_BUILD_X86_64_JIT is ${X86_64_JIT_CACHE}")
+endif()
+# The x86-64 JIT's definition is 0 outside the JIT products; a bare definition
+# means 1, and the generator expression writes 0 or 1.
+function(uml_audit_x86_jit_definition PREFIX TARGET_NAME TARGET_JSON)
+    string(JSON GROUP_COUNT ERROR_VARIABLE GROUP_ERROR
+        LENGTH "${TARGET_JSON}" compileGroups)
+    if(GROUP_ERROR)
+        set(GROUP_COUNT 0)
+    endif()
+    foreach(GROUP_INDEX RANGE 0 ${GROUP_COUNT})
+        if(GROUP_INDEX EQUAL GROUP_COUNT)
+            break()
+        endif()
+        string(JSON DEFINE_COUNT ERROR_VARIABLE DEFINE_ERROR
+            LENGTH "${TARGET_JSON}" compileGroups ${GROUP_INDEX} defines)
+        if(DEFINE_ERROR)
+            continue()
+        endif()
+        foreach(DEFINE_INDEX RANGE 0 ${DEFINE_COUNT})
+            if(DEFINE_INDEX EQUAL DEFINE_COUNT)
+                break()
+            endif()
+            string(JSON DEFINE GET "${TARGET_JSON}"
+                compileGroups ${GROUP_INDEX} defines ${DEFINE_INDEX} define)
+            # A bare definition means 1; the generator expression writes 0
+            # or 1.
+            if(DEFINE MATCHES "^DARWIN_UML_X86_64_JIT(=(.*))?$")
+                set(DEFINE_VALUE "${CMAKE_MATCH_2}")
+                if(NOT DEFINE_VALUE STREQUAL "0")
+                    message(FATAL_ERROR
+                        "${PREFIX} ${TARGET_NAME} compiles with ${DEFINE}")
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
+# No link fragment of a target names FEXCore. Only executables and shared
+# libraries carry link fragments; a static slice is covered by the source rules
+# and the packaged-product check.
+function(uml_audit_x86_jit_fexcore_link PREFIX TARGET_NAME TARGET_JSON)
+    string(JSON FRAGMENT_COUNT ERROR_VARIABLE FRAGMENT_ERROR
+        LENGTH "${TARGET_JSON}" link commandFragments)
+    if(FRAGMENT_ERROR)
+        return()
+    endif()
+    foreach(FRAGMENT_INDEX RANGE 0 ${FRAGMENT_COUNT})
+        if(FRAGMENT_INDEX EQUAL FRAGMENT_COUNT)
+            break()
+        endif()
+        string(JSON FRAGMENT GET "${TARGET_JSON}"
+            link commandFragments ${FRAGMENT_INDEX} fragment)
+        if(FRAGMENT MATCHES "FEXCore")
+            message(FATAL_ERROR
+                "${PREFIX} ${TARGET_NAME} links FEXCore: ${FRAGMENT}")
+        endif()
+    endforeach()
+endfunction()
+
+# What makes a target carry the x86-64 JIT: it compiles with the definition
+# on, links FEXCore, or compiles one of the JIT's own sources. OUTPUT is what
+# says so, or empty.
+function(uml_x86_jit_carrier_reason TARGET_JSON OUTPUT)
+    set(${OUTPUT} "" PARENT_SCOPE)
+    string(JSON GROUP_COUNT ERROR_VARIABLE GROUP_ERROR
+        LENGTH "${TARGET_JSON}" compileGroups)
+    if(GROUP_ERROR)
+        set(GROUP_COUNT 0)
+    endif()
+    foreach(GROUP_INDEX RANGE 0 ${GROUP_COUNT})
+        if(GROUP_INDEX EQUAL GROUP_COUNT)
+            break()
+        endif()
+        string(JSON DEFINE_COUNT ERROR_VARIABLE DEFINE_ERROR
+            LENGTH "${TARGET_JSON}" compileGroups ${GROUP_INDEX} defines)
+        if(DEFINE_ERROR)
+            continue()
+        endif()
+        foreach(DEFINE_INDEX RANGE 0 ${DEFINE_COUNT})
+            if(DEFINE_INDEX EQUAL DEFINE_COUNT)
+                break()
+            endif()
+            string(JSON DEFINE GET "${TARGET_JSON}"
+                compileGroups ${GROUP_INDEX} defines ${DEFINE_INDEX} define)
+            if(DEFINE MATCHES "^DARWIN_UML_X86_64_JIT(=(.*))?$")
+                if(NOT CMAKE_MATCH_2 STREQUAL "0")
+                    set(${OUTPUT} "compiles with ${DEFINE}" PARENT_SCOPE)
+                    return()
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+    string(JSON FRAGMENT_COUNT ERROR_VARIABLE FRAGMENT_ERROR
+        LENGTH "${TARGET_JSON}" link commandFragments)
+    if(NOT FRAGMENT_ERROR)
+        foreach(FRAGMENT_INDEX RANGE 0 ${FRAGMENT_COUNT})
+            if(FRAGMENT_INDEX EQUAL FRAGMENT_COUNT)
+                break()
+            endif()
+            string(JSON FRAGMENT GET "${TARGET_JSON}"
+                link commandFragments ${FRAGMENT_INDEX} fragment)
+            if(FRAGMENT MATCHES "FEXCore")
+                set(${OUTPUT} "links FEXCore: ${FRAGMENT}" PARENT_SCOPE)
+                return()
+            endif()
+        endforeach()
+    endif()
+    string(JSON SOURCE_COUNT ERROR_VARIABLE SOURCE_ERROR
+        LENGTH "${TARGET_JSON}" sources)
+    if(SOURCE_ERROR)
+        return()
+    endif()
+    foreach(SOURCE_INDEX RANGE 0 ${SOURCE_COUNT})
+        if(SOURCE_INDEX EQUAL SOURCE_COUNT)
+            break()
+        endif()
+        string(JSON SOURCE_PATH GET "${TARGET_JSON}"
+            sources ${SOURCE_INDEX} path)
+        cmake_path(ABSOLUTE_PATH SOURCE_PATH BASE_DIRECTORY "${SOURCE_ROOT}"
+            NORMALIZE OUTPUT_VARIABLE SOURCE_FILE)
+        cmake_path(IS_PREFIX SOURCE_ROOT "${SOURCE_FILE}" NORMALIZE
+            SOURCE_IN_TREE)
+        if(SOURCE_IN_TREE)
+            file(RELATIVE_PATH SOURCE_PATH "${SOURCE_ROOT}" "${SOURCE_FILE}")
+            if(SOURCE_PATH MATCHES
+               "^darwin/(cpu/x86_64/jit/|runtime/x86_jit_runtime\\.cpp$)")
+                set(${OUTPUT} "compiles ${SOURCE_PATH}" PARENT_SCOPE)
+                return()
+            endif()
+        endif()
+    endforeach()
+endfunction()
+
+# The binaries the iOS device x86_64 tree builds besides KernariumRuntime: an
+# executable, a shared library or module, and a static framework, whose
+# archive is a final binary of its own as the framework it is packaged as.
+function(uml_x86_jit_final_target TARGET_JSON OUTPUT)
+    string(JSON TARGET_TYPE GET "${TARGET_JSON}" type)
+    set(${OUTPUT} FALSE PARENT_SCOPE)
+    if(TARGET_TYPE MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+        set(${OUTPUT} TRUE PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT TARGET_TYPE STREQUAL "STATIC_LIBRARY")
+        return()
+    endif()
+    string(JSON ARTIFACT_COUNT ERROR_VARIABLE ARTIFACT_ERROR
+        LENGTH "${TARGET_JSON}" artifacts)
+    if(ARTIFACT_ERROR)
+        return()
+    endif()
+    foreach(ARTIFACT_INDEX RANGE 0 ${ARTIFACT_COUNT})
+        if(ARTIFACT_INDEX EQUAL ARTIFACT_COUNT)
+            break()
+        endif()
+        string(JSON ARTIFACT GET "${TARGET_JSON}"
+            artifacts ${ARTIFACT_INDEX} path)
+        if(ARTIFACT MATCHES "\\.framework/")
+            set(${OUTPUT} TRUE PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+endfunction()
+
+# Everything a final target consumes, objects, archives and frameworks it
+# links or takes the objects of, through every level of the file API's
+# dependencies, carries none of the JIT: a JIT-enabled object library or
+# archive that KernariumRuntime shares with a second final target puts the
+# JIT in that target too.
+function(uml_audit_x86_jit_consumed PREFIX FINAL_NAME FINAL_ID)
+    set(PENDING "${FINAL_ID}")
+    set(SEEN "${FINAL_ID}")
+    list(LENGTH PENDING PENDING_COUNT)
+    while(PENDING_COUNT GREATER 0)
+        list(POP_FRONT PENDING CURRENT_ID)
+        list(FIND TARGET_IDS "${CURRENT_ID}" CURRENT_INDEX)
+        if(NOT CURRENT_INDEX EQUAL -1)
+            list(GET TARGET_FILES ${CURRENT_INDEX} CURRENT_FILE)
+            file(READ "${REPLY_ROOT}/${CURRENT_FILE}" CURRENT_JSON)
+            if(NOT CURRENT_ID STREQUAL FINAL_ID)
+                uml_x86_jit_carrier_reason("${CURRENT_JSON}" CARRIER_REASON)
+                if(CARRIER_REASON)
+                    list(GET TARGET_NAMES ${CURRENT_INDEX} CURRENT_NAME)
+                    message(FATAL_ERROR
+                        "${PREFIX} ${FINAL_NAME} consumes ${CURRENT_NAME}, "
+                        "which ${CARRIER_REASON}")
+                endif()
+            endif()
+            string(JSON DEPENDENCY_COUNT ERROR_VARIABLE DEPENDENCY_ERROR
+                LENGTH "${CURRENT_JSON}" dependencies)
+            if(NOT DEPENDENCY_ERROR)
+                foreach(DEPENDENCY_INDEX RANGE 0 ${DEPENDENCY_COUNT})
+                    if(DEPENDENCY_INDEX EQUAL DEPENDENCY_COUNT)
+                        break()
+                    endif()
+                    string(JSON DEPENDENCY_ID GET "${CURRENT_JSON}"
+                        dependencies ${DEPENDENCY_INDEX} id)
+                    list(FIND SEEN "${DEPENDENCY_ID}" DEPENDENCY_SEEN)
+                    if(DEPENDENCY_SEEN EQUAL -1)
+                        list(APPEND SEEN "${DEPENDENCY_ID}")
+                        list(APPEND PENDING "${DEPENDENCY_ID}")
+                    endif()
+                endforeach()
+            endif()
+        endif()
+        list(LENGTH PENDING PENDING_COUNT)
+    endwhile()
+endfunction()
+
+# The iOS device x86_64 tree is a JIT product, but a single one: its final
+# targets (an executable, a shared library or framework, a module, a static
+# framework) other than KernariumRuntime, installed or not, neither link
+# FEXCore nor compile with the JIT on, and consume no target that does. The
+# targets that feed KernariumRuntime alone (objects, archives, interface
+# libraries) are the JIT's own.
+function(uml_audit_ios_x86_jit_final_consumers TARGET_NAME TARGET_ID TARGET_JSON)
+    uml_x86_jit_final_target("${TARGET_JSON}" TARGET_IS_FINAL)
+    if(NOT TARGET_IS_FINAL OR TARGET_NAME STREQUAL "KernariumRuntime")
+        return()
+    endif()
     set(PREFIX
-        "macOS-only x86-64 JIT in a UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration:")
+        "x86-64 JIT in a final target other than KernariumRuntime of the iOS device x86_64 tree:")
+    uml_audit_x86_jit_definition("${PREFIX}" "${TARGET_NAME}" "${TARGET_JSON}")
+    uml_audit_x86_jit_fexcore_link("${PREFIX}" "${TARGET_NAME}" "${TARGET_JSON}")
+    uml_audit_x86_jit_consumed("${PREFIX}" "${TARGET_NAME}" "${TARGET_ID}")
+endfunction()
+
+function(uml_audit_x86_jit_scope TARGET_NAME TARGET_JSON)
+    set(PREFIX "${X86_64_JIT_PREFIX}")
     if(TARGET_NAME STREQUAL "uml_x86_64_jit")
         message(FATAL_ERROR "${PREFIX} target ${TARGET_NAME}")
     endif()
+    uml_audit_x86_jit_definition("${PREFIX}" "${TARGET_NAME}" "${TARGET_JSON}")
     string(JSON SOURCE_COUNT ERROR_VARIABLE SOURCE_ERROR
         LENGTH "${TARGET_JSON}" sources)
     if(SOURCE_ERROR)
@@ -333,6 +593,81 @@ function(uml_audit_macos_only_x86_jit TARGET_NAME TARGET_JSON)
                 "includes cpu/x86_64/jit/")
         endif()
     endforeach()
+    uml_audit_x86_jit_fexcore_link("${PREFIX}" "${TARGET_NAME}" "${TARGET_JSON}")
+endfunction()
+
+# The x86-64 gadget engine and the numeric libraries only it links (SoftFloat
+# and FEX's 128-bit functions) are in two products: a macOS tree, and the iOS
+# runtime of the x86_64 slice. Every other iOS tree, the arm64 Linux and
+# Android runtimes among them, has no engine target, compiles no engine source,
+# builds no x86-64 guest (DARWIN_UML_X86_64_GUEST and
+# DARWIN_UML_X86_64_USERSPACE_ONLY stay 0) and links neither library.
+function(uml_audit_ios_x86_engine_scope TARGET_NAME TARGET_JSON)
+    set(PREFIX
+        "x86-64 engine in a UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration of the ${MAINLINE_KERNEL_SLICE} kernel slice:")
+    if(TARGET_NAME MATCHES "^uml_x86_64_(target|gadgets)$")
+        message(FATAL_ERROR "${PREFIX} target ${TARGET_NAME}")
+    endif()
+    string(JSON GROUP_COUNT ERROR_VARIABLE GROUP_ERROR
+        LENGTH "${TARGET_JSON}" compileGroups)
+    if(GROUP_ERROR)
+        set(GROUP_COUNT 0)
+    endif()
+    foreach(GROUP_INDEX RANGE 0 ${GROUP_COUNT})
+        if(GROUP_INDEX EQUAL GROUP_COUNT)
+            break()
+        endif()
+        string(JSON DEFINE_COUNT ERROR_VARIABLE DEFINE_ERROR
+            LENGTH "${TARGET_JSON}" compileGroups ${GROUP_INDEX} defines)
+        if(DEFINE_ERROR)
+            continue()
+        endif()
+        foreach(DEFINE_INDEX RANGE 0 ${DEFINE_COUNT})
+            if(DEFINE_INDEX EQUAL DEFINE_COUNT)
+                break()
+            endif()
+            string(JSON DEFINE GET "${TARGET_JSON}"
+                compileGroups ${GROUP_INDEX} defines ${DEFINE_INDEX} define)
+            # A bare definition means 1; the generator expression writes 0
+            # or 1.
+            if(DEFINE MATCHES
+               "^DARWIN_UML_X86_64_(GUEST|USERSPACE_ONLY)(=(.*))?$")
+                set(DEFINE_VALUE "${CMAKE_MATCH_3}")
+                if(NOT DEFINE_VALUE STREQUAL "0")
+                    message(FATAL_ERROR
+                        "${PREFIX} ${TARGET_NAME} compiles with ${DEFINE}")
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+    string(JSON SOURCE_COUNT ERROR_VARIABLE SOURCE_ERROR
+        LENGTH "${TARGET_JSON}" sources)
+    if(SOURCE_ERROR)
+        set(SOURCE_COUNT 0)
+    endif()
+    foreach(SOURCE_INDEX RANGE 0 ${SOURCE_COUNT})
+        if(SOURCE_INDEX EQUAL SOURCE_COUNT)
+            break()
+        endif()
+        string(JSON COMPILE_GROUP ERROR_VARIABLE COMPILE_GROUP_ERROR
+            GET "${TARGET_JSON}" sources ${SOURCE_INDEX} compileGroupIndex)
+        if(COMPILE_GROUP_ERROR)
+            continue()
+        endif()
+        string(JSON SOURCE_PATH GET "${TARGET_JSON}"
+            sources ${SOURCE_INDEX} path)
+        cmake_path(ABSOLUTE_PATH SOURCE_PATH BASE_DIRECTORY "${SOURCE_ROOT}"
+            NORMALIZE OUTPUT_VARIABLE SOURCE_FILE)
+        cmake_path(IS_PREFIX SOURCE_ROOT "${SOURCE_FILE}" NORMALIZE
+            SOURCE_IN_TREE)
+        if(SOURCE_IN_TREE)
+            file(RELATIVE_PATH SOURCE_PATH "${SOURCE_ROOT}" "${SOURCE_FILE}")
+            if(SOURCE_PATH MATCHES "^darwin/cpu/x86_64/")
+                message(FATAL_ERROR
+                    "${PREFIX} ${TARGET_NAME} compiles ${SOURCE_PATH}")
+            endif()
+        endif()
+    endforeach()
     # Only executables and shared libraries carry link fragments; a static
     # slice is covered by the source rules and the packaged-product check.
     string(JSON FRAGMENT_COUNT ERROR_VARIABLE FRAGMENT_ERROR
@@ -346,11 +681,24 @@ function(uml_audit_macos_only_x86_jit TARGET_NAME TARGET_JSON)
         endif()
         string(JSON FRAGMENT GET "${TARGET_JSON}"
             link commandFragments ${FRAGMENT_INDEX} fragment)
-        if(FRAGMENT MATCHES "FEXCore")
+        if(FRAGMENT MATCHES "(softfloat_3e|cephes_128bit)")
             message(FATAL_ERROR
-                "${PREFIX} ${TARGET_NAME} links FEXCore: ${FRAGMENT}")
+                "${PREFIX} ${TARGET_NAME} links ${FRAGMENT}")
         endif()
     endforeach()
+endfunction()
+
+# The iOS runtime of the x86_64 slice is the one consumer of the x86-64 engine's
+# archives, and installs none of them: a tree that installs a target would
+# hand the engine to an installed consumer as a second public product.
+function(uml_audit_ios_x86_runtime_installs TARGET_NAME TARGET_JSON)
+    string(JSON INSTALL_PREFIX ERROR_VARIABLE INSTALL_ERROR
+        GET "${TARGET_JSON}" install prefix)
+    if(NOT INSTALL_ERROR)
+        message(FATAL_ERROR
+            "x86-64 runtime tree of UML_APPLE_PLATFORM=${APPLE_PLATFORM} "
+            "installs target ${TARGET_NAME}")
+    endif()
 endfunction()
 
 # The software GPU renderer is the iOS Simulator's alone: the Simulator has no
@@ -358,7 +706,12 @@ endfunction()
 # other product may fall back to that. Outside an ios-simulator configuration
 # the build may not select it (UML_GPU_SOFTWARE_RENDERER), no target may compile
 # with it, and no target may link a library of a software GPU prefix, which is
-# the prefix that carries the Simulator's platform contract.
+# the prefix that carries the Simulator's platform contract, or the
+# Simulator's Vulkan driver, lavapipe, by any name. The one exception is the
+# unit test variant that compiles the device as the Simulator does; only its
+# own test may link it.
+set(GPU_SOFTWARE_TEST_VARIANT uml_gpu_protocol_device_software_test_variant)
+set(GPU_SOFTWARE_TEST_VARIANT_USER uml_gpu_device_software_variant_tests)
 set(GPU_SOFTWARE_RENDERER_CONTRACT
     "share/uml-dependencies/ios-simulator-gpu-software-arm64.tsv")
 if(NOT APPLE_PLATFORM STREQUAL "ios-simulator" AND
@@ -368,6 +721,51 @@ if(NOT APPLE_PLATFORM STREQUAL "ios-simulator" AND
         "UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration: cache "
         "UML_GPU_SOFTWARE_RENDERER is ${GPU_SOFTWARE_RENDERER_CACHE}")
 endif()
+# A driver may forward each word in its own File API fragment. Shell-split
+# the original link line once, then keep each linker operand intact.
+function(uml_link_names_framework_by_name LINK_LINE NAME RESULT)
+    separate_arguments(WORDS UNIX_COMMAND "${LINK_LINE}")
+    string(TOLOWER "${NAME}" EXPECTED_NAME)
+    set(FORWARD_NEXT FALSE)
+    set(EXPECT_FRAMEWORK FALSE)
+    set(SKIP_OPERAND FALSE)
+    foreach(WORD IN LISTS WORDS)
+        string(REPLACE ";" "\\;" ARGUMENTS "${WORD}")
+        if(FORWARD_NEXT)
+            set(FORWARD_NEXT FALSE)
+        elseif(WORD STREQUAL "-Xlinker")
+            set(FORWARD_NEXT TRUE)
+            continue()
+        elseif(WORD STREQUAL "-Xclang-linker")
+            # This prefix forwards a driver word, which may itself use -Wl.
+            continue()
+        elseif(ARGUMENTS MATCHES "^-Wl,(.*)$")
+            string(REPLACE "," ";" ARGUMENTS "${CMAKE_MATCH_1}")
+        endif()
+        foreach(ARGUMENT IN LISTS ARGUMENTS)
+            if(EXPECT_FRAMEWORK)
+                # ld accepts a framework operand as name[,suffix].
+                string(REGEX REPLACE ",.*$" "" FRAMEWORK "${ARGUMENT}")
+                string(TOLOWER "${FRAMEWORK}" FRAMEWORK)
+                if(FRAMEWORK STREQUAL EXPECTED_NAME)
+                    set(${RESULT} TRUE PARENT_SCOPE)
+                    return()
+                endif()
+                set(EXPECT_FRAMEWORK FALSE)
+            elseif(SKIP_OPERAND)
+                set(SKIP_OPERAND FALSE)
+            elseif(ARGUMENT MATCHES
+                "^-(weak_|needed_|reexport_|upward_|merge_|delay_|assert_weak_)?framework$")
+                set(EXPECT_FRAMEWORK TRUE)
+            elseif(ARGUMENT MATCHES
+                "^-(rpath|install_name|bundle_loader|force_load|L|F|weak_library|reexport_library)$")
+                set(SKIP_OPERAND TRUE)
+            endif()
+        endforeach()
+    endforeach()
+    set(${RESULT} FALSE PARENT_SCOPE)
+endfunction()
+
 function(uml_audit_simulator_only_software_renderer TARGET_NAME TARGET_JSON)
     set(PREFIX
         "Simulator-only software GPU renderer in a UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration:")
@@ -395,7 +793,8 @@ function(uml_audit_simulator_only_software_renderer TARGET_NAME TARGET_JSON)
             # or 1.
             if(DEFINE MATCHES "^UML_GPU_SOFTWARE_RENDERER(=(.*))?$")
                 set(DEFINE_VALUE "${CMAKE_MATCH_2}")
-                if(NOT DEFINE_VALUE STREQUAL "0")
+                if(NOT DEFINE_VALUE STREQUAL "0" AND
+                   NOT TARGET_NAME STREQUAL GPU_SOFTWARE_TEST_VARIANT)
                     message(FATAL_ERROR
                         "${PREFIX} ${TARGET_NAME} compiles with ${DEFINE}")
                 endif()
@@ -407,12 +806,21 @@ function(uml_audit_simulator_only_software_renderer TARGET_NAME TARGET_JSON)
     if(FRAGMENT_ERROR)
         return()
     endif()
+    set(LINK_LINE "")
     foreach(FRAGMENT_INDEX RANGE 0 ${FRAGMENT_COUNT})
         if(FRAGMENT_INDEX EQUAL FRAGMENT_COUNT)
             break()
         endif()
         string(JSON FRAGMENT GET "${TARGET_JSON}"
             link commandFragments ${FRAGMENT_INDEX} fragment)
+        string(APPEND LINK_LINE " ${FRAGMENT}")
+        # lavapipe, wherever it comes from: its framework by path or by
+        # name, or the driver library itself.
+        if(FRAGMENT MATCHES "Lavapipe\\.framework/Lavapipe" OR
+           FRAGMENT MATCHES "libvulkan_lvp")
+            message(FATAL_ERROR
+                "${PREFIX} ${TARGET_NAME} links ${FRAGMENT}")
+        endif()
         # A prefix library is <prefix>/lib/libX.a or
         # <prefix>/Frameworks/X.framework/X.
         if(FRAGMENT MATCHES
@@ -424,7 +832,63 @@ function(uml_audit_simulator_only_software_renderer TARGET_NAME TARGET_JSON)
             endif()
         endif()
     endforeach()
+    # A Swift link reply can put each forwarded word in its own fragment.
+    uml_link_names_framework_by_name("${LINK_LINE}" Lavapipe LAVAPIPE_BY_NAME)
+    if(LAVAPIPE_BY_NAME)
+        string(STRIP "${LINK_LINE}" LINK_LINE)
+        message(FATAL_ERROR "${PREFIX} ${TARGET_NAME} links ${LINK_LINE}")
+    endif()
 endfunction()
+
+# The Simulator runtime's Vulkan provider is lavapipe and nothing else. The
+# rule is anchored to the product, the KernariumRuntime framework of a
+# Simulator configuration that builds it: that target must exist, its link
+# must name the Lavapipe framework, and must not name KosmicKrisp.
+function(uml_audit_simulator_vulkan_provider)
+    set(PREFIX
+        "Simulator Vulkan provider in a UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration:")
+    list(FIND TARGET_NAMES KernariumRuntime RUNTIME_INDEX)
+    if(RUNTIME_INDEX EQUAL -1)
+        message(FATAL_ERROR "${PREFIX} there is no KernariumRuntime target")
+    endif()
+    list(GET TARGET_FILES ${RUNTIME_INDEX} RUNTIME_FILE)
+    file(READ "${REPLY_ROOT}/${RUNTIME_FILE}" RUNTIME_JSON)
+    string(JSON FRAGMENT_COUNT ERROR_VARIABLE FRAGMENT_ERROR
+        LENGTH "${RUNTIME_JSON}" link commandFragments)
+    if(FRAGMENT_ERROR)
+        set(FRAGMENT_COUNT 0)
+    endif()
+    set(LINKS_LAVAPIPE FALSE)
+    set(LINK_LINE "")
+    foreach(FRAGMENT_INDEX RANGE 0 ${FRAGMENT_COUNT})
+        if(FRAGMENT_INDEX EQUAL FRAGMENT_COUNT)
+            break()
+        endif()
+        string(JSON FRAGMENT GET "${RUNTIME_JSON}"
+            link commandFragments ${FRAGMENT_INDEX} fragment)
+        string(APPEND LINK_LINE " ${FRAGMENT}")
+        if(FRAGMENT MATCHES "KosmicKrisp\\.framework")
+            message(FATAL_ERROR
+                "${PREFIX} KernariumRuntime links ${FRAGMENT}")
+        endif()
+        if(FRAGMENT MATCHES "Lavapipe\\.framework/Lavapipe$")
+            set(LINKS_LAVAPIPE TRUE)
+        endif()
+    endforeach()
+    uml_link_names_framework_by_name("${LINK_LINE}" KosmicKrisp KOSMICKRISP_BY_NAME)
+    if(KOSMICKRISP_BY_NAME)
+        string(STRIP "${LINK_LINE}" LINK_LINE)
+        message(FATAL_ERROR "${PREFIX} KernariumRuntime links ${LINK_LINE}")
+    endif()
+    if(NOT LINKS_LAVAPIPE)
+        message(FATAL_ERROR
+            "${PREFIX} KernariumRuntime does not link "
+            "Lavapipe.framework/Lavapipe")
+    endif()
+endfunction()
+if(APPLE_PLATFORM STREQUAL "ios-simulator" AND KERNARIUM_RUNTIME_CACHE)
+    uml_audit_simulator_vulkan_provider()
+endif()
 
 foreach(INDEX RANGE 0 ${TARGET_COUNT})
     if(INDEX EQUAL TARGET_COUNT)
@@ -432,9 +896,27 @@ foreach(INDEX RANGE 0 ${TARGET_COUNT})
     endif()
     list(GET TARGET_FILES ${INDEX} TARGET_FILE)
     file(READ "${REPLY_ROOT}/${TARGET_FILE}" TARGET_JSON)
-    if(NOT APPLE_PLATFORM STREQUAL "macos")
+    if(NOT X86_64_JIT_SCOPE)
         list(GET TARGET_NAMES ${INDEX} AUDITED_TARGET_NAME)
-        uml_audit_macos_only_x86_jit("${AUDITED_TARGET_NAME}" "${TARGET_JSON}")
+        uml_audit_x86_jit_scope("${AUDITED_TARGET_NAME}" "${TARGET_JSON}")
+    endif()
+    if(APPLE_PLATFORM STREQUAL "ios" AND
+       MAINLINE_KERNEL_SLICE STREQUAL "x86_64")
+        list(GET TARGET_NAMES ${INDEX} AUDITED_TARGET_NAME)
+        list(GET TARGET_IDS ${INDEX} AUDITED_TARGET_ID)
+        uml_audit_ios_x86_jit_final_consumers(
+            "${AUDITED_TARGET_NAME}" "${AUDITED_TARGET_ID}" "${TARGET_JSON}")
+    endif()
+    if(NOT APPLE_PLATFORM STREQUAL "macos" AND
+       NOT MAINLINE_KERNEL_SLICE STREQUAL "x86_64")
+        list(GET TARGET_NAMES ${INDEX} AUDITED_TARGET_NAME)
+        uml_audit_ios_x86_engine_scope("${AUDITED_TARGET_NAME}" "${TARGET_JSON}")
+    endif()
+    if(NOT APPLE_PLATFORM STREQUAL "macos" AND
+       MAINLINE_KERNEL_SLICE STREQUAL "x86_64")
+        list(GET TARGET_NAMES ${INDEX} AUDITED_TARGET_NAME)
+        uml_audit_ios_x86_runtime_installs(
+            "${AUDITED_TARGET_NAME}" "${TARGET_JSON}")
     endif()
     if(NOT APPLE_PLATFORM STREQUAL "ios-simulator")
         list(GET TARGET_NAMES ${INDEX} AUDITED_TARGET_NAME)
@@ -455,6 +937,15 @@ foreach(INDEX RANGE 0 ${TARGET_COUNT})
                 list(GET TARGET_NAMES ${INDEX} DEPENDENT_TARGET_NAME)
                 list(GET TARGET_NAMES ${DEPENDENCY_TARGET_INDEX}
                     DEPENDENCY_TARGET_NAME)
+                if(DEPENDENCY_TARGET_NAME STREQUAL GPU_SOFTWARE_TEST_VARIANT AND
+                   NOT DEPENDENT_TARGET_NAME STREQUAL
+                       GPU_SOFTWARE_TEST_VARIANT_USER)
+                    message(FATAL_ERROR
+                        "Simulator-only software GPU renderer in a "
+                        "UML_APPLE_PLATFORM=${APPLE_PLATFORM} configuration: "
+                        "${DEPENDENT_TARGET_NAME} depends on "
+                        "${DEPENDENCY_TARGET_NAME}")
+                endif()
                 uml_architecture_engine_edge_allowed(
                     "${DEPENDENT_TARGET_NAME}" "${DEPENDENCY_TARGET_NAME}"
                     CODEMODEL_ENGINE_EDGE_ALLOWED)

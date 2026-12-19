@@ -9,10 +9,8 @@ import UIKit
 /// Center, the lock screen and accessories), whose controls go to the
 /// session's transport controls (`nowPlaying`, `nowPlayingCommand`). The
 /// device shows it while Andarium's audio plays, which is what the guest's
-/// media sounds through. A session that plays also offers the Picture in
-/// Picture window (`LivePictureInPicture`). The remote commands are installed
-/// once the guest has reported a session, so the device shows no bare,
-/// disabled entry before.
+/// media sounds through. The remote commands are installed once the guest has
+/// reported a session, so the device shows no bare, disabled entry before.
 @MainActor
 final class GuestNowPlaying {
     typealias Playing = HostServicesMessage.NowPlaying

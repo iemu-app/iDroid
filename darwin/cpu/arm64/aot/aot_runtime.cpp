@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "cpu/arm64/aot/aot_runtime.hpp"
+#include "cpu/arm64/aot/aot_cross_access.hpp"
+#include "cpu/arm64/aot/aot_start_line.hpp"
 
 #include "cpu/arm64/aot/shared_verdicts.hpp"
 #include "cpu/arm64/detail/memory_copy_set.hpp"
+#include "platform/apple/host_features.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <arm_acle.h>
@@ -11,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -21,6 +25,7 @@
 #include "cpu/arm64/aot/aot_diagnostics.hpp"
 #include "memory/count_audit.hpp"
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <mutex>
@@ -35,6 +40,7 @@
 
 /* The framework's blob (aot_blob.S). */
 extern "C" const std::uint8_t uml_aot_blob[];
+extern "C" const std::uint8_t uml_aot_blob_end[];
 
 namespace uml::cpu::arm64::aot {
 namespace {
@@ -48,25 +54,29 @@ constexpr std::uint64_t page_size = 4096;
 #endif
 constexpr std::size_t max_instances = UML_AOT_INSTANCE_CAPACITY;
 static_assert(max_instances >= 1 && max_instances <= 16384);
-/* Instances are found by hash chains over this many buckets. */
-constexpr std::size_t index_buckets = 2 * max_instances;
-/* The page states cached by (page, address space): 8 per instance, at least
- * 2048. */
-constexpr std::size_t page_slots =
-	max_instances * 8 > 2048 ? max_instances * 8 : 2048;
-/* The host's page: each table of a binder starts on one. */
-constexpr std::size_t host_page = 16384;
+/* How many bytes of page states the instances of one binder may hold in all
+ * (one byte per text page of each): 1 MiB unless UML_AOT_PAGE_STATE_RING in
+ * CMake says otherwise. The binder takes the states from a ring of this size,
+ * so what the instances hold is bounded whatever their capacity. */
+#ifndef UML_AOT_PAGE_STATE_RING
+#define UML_AOT_PAGE_STATE_RING 1048576
+#endif
+constexpr std::size_t page_state_ring = UML_AOT_PAGE_STATE_RING;
+static_assert(page_state_ring % host_page_bytes == 0 &&
+	page_state_ring >= host_page_bytes);
+
 /* The verdicts of every address space of the process (shared_verdicts.hpp).
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', 'I'};
-/* The magic names the layout, and the word after it the version of that
- * layout: a change an older runtime would misread changes the magic, and an
- * addition it can ignore raises the version, which a runtime accepts at or
- * above the one it was built for (tools/aot/rewrite.py: BLOB_VERSION). */
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '2', '0'};
+constexpr char legacy_blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', '9'};
+/* The magic changes when an old runtime cannot safely use the new blob.
+ * For the current magic the runtime accepts its version or newer
+ * (tools/aot/rewrite.py: BLOB_VERSION). */
 constexpr std::size_t header_version = 8;
 constexpr std::uint32_t blob_version = 4;
+constexpr std::uint32_t legacy_blob_version = 3;
 /* The stored hash of a text page: SHA-256 (tools/aot/rewrite.py:
  * page_hashes). */
 constexpr std::size_t page_hash_size = CC_SHA256_DIGEST_LENGTH;
@@ -94,13 +104,23 @@ constexpr std::size_t record_table_words = 172;
 constexpr std::size_t record_pages = 180;
 constexpr std::size_t record_unit_offset = 200;
 constexpr std::size_t record_page_hashes = 204;
+/* The entry table's records: the source words of a group, and the bytes of
+ * its record (a byte for each word, then the anchor). */
+constexpr std::uint64_t group_words = 16;
+constexpr std::uint64_t group_record_size = group_words + 4;
+
+template<typename T>
+[[nodiscard]] T read_from(const std::uint8_t *blob, std::size_t offset) noexcept
+{
+	T value;
+	std::memcpy(&value, blob + offset, sizeof(T));
+	return value;
+}
 
 template<typename T>
 [[nodiscard]] T read(std::size_t offset) noexcept
 {
-	T value;
-	std::memcpy(&value, uml_aot_blob + offset, sizeof(T));
-	return value;
+	return read_from<T>(uml_aot_blob, offset);
 }
 
 struct Library final {
@@ -115,23 +135,29 @@ struct Library final {
 };
 
 /* The unit offset of the native code of the source word `word` of a
- * library, or 0 for a word without. The table holds 16 bits per word and,
- * from the next 4 KiB, one signed 32-bit anchor per page, relative to that
- * array (tools/aot/rewrite.py: Library.fill_entry16). */
+ * library, or 0 for a word without. The table is one 20-byte record for each
+ * group of 16 words: a byte for each word (its native code's offset from the
+ * anchor, in words) and the signed 32-bit anchor, relative to the record
+ * (tools/aot/rewrite.py: Library.fill_entries). */
 [[nodiscard]] std::uint32_t native_entry(const Library &library,
 	std::uint64_t word) noexcept
 {
-	const auto entry =
-		read<std::uint16_t>(library.table_offset + 2 * word);
+	const std::size_t record = library.table_offset +
+		group_record_size * (word / group_words);
+	const auto entry = read<std::uint8_t>(record + word % group_words);
 	if (entry == 0)
 		return 0;
-	const std::size_t anchors = library.table_offset +
-		((2 * library.table_words + page_size - 1) & ~(page_size - 1));
-	const auto relative = read<std::int32_t>(anchors + 4 * (word / 1024));
+	const auto relative = read<std::int32_t>(record + group_words);
 	return static_cast<std::uint32_t>(
-		static_cast<std::int64_t>(anchors) + relative + 4 * entry -
+		static_cast<std::int64_t>(record) + relative + 4 * entry -
 		static_cast<std::int64_t>(library.unit_offset));
 }
+
+/* The end of the header's fields, which is where the library records may
+ * begin (tools/aot/rewrite.py: the system partition's SHA-256 ends there). */
+constexpr std::size_t header_bytes = header_system_sha256 + 32;
+/* Each hash slot: the page's digest, its library and its page's index. */
+constexpr std::size_t hash_slot_size = 16;
 
 struct Directory final {
 	bool valid{};
@@ -141,6 +167,9 @@ struct Directory final {
 	std::size_t hash{};
 	std::uint32_t slots{};
 	std::uint32_t refused{};
+	/* The most text pages any library has: the least a ring of page states
+	 * must hold. */
+	std::size_t max_pages{};
 
 	[[nodiscard]] Library library(std::uint32_t index) const noexcept
 	{
@@ -155,13 +184,101 @@ struct Directory final {
 	}
 };
 
+} // namespace
+
+bool blob_layout_is_sound(const std::uint8_t *blob, std::size_t size) noexcept
+{
+	if (size < header_bytes)
+		return false;
+	const std::uint64_t libraries =
+		read_from<std::uint32_t>(blob, header_library_count);
+	const std::uint64_t records = read_from<std::uint32_t>(blob, header_records);
+	const std::uint64_t enter = read_from<std::uint32_t>(blob, header_enter);
+	const std::uint64_t hash = read_from<std::uint32_t>(blob, header_hash);
+	const std::uint64_t slots = read_from<std::uint32_t>(blob, header_slots);
+	if (libraries == 0 || records < header_bytes ||
+	    records + record_size * libraries > enter || enter >= size)
+		return false;
+	if (slots == 0 || (slots & (slots - 1)) != 0 || hash > size ||
+	    hash_slot_size * slots > size - hash)
+		return false;
+	/* The units lie one after another between ENTER and the hash, each
+	 * holding its library's table and stored page hashes. */
+	const auto field = [&](std::uint64_t index, std::size_t at) {
+		return read_from<std::uint32_t>(blob, records + record_size * index +
+			at);
+	};
+	std::uint64_t previous = enter;
+	for (std::uint64_t index = 0; index < libraries; ++index) {
+		const std::uint64_t start = field(index, record_unit_offset);
+		if (start <= previous || start >= hash)
+			return false;
+		previous = start;
+	}
+	for (std::uint64_t index = 0; index < libraries; ++index) {
+		const std::uint64_t start = field(index, record_unit_offset);
+		const std::uint64_t stop = index + 1 < libraries ?
+			field(index + 1, record_unit_offset) : hash;
+		const auto base = records + record_size * index;
+		const auto table_start = read_from<std::uint64_t>(
+			blob, base + record_table_base);
+		const auto table_stop = read_from<std::uint64_t>(
+			blob, base + record_table_end);
+		const std::uint64_t table_at = field(index, record_table_offset);
+		const std::uint64_t words = field(index, record_table_words);
+		const std::uint64_t page_count = field(index, record_pages);
+		const std::uint64_t hashes = field(index, record_page_hashes);
+		if (table_start > table_stop || ((table_stop - table_start) & 3U) != 0 ||
+		    words != (table_stop - table_start) / 4)
+			return false;
+		const auto groups = (words + group_words - 1) / group_words;
+		if (table_at < start || table_at + group_record_size * groups > stop)
+			return false;
+		if (page_count * page_size < table_stop - table_start)
+			return false;
+		if (hashes < start || hashes + page_hash_size * page_count > stop)
+			return false;
+	}
+	/* A lookup probes until it finds an empty slot, so one must exist. */
+	std::uint64_t occupied = 0;
+	for (std::uint64_t slot = 0; slot < slots; ++slot) {
+		const auto at = hash + hash_slot_size * slot;
+		if (read_from<std::uint64_t>(blob, at) == 0)
+			continue;
+		++occupied;
+		const auto library = read_from<std::uint32_t>(blob, at + 8);
+		if (library >= libraries ||
+		    read_from<std::uint32_t>(blob, at + 12) >=
+			    field(library, record_pages))
+			return false;
+	}
+	return occupied < slots;
+}
+
+bool host_runs_blob(const std::uint8_t *blob, std::size_t size,
+	const ::uml::platform::HostCapabilities &host) noexcept
+{
+	using ::uml::platform::ArmFeature;
+	if (size < header_bytes || !host.has(ArmFeature::dotprod))
+		return false;
+	const auto version = read_from<std::uint32_t>(blob, header_version);
+	const bool legacy = version == legacy_blob_version &&
+		std::memcmp(blob, legacy_blob_magic, sizeof(legacy_blob_magic)) == 0;
+	const bool current = version >= blob_version &&
+		std::memcmp(blob, blob_magic, sizeof(blob_magic)) == 0 &&
+		host.has(ArmFeature::sha512);
+	return (legacy || current) && blob_layout_is_sound(blob, size);
+}
+
+namespace {
+
 [[nodiscard]] const Directory &directory() noexcept
 {
 	static const Directory value = []() noexcept {
 		Directory d;
-		if (std::memcmp(uml_aot_blob, blob_magic, sizeof(blob_magic)) != 0)
-			return d;
-		if (read<std::uint32_t>(header_version) < blob_version)
+		if (!host_runs_blob(uml_aot_blob,
+			static_cast<std::size_t>(uml_aot_blob_end - uml_aot_blob),
+			::uml::platform::apple::probed_host_capabilities()))
 			return d;
 		d.libraries = read<std::uint32_t>(header_library_count);
 		d.records = read<std::uint32_t>(header_records);
@@ -169,8 +286,9 @@ struct Directory final {
 		d.hash = read<std::uint32_t>(header_hash);
 		d.slots = read<std::uint32_t>(header_slots);
 		d.refused = read<std::uint32_t>(header_refused);
-		d.valid = d.libraries != 0 && d.slots != 0 &&
-			(d.slots & (d.slots - 1)) == 0;
+		d.valid = true;
+		for (std::uint32_t index = 0; index < d.libraries; ++index)
+			d.max_pages = std::max(d.max_pages, d.library(index).pages);
 		return d;
 	}();
 	return value;
@@ -196,10 +314,7 @@ struct Directory final {
  * digests are the ones its header names. */
 [[nodiscard]] bool made_from(const ::uml::cpu::AotRelease &booted) noexcept
 {
-	const auto own = header_release();
-	return !own.id.empty() && own.id == booted.id &&
-		own.manifest_sha256 == booted.manifest_sha256 &&
-		own.system_sha256 == booted.system_sha256;
+	return start_line::made_from(header_release(), booted);
 }
 
 /* The identity of one 4 KiB page (tools/aot/rewrite.py: page_digest). */
@@ -307,44 +422,66 @@ std::atomic<std::uint64_t> g_learning_epoch{0};
 namespace counters {
 std::atomic<std::uint64_t> binds{0}, verifications{0}, pages_hashed{0},
 	unreadable{0}, poisoned{0}, enters{0}, steps{0}, retired{0}, refills{0},
-	refill_failures{0}, cross_hits{0}, cross_misses{0}, max_retired{0},
-	verify_nanos{0}, step_nanos{0}, steps_run{0}, code_bumps{0},
+	refill_failures{0}, cross_hits{0}, cross_misses{0}, cross_done{0},
+	svc_exits{0}, run_leaders{0}, run_crossings{0}, run_members{0},
+	entry_timed{0}, entry_nanos_max{0}, entry_over_50us{0},
+	entry_over_500us{0}, max_retired{0}, max_series_entries{0},
+	max_series_instructions{0}, verify_nanos{0}, step_nanos{0},
+	steps_run{0}, code_bumps{0},
 	history_queries{0}, mops_slow{0}, mops_fault{0}, mops_illegal{0},
 	shared_hits{0}, mutable_pages{0}, epoch_rehashes{0}, stamp_queries{0},
 	instances_created{0}, instance_evictions{0}, instance_rebinds{0},
 	instance_page_bytes{0}, instance_page_bytes_peak{0}, binder_bytes{0},
 	page_lookups{0}, page_slot_fills{0}, page_slot_conflicts{0},
 	page_slots_filled{0};
-std::array<std::atomic<std::uint64_t>, 5> refusals{};
+std::array<std::atomic<std::uint64_t>, 6> refusals{};
 /* The guest addresses AOT code stepped at most: library << 40 | offset. */
 constexpr std::size_t step_slots = 32768;
 std::array<std::atomic<std::uint64_t>, step_slots> step_key{};
 std::array<std::atomic<std::uint64_t>, step_slots> step_count{};
-std::array<std::atomic<std::uint64_t>, 64> library_enters{};
-std::array<std::atomic<std::uint64_t>, 64> library_steps{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_enters{};
+/* Optional library-relative entry ranges used by the guest clip check.
+ * Published once before the reporter and vCPUs read the range table. */
+struct EntryWatch {
+	std::uint64_t library{}, low{}, high{};
+	std::atomic<std::uint64_t> enters{}, offset{};
+};
+std::array<EntryWatch, 32> entry_watches{};
+std::atomic<std::size_t> entry_watch_count{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_steps{};
 /* Pages of a library compared with their stored hash, and pages whose
  * verification the shared table answered. */
-std::array<std::atomic<std::uint64_t>, 64> library_verifications{};
-std::array<std::atomic<std::uint64_t>, 64> library_shared_hits{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_verifications{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_shared_hits{};
 /* Page verifications refused for lack of the kernel's immutable fact. */
-std::array<std::atomic<std::uint64_t>, 64> library_mutable_pages{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_mutable_pages{};
 /* Page verifications that the epoch of a frame's record forced (see
  * Stats::epoch_rehashes). */
-std::array<std::atomic<std::uint64_t>, 64> library_epoch_rehashes{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_epoch_rehashes{};
 /* Instances made of a library, and the ones made again (see
  * Stats::instance_rebinds); `instance_seen` holds a hash of every
  * (binder, address space, library, bias) that was made. */
-std::array<std::atomic<std::uint64_t>, 64> library_instances{};
-std::array<std::atomic<std::uint64_t>, 64> library_rebinds{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_instances{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_rebinds{};
 constexpr std::size_t instance_seen_slots = 65536;
 std::array<std::atomic<std::uint64_t>, instance_seen_slots> instance_seen{};
 /* What find() answered: an entry, or why not (FindResult), in all and per
  * library where the answer names one; and what a cross-library lookup that
  * found no entry looked at (CrossMiss). */
 std::array<std::atomic<std::uint64_t>, 8> find_results{};
-std::array<std::array<std::atomic<std::uint64_t>, 8>, 64> library_finds{};
+std::array<std::array<std::atomic<std::uint64_t>, 8>,
+	diagnostics::library_slots> library_finds{};
 std::array<std::atomic<std::uint64_t>, 3> cross_miss_kinds{};
-std::array<std::atomic<std::uint64_t>, 64> library_cross_misses{};
+std::array<std::atomic<std::uint64_t>, diagnostics::library_slots>
+	library_cross_misses{};
 /* The dispatches that ended with the engine running the block, by the
  * reason no entry was taken (diagnostics::EngineReason), the guest
  * instructions the engine then ran (on a page the binder knows as a library
@@ -359,24 +496,13 @@ std::array<std::atomic<std::uint64_t>, 8> dispatch_finds{};
 /* Refills by what the TLB entry held when the thunk asked: nothing at all
  * (a first touch, or a flush), the page the other kind holds, a page of the
  * same kind, a page of the other kind, the page itself already, a crossing of
- * a page boundary; and, per site, how many of each. The second index tells
+ * a page boundary. The second index tells
  * whether the TLB's generation or change count had moved since this thread's
  * previous refill. */
 constexpr std::size_t refill_cause_count = 6;
 std::array<std::array<std::atomic<std::uint64_t>, 2>, refill_cause_count>
 	refill_causes{};
 std::array<std::atomic<std::uint64_t>, 2> refill_kinds{};
-constexpr std::size_t refill_pc_slots = 32768;
-std::array<std::atomic<std::uint64_t>, refill_pc_slots> refill_pc_key{};
-std::array<std::array<std::atomic<std::uint64_t>, refill_cause_count>,
-	refill_pc_slots> refill_pc_count{};
-/* The last conflicting refill of each site: the page it asked for and the
- * page the entry held, one pair at a time: a sequence number (odd while a
- * writer holds the slot) lets a reader take both of one refill, and a writer
- * that finds the slot held drops its sample. */
-std::array<std::array<std::atomic<std::uint64_t>, 2>, refill_pc_slots>
-	refill_pc_last{};
-std::array<std::atomic<std::uint64_t>, refill_pc_slots> refill_pc_seq{};
 std::atomic<bool> reporter_started{false};
 /* The audit of the executable-mapping counts of the memory layer, run by the
  * reporter thread: audits that held every address space at once, those that
@@ -412,95 +538,7 @@ std::atomic<std::uint64_t> stack_kind_at_min{0};
  * (the stack the runtime adds to the engine's). */
 std::atomic<std::uint64_t> stack_engine_free{~std::uint64_t{0}};
 std::atomic<std::uint64_t> stack_max_growth{0};
-/* How entries ended (diagnostics::ExitKind), by whether the target was the
- * guest's link register, and what the executor's first lookup after each
- * did: entered again (1) or left the PC to the engine (0). */
-constexpr std::size_t exit_kind_count =
-	static_cast<std::size_t>(diagnostics::ExitKind::count);
-std::array<std::array<std::atomic<std::uint64_t>, 2>, exit_kind_count>
-	exit_kinds{}, exit_next{};
-/* Steps by the class of their instruction (step_class_of). */
-constexpr std::size_t step_class_count = 12;
-std::array<std::atomic<std::uint64_t>, step_class_count> step_classes{};
-/* The targets of branch exits: a slot is taken by the first exit of its key
- * (the target, its kind, its return flag and the address space), which
- * stores the target's first words and publishes them with `ready`. */
-struct ExitSlot final {
-	std::atomic<std::uint64_t> key;
-	std::atomic<std::uint64_t> count;
-	std::atomic<std::uint32_t> ready;
-	std::uint32_t kind;
-	std::uint64_t pc;
-	std::uint64_t space;
-	std::uint32_t word_count;
-	std::array<std::uint32_t, 16> words;
-};
-constexpr std::size_t exit_slots = 262144;
-std::array<ExitSlot, exit_slots> exit_targets{};
-/* Cross tables built: for an address space that had none, for one whose
- * instances changed, and for one whose code changed; and the lookups of a
- * table for another address space than the thread's previous one. */
-std::array<std::atomic<std::uint64_t>, 3> cross_builds{};
-std::atomic<std::uint64_t> cross_switches{0};
-/* Host lookups by what the target's remembered slot held: nothing, the same
- * target under an older version, the same key (its page state was clear),
- * another target. */
-std::array<std::atomic<std::uint64_t>, 4> remembered_misses{};
-/* Spent budgets rewritten code asked about (CrossTable::poll): went on, or
- * left for the run's budget, the interrupt token, the renewal ask, or the
- * address space's sequences. */
-std::atomic<std::uint64_t> polls_continued{0};
-std::array<std::atomic<std::uint64_t>, 4> polls_left{};
 } // namespace counters
-
-/* The kind of the last exit of this thread whose next lookup is still to be
- * counted (count: none). */
-thread_local diagnostics::ExitKind t_last_exit = diagnostics::ExitKind::count;
-
-[[nodiscard]] const char *exit_kind_name(std::size_t kind) noexcept
-{
-	constexpr const char *names[] = {"budget", "step", "resumable",
-		"unverified", "no_entry", "outside"};
-	return names[kind];
-}
-
-/* The class of a stepped instruction word. */
-[[nodiscard]] std::size_t step_class_of(std::uint32_t word) noexcept
-{
-	if ((word & 0xffe0001fU) == 0xd4000001U)
-		return 0; /* SVC */
-	if ((word & 0x3f800000U) == 0x08000000U)
-		return 1; /* load or store exclusive, single or pair */
-	if ((word & 0xfffff0ffU) == 0xd503305fU)
-		return 2; /* CLREX */
-	if ((word & 0xfff00000U) == 0xd5300000U)
-		return 3; /* MRS */
-	if ((word & 0xfff00000U) == 0xd5100000U ||
-	    (word & 0xfff8f01fU) == 0xd500401fU)
-		return 4; /* MSR */
-	if ((word & 0xfff80000U) == 0xd5080000U)
-		return 5; /* SYS: DC, IC, AT, TLBI */
-	if ((word & 0xfffff000U) == 0xd5033000U ||
-	    (word & 0xfffff01fU) == 0xd503201fU)
-		return 6; /* barriers and hints */
-	if ((word & 0xffe00000U) == 0xd4200000U || (word >> 16) == 0)
-		return 7; /* BRK, UDF */
-	if ((word & 0x0a000000U) == 0x08000000U)
-		return 8; /* other loads and stores */
-	if ((word & 0x0e000000U) == 0x0e000000U)
-		return 9; /* other SIMD and floating point */
-	if ((word & 0x1c000000U) == 0x14000000U)
-		return 10; /* other branches and system */
-	return 11;
-}
-
-[[nodiscard]] const char *step_class_name(std::size_t kind) noexcept
-{
-	constexpr const char *names[] = {"svc", "exclusive", "clrex", "mrs",
-		"msr", "sys", "barrier_hint", "brk_udf", "memory", "simd_fp",
-		"branch_system", "other"};
-	return names[kind];
-}
 
 /* A Linux task stack, in guest memory (never a host stack), aligned to its
  * size like every page-order allocation: the size the kernel configuration
@@ -602,7 +640,7 @@ thread_local std::uint64_t t_run_start_kind = 0;
 	counters::name.fetch_add((amount), std::memory_order_relaxed)
 #define UML_AOT_COUNT_LIBRARY(name, library) \
 	do { \
-		if ((library) < 64) \
+		if ((library) < diagnostics::library_slots) \
 			counters::name[(library)].fetch_add(1, \
 				std::memory_order_relaxed); \
 	} while (0)
@@ -648,7 +686,7 @@ void note_find(FindResult result, std::uint32_t library) noexcept
 	t_find_reason = engine_reason_of(result);
 	counters::find_results[static_cast<std::size_t>(result)].fetch_add(
 		1, std::memory_order_relaxed);
-	if (library < 64)
+	if (library < diagnostics::library_slots)
 		counters::library_finds[library][static_cast<std::size_t>(result)]
 			.fetch_add(1, std::memory_order_relaxed);
 }
@@ -729,7 +767,7 @@ void note_cross_miss(const CrossTable *table, std::uint64_t address) noexcept
 	    g_cross_owner->locate(g_cross_generation, address, library, offset))
 		kind = 1;
 	counters::cross_miss_kinds[kind].fetch_add(1, std::memory_order_relaxed);
-	if (library < 64)
+	if (library < diagnostics::library_slots)
 		counters::library_cross_misses[library].fetch_add(
 			1, std::memory_order_relaxed);
 }
@@ -745,6 +783,41 @@ void note_step(std::uint64_t key) noexcept
 		if (counters::step_key[at].load(std::memory_order_relaxed) == key) {
 			counters::step_count[at].fetch_add(1, std::memory_order_relaxed);
 			return;
+		}
+	}
+}
+
+void configure_entry_watches() noexcept
+{
+	const char *cursor = std::getenv("DARWIN_UML_AOT_ENTRY_WATCH");
+	if (cursor == nullptr)
+		return;
+	const char *end = cursor + std::strlen(cursor);
+	std::size_t count = 0;
+	while (cursor != end) {
+		if (count == counters::entry_watches.size())
+			return;
+		auto &watch = counters::entry_watches[count++];
+		for (auto *field : {&watch.library, &watch.low, &watch.high}) {
+			const auto [next, error] = std::from_chars(cursor, end, *field);
+			if (error != std::errc{} || next == end || *next != ',')
+				return;
+			cursor = next + 1;
+		}
+		if (watch.library >= diagnostics::library_slots || watch.low >= watch.high)
+			return;
+	}
+	counters::entry_watch_count.store(count, std::memory_order_release);
+}
+
+void note_entry_watch(std::uint32_t library, std::uint64_t offset) noexcept
+{
+	const auto count = counters::entry_watch_count.load(std::memory_order_acquire);
+	for (std::size_t i = 0; i < count; ++i) {
+		auto &watch = counters::entry_watches[i];
+		if (watch.library == library && offset >= watch.low && offset < watch.high) {
+			watch.offset.store(offset, std::memory_order_relaxed);
+			watch.enters.fetch_add(1, std::memory_order_release);
 		}
 	}
 }
@@ -845,7 +918,10 @@ void write_report() noexcept
 		"mops_illegal %llu shared_hits %llu mutable_pages %llu "
 		"epoch_rehashes %llu stamp_queries %llu instances_created %llu "
 		"instance_evictions %llu instance_rebinds %llu "
-		"instance_page_bytes_peak %llu binder_bytes %llu\n",
+		"instance_page_bytes_peak %llu binder_bytes %llu cross_done %llu svc_exits %llu "
+		"run_leaders %llu run_crossings %llu run_members %llu "
+		"entry_timed %llu entry_nanos_max %llu entry_over_50us %llu "
+		"entry_over_500us %llu\n",
 		get(counters::max_retired), get(counters::verify_nanos),
 		get(counters::step_nanos), get(counters::steps_run),
 		get(counters::code_bumps), get(counters::history_queries),
@@ -854,7 +930,12 @@ void write_report() noexcept
 		get(counters::mutable_pages), get(counters::epoch_rehashes),
 		get(counters::stamp_queries), get(counters::instances_created),
 		get(counters::instance_evictions), get(counters::instance_rebinds),
-		get(counters::instance_page_bytes_peak), get(counters::binder_bytes));
+		get(counters::instance_page_bytes_peak), get(counters::binder_bytes),
+		get(counters::cross_done), get(counters::svc_exits),
+		get(counters::run_leaders), get(counters::run_crossings),
+		get(counters::run_members), get(counters::entry_timed),
+		get(counters::entry_nanos_max), get(counters::entry_over_50us),
+		get(counters::entry_over_500us));
 	{
 		/* The binders' tables, reserved and in memory, the page states the
 		 * live instances hold now, and how the page slots were used:
@@ -906,10 +987,10 @@ void write_report() noexcept
 		get(counters::audit_detail_count[3]),
 		get(counters::audit_detail_expected[3]));
 	std::fprintf(file, "refused tbi %llu sp %llu exclusive %llu fp %llu "
-		"short %llu\n",
+		"short %llu store_tracking %llu\n",
 		get(counters::refusals[0]), get(counters::refusals[1]),
 		get(counters::refusals[2]), get(counters::refusals[3]),
-		get(counters::refusals[4]));
+		get(counters::refusals[4]), get(counters::refusals[5]));
 	std::fprintf(file, "find");
 	for (std::size_t kind = 0; kind < counters::find_results.size(); ++kind)
 		std::fprintf(file, " %s %llu", find_result_name(kind),
@@ -929,7 +1010,8 @@ void write_report() noexcept
 	{
 		constexpr const char *reasons[] = {"retry", "exclusive_monitor",
 			"tbi_disabled", "sp_misaligned", "fp_environment",
-			"short_entry", "not_ready", "uncovered", "poisoned",
+			"short_entry", "store_tracking", "not_ready", "uncovered",
+			"poisoned",
 			"unverified", "no_entry", "stale", "mutable_page",
 			"no_progress"};
 		for (std::size_t reason = 0; reason < counters::engine_reason_count;
@@ -949,34 +1031,9 @@ void write_report() noexcept
 				get(counters::refill_causes[cause][1]));
 		std::fprintf(file, "refill_kind read %llu write %llu\n",
 			get(counters::refill_kinds[0]), get(counters::refill_kinds[1]));
-		for (std::size_t kind = 0; kind < counters::exit_kind_count; ++kind)
-			std::fprintf(file, "exit %s other %llu returns %llu engine %llu "
-				"entered %llu\n", exit_kind_name(kind),
-				get(counters::exit_kinds[kind][0]),
-				get(counters::exit_kinds[kind][1]),
-				get(counters::exit_next[kind][0]),
-				get(counters::exit_next[kind][1]));
-		std::fprintf(file, "cross_builds new %llu instances %llu code %llu "
-			"switches %llu remembered_miss empty %llu older %llu state %llu "
-			"other %llu\n",
-			get(counters::cross_builds[0]), get(counters::cross_builds[1]),
-			get(counters::cross_builds[2]), get(counters::cross_switches),
-			get(counters::remembered_misses[0]),
-			get(counters::remembered_misses[1]),
-			get(counters::remembered_misses[2]),
-			get(counters::remembered_misses[3]));
-		std::fprintf(file, "poll continued %llu left_budget %llu "
-			"left_interrupt %llu left_renew %llu left_sequences %llu\n",
-			get(counters::polls_continued), get(counters::polls_left[0]),
-			get(counters::polls_left[1]), get(counters::polls_left[2]),
-			get(counters::polls_left[3]));
-		std::fprintf(file, "step_class");
-		for (std::size_t kind = 0; kind < counters::step_class_count; ++kind)
-			std::fprintf(file, " %s %llu", step_class_name(kind),
-				get(counters::step_classes[kind]));
-		std::fprintf(file, "\n");
 	}
-	for (std::size_t library = 0; library < 64; ++library) {
+	for (std::size_t library = 0; library < diagnostics::library_slots;
+	     ++library) {
 		const auto enters = get(counters::library_enters[library]);
 		unsigned long long finds = 0;
 		for (const auto &counter : counters::library_finds[library])
@@ -1010,94 +1067,12 @@ void write_report() noexcept
 				key & ((1ULL << 40) - 1), count);
 		}
 	}
-	if (std::fclose(file) != 0 || std::rename(part.c_str(), path) != 0)
-		(void)std::remove(part.c_str());
-}
-
-/* The per-site refill histogram, to the file DARWIN_UML_AOT_REPORT_PC names
- * (when it is set), made beside it and renamed over it like the report: one
- * line per site, `refill_site <library> <guest offset in hex> <total> <the
- * six causes of counters::refill_causes> last <page asked for> <page held>`,
- * the last two from the site's last conflicting refill. */
-void write_refill_sites() noexcept
-{
-	const char *path = std::getenv("DARWIN_UML_AOT_REPORT_PC");
-	if (path == nullptr)
-		return;
-	const std::string part = std::string{path} + ".part";
-	std::FILE *file = std::fopen(part.c_str(), "w");
-	if (file == nullptr)
-		return;
-	for (std::size_t slot = 0; slot < counters::refill_pc_slots; ++slot) {
-		const auto key = counters::refill_pc_key[slot].load(
-			std::memory_order_relaxed);
-		if (key == 0)
-			continue;
-		unsigned long long total = 0, each[counters::refill_cause_count];
-		for (std::size_t cause = 0; cause < counters::refill_cause_count;
-		     ++cause) {
-			each[cause] = counters::refill_pc_count[slot][cause].load(
-				std::memory_order_relaxed);
-			total += each[cause];
-		}
-		unsigned long long wanted = 0, held = 0;
-		for (int attempt = 0; attempt < 8; ++attempt) {
-			const auto before = counters::refill_pc_seq[slot].load(
-				std::memory_order_acquire);
-			if ((before & 1U) != 0)
-				continue;
-			const auto a = counters::refill_pc_last[slot][0].load(
-				std::memory_order_relaxed);
-			const auto b = counters::refill_pc_last[slot][1].load(
-				std::memory_order_relaxed);
-			std::atomic_thread_fence(std::memory_order_acquire);
-			if (counters::refill_pc_seq[slot].load(
-				    std::memory_order_relaxed) == before) {
-				wanted = a;
-				held = b;
-				break;
-			}
-		}
-		std::fprintf(file, "refill_site %llu %llx %llu %llu %llu %llu %llu "
-			"%llu %llu last %llx %llx\n", (key >> 40) - 1,
-			static_cast<unsigned long long>(key & ((1ULL << 40) - 1)), total,
-			each[0], each[1], each[2], each[3], each[4], each[5], wanted,
-			held);
-	}
-	if (std::fclose(file) != 0 || std::rename(part.c_str(), path) != 0)
-		(void)std::remove(part.c_str());
-}
-
-/* The targets of branch exits, to the file DARWIN_UML_AOT_REPORT_EXITS names
- * (when it is set), made beside it and renamed over it like the report, in
- * the guest sampler's format (tests/perf/symbolize_guest_samples.py reads
- * it): the exit's kind (diagnostics::ExitKind) in the bucket field and 1 in
- * the thread field for a target that was the link register. */
-void write_exit_targets() noexcept
-{
-	const char *path = std::getenv("DARWIN_UML_AOT_REPORT_EXITS");
-	if (path == nullptr)
-		return;
-	const std::string part = std::string{path} + ".part";
-	std::FILE *file = std::fopen(part.c_str(), "w");
-	if (file == nullptr)
-		return;
-	std::fprintf(file, "# guest code samples\tpasses 0\tsamples 0\tguest 0\t"
-		"unresolved 0\thost 0\tdropped 0\taot 0\tbucket_ms 1\t"
-		"start_unix_ns 0\n");
-	std::fprintf(file, "# guest\tcount\taddress\tinstructions\twords\t"
-		"thread\tspace\tbucket\n");
-	for (auto &slot : counters::exit_targets) {
-		if (slot.ready.load(std::memory_order_acquire) == 0)
-			continue;
-		std::fprintf(file, "guest\t%llu\t%#llx\t%u\t",
-			static_cast<unsigned long long>(
-				slot.count.load(std::memory_order_relaxed)),
-			static_cast<unsigned long long>(slot.pc), slot.word_count);
-		for (std::uint32_t i = 0; i < slot.word_count; ++i)
-			std::fprintf(file, "%s%08x", i == 0 ? "" : ",", slot.words[i]);
-		std::fprintf(file, "\t%#x\t%llu\t%u\n", slot.kind & 1U,
-			static_cast<unsigned long long>(slot.space), slot.kind >> 1);
+	const auto watched = counters::entry_watch_count.load(std::memory_order_acquire);
+	for (std::size_t i = 0; i < watched; ++i) {
+		const auto &watch = counters::entry_watches[i];
+		const auto enters = watch.enters.load(std::memory_order_acquire);
+		std::fprintf(file, "entry_watch %zu enters %llu offset %llu\n", i,
+			static_cast<unsigned long long>(enters), get(watch.offset));
 	}
 	if (std::fclose(file) != 0 || std::rename(part.c_str(), path) != 0)
 		(void)std::remove(part.c_str());
@@ -1108,6 +1083,7 @@ void start_reporter() noexcept
 	if (std::getenv("DARWIN_UML_AOT_REPORT") == nullptr ||
 	    counters::reporter_started.exchange(true))
 		return;
+	configure_entry_watches();
 	try {
 		std::thread([] {
 			for (unsigned tick = 0;; ++tick) {
@@ -1117,10 +1093,6 @@ void start_reporter() noexcept
 				if (tick % 4 == 0)
 					run_count_audit();
 				write_report();
-				if (tick % 8 == 7) {
-					write_refill_sites();
-					write_exit_targets();
-				}
 			}
 		}).detach();
 	} catch (...) {
@@ -1141,20 +1113,20 @@ constexpr std::uint32_t no_library = 0xffffffffU;
 /* On unless DARWIN_UML_AOT is "0": the component is the default wherever a
  * product carries it, and the environment is the switch a test or a
  * measurement uses to compare against the engine alone. */
-[[nodiscard]] bool environment_enabled() noexcept
+[[nodiscard]] bool environment_turned_off() noexcept
 {
 	const char *value = std::getenv("DARWIN_UML_AOT");
-	const bool off = value != nullptr && value[0] == '0' && value[1] == '\0';
-	return !off && directory().valid;
+	return value != nullptr && value[0] == '0' && value[1] == '\0';
+}
+
+[[nodiscard]] bool environment_enabled() noexcept
+{
+	return !environment_turned_off() && directory().valid;
 }
 
 /* Rewritten code asks for the TLB entry of a page it missed (see the refill
  * thunk in tools/aot/rewrite.py): fill it as the engine does and say whether
- * the entry now holds the page. An exclusive load (code 3) probes the write
- * entry and fills as the engine's does (Tlb::translate_exclusive_load): the
- * read, and the write entry when the page is writable now; it is answered
- * only when the write entry then holds the page, so a page that cannot be
- * written is the engine's. A fault is not recorded for the guest here;
+ * the entry now holds the page. A fault is not recorded for the guest here;
  * the instruction steps and the engine takes it. An access that crosses a
  * page also steps: the probe found it as a miss. This is noexcept although
  * Tlb::translate is not: the thunk that calls it has no unwind information,
@@ -1166,37 +1138,50 @@ std::uint64_t refill(void *tlb_pointer, std::uint64_t address,
 	UML_AOT_COUNT(refills, 1);
 	UML_AOT_SAMPLE_STACK();
 	auto &tlb = *static_cast<::uml::memory::Tlb *>(tlb_pointer);
-	const auto access = code & 0xff;
-	const auto kind = access == 1 ? ::uml::memory::Access::write :
+	const auto kind = (code & 0xff) == 1 ? ::uml::memory::Access::write :
 		::uml::memory::Access::read;
 	const auto bytes = code >> 8;
 	if (bytes > 1)
 		address -= bytes - 1;
-	if ((address & (page_size - 1)) + bytes > page_size) {
-		UML_AOT_COUNT(refill_failures, 1);
-		return 0;
-	}
-	if ((access == 3 ? tlb.translate_exclusive_load(address) :
-		tlb.translate(address, kind)) == nullptr) {
+	if ((address & (page_size - 1)) + bytes > page_size)
+		return 2;
+	if (tlb.translate(address, kind) == nullptr) {
 		UML_AOT_COUNT(refill_failures, 1);
 		return 0;
 	}
 	const auto page = address >> DARWIN_UML_GUEST_PAGE_SHIFT;
 	const auto &entry = tlb.entries[page & (::uml::memory::tlb_entry_count - 1)];
-	const bool filled = (access == 0 ? entry.read_page : entry.write_page) ==
-		page;
+	const bool filled = (kind == ::uml::memory::Access::write ?
+		entry.write_page : entry.read_page) == page;
 #if UML_AOT_DIAGNOSTICS
 	if (filled && g_refill_stress.load(std::memory_order_relaxed)) {
 		/* Leave only this access's entry in the TLB. */
 		for (auto &other : tlb.entries)
 			other = ::uml::memory::TlbEntry{};
-		if ((access == 3 ? tlb.translate_exclusive_load(address) :
-			tlb.translate(address, kind)) == nullptr)
+		if (tlb.translate(address, kind) == nullptr)
 			return 0;
 		scramble_registers();
 	}
 #endif
 	return filled ? 1 : 0;
+}
+
+/* The refill answered 2: the access crosses a page. Perform it, with its
+ * register writes, as the engine does; the thunk then goes on at the next
+ * instruction. When this answers 0 nothing changed and the instruction
+ * steps. */
+std::uint64_t cross_access(void *tlb_pointer, std::uint64_t address,
+	std::uint64_t code, std::uint64_t pc, std::uint64_t *extra) noexcept
+{
+	const auto bytes = code >> 8;
+	const bool done = bytes > 1 &&
+		perform_crossing_access(*static_cast<::uml::memory::Tlb *>(tlb_pointer),
+			address - (bytes - 1), bytes, (code & 0xff) == 1, pc, extra);
+	if (done)
+		UML_AOT_COUNT(cross_done, 1);
+	else
+		UML_AOT_COUNT(refill_failures, 1);
+	return done ? 1 : 0;
 }
 
 /* The epilogue of a memory copy or set that the thunk of its registers did
@@ -1232,28 +1217,10 @@ std::uint64_t mops(CpuState *cpu, ::uml::memory::Tlb *tlb,
 }
 
 #if UML_AOT_DIAGNOSTICS
-/* The library whose unit holds the code at `blob_offset` (units lie in
- * library order), or no_library. */
-[[nodiscard]] std::uint32_t library_of_unit_offset(
-	std::size_t blob_offset) noexcept
-{
-	const auto &dir = directory();
-	std::uint32_t low = 0, high = dir.libraries;
-	while (low < high) {
-		const auto middle = low + (high - low) / 2;
-		if (dir.library(middle).unit_offset <= blob_offset)
-			low = middle + 1;
-		else
-			high = middle;
-	}
-	return low == 0 ? no_library : low - 1;
-}
-
 /* What the TLB entry holds when a refill is asked for, as a cause (see
- * counters::refill_causes). `site` is the instruction's byte offset in its
- * library's entry table, the thunk's T1. */
+ * counters::refill_causes). */
 void note_refill(const void *tlb_pointer, std::uint64_t address,
-	std::uint64_t code, std::uint64_t site, const void *caller) noexcept
+	std::uint64_t code) noexcept
 {
 	const auto &tlb = *static_cast<const ::uml::memory::Tlb *>(tlb_pointer);
 	const auto kind = code & 0xff;
@@ -1261,24 +1228,21 @@ void note_refill(const void *tlb_pointer, std::uint64_t address,
 	if (bytes > 1)
 		address -= bytes - 1;
 	std::size_t cause;
-	std::uint64_t held = 0;
 	if ((address & (page_size - 1)) + bytes > page_size) {
 		cause = 5;
 	} else {
 		const auto page = address >> DARWIN_UML_GUEST_PAGE_SHIFT;
 		const auto &entry =
 			tlb.entries[page & (::uml::memory::tlb_entry_count - 1)];
-		const auto same = kind != 0 ? entry.write_page : entry.read_page;
-		const auto other = kind != 0 ? entry.read_page : entry.write_page;
+		const auto same = kind == 1 ? entry.write_page : entry.read_page;
+		const auto other = kind == 1 ? entry.read_page : entry.write_page;
 		constexpr auto empty = ::uml::memory::tlb_empty_key;
 		if (same == page)
 			cause = 4;
 		else if (same == empty)
 			cause = other == empty ? 0 : other == page ? 1 : 3;
-		else {
+		else
 			cause = 2;
-			held = same;
-		}
 	}
 	thread_local const void *last_tlb = nullptr;
 	thread_local std::uint64_t last_generation = 0, last_changes = 0;
@@ -1289,119 +1253,46 @@ void note_refill(const void *tlb_pointer, std::uint64_t address,
 	last_changes = tlb.changes;
 	counters::refill_causes[cause][moved].fetch_add(1, std::memory_order_relaxed);
 	counters::refill_kinds[kind & 1].fetch_add(1, std::memory_order_relaxed);
-	const auto library = library_of_unit_offset(
-		static_cast<std::size_t>(static_cast<const std::uint8_t *>(caller) -
-			uml_aot_blob));
-	if (library == no_library)
-		return;
-	const std::uint64_t key = ((std::uint64_t{library} + 1) << 40) |
-		(directory().library(library).table_base + site);
-	std::size_t slot = (key * 0x9e3779b97f4a7c15ULL) >> 49;
-	for (std::size_t probe = 0; probe < 32; ++probe) {
-		const auto at = (slot + probe) % counters::refill_pc_slots;
-		auto seen = counters::refill_pc_key[at].load(std::memory_order_relaxed);
-		if (seen == 0)
-			counters::refill_pc_key[at].compare_exchange_strong(seen, key);
-		if (counters::refill_pc_key[at].load(std::memory_order_relaxed) == key) {
-			counters::refill_pc_count[at][cause].fetch_add(
-				1, std::memory_order_relaxed);
-			if (cause == 2) {
-				auto seq = counters::refill_pc_seq[at].load(
-					std::memory_order_relaxed);
-				if ((seq & 1U) == 0 &&
-				    counters::refill_pc_seq[at].compare_exchange_strong(
-					    seq, seq + 1, std::memory_order_acquire)) {
-					counters::refill_pc_last[at][0].store(
-						address >> DARWIN_UML_GUEST_PAGE_SHIFT,
-						std::memory_order_relaxed);
-					counters::refill_pc_last[at][1].store(
-						held, std::memory_order_relaxed);
-					counters::refill_pc_seq[at].store(
-						seq + 2, std::memory_order_release);
-				}
-			}
-			return;
-		}
-	}
 }
 #endif
 
-/* Fill the first slot of the target's set, moving what it held to the
- * second. */
-void remember(const CrossTable *table, std::uint64_t address,
-	const CrossTable::Remembered &answer) noexcept
+/* What a lookup does with the entry that holds the address (null: none): the
+ * native code of the verified instance, or none and a miss. */
+Target answer_lookup(const CrossTable *table, const CrossTable::Entry *found,
+	std::uint64_t address) noexcept
 {
-	auto *const set = &table->remembered[CrossTable::remembered_set(
-		address) * CrossTable::remembered_ways];
-	if (set[0].key != answer.key)
-		set[1] = set[0];
-	set[0] = answer;
+	if (found != nullptr) {
+		const auto &entry = *found;
+		const auto library = directory().library(entry.library);
+		const std::uint64_t offset = address - entry.bias;
+		/* The target's text page must have matched its stored hash; a
+		 * page not yet verified ends the entry at the branch, and the
+		 * host verifies it before the next one. */
+		if ((offset & 3U) == 0 &&
+		    entry.pages[(offset - library.table_base) / page_size] != 0) {
+			const auto native =
+				native_entry(library, (offset - library.table_base) / 4);
+			if (native != 0) {
+				UML_AOT_COUNT(cross_hits, 1);
+				return {uml_aot_blob + library.unit_offset + native, &entry};
+			}
+		}
+	}
+	UML_AOT_COUNT(cross_misses, 1);
+#if UML_AOT_DIAGNOSTICS
+	note_cross_miss(table, address);
+#else
+	(void)table;
+	(void)address;
+#endif
+	return {};
 }
 
 /* Rewritten code branches to an address outside its own library: answer the
  * native code of the verified instance that holds it, or none. */
 Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 {
-	/* Rewritten code reads the remembered lookups itself and asks only on a
-	 * miss; the answer below fills the target's set. */
-	const auto key = address ^ (table->version << CrossTable::version_shift);
-#if UML_AOT_DIAGNOSTICS
-	{
-		const auto *const set = &table->remembered[
-			CrossTable::remembered_set(address) *
-			CrossTable::remembered_ways];
-		constexpr auto low = (std::uint64_t{1} << CrossTable::version_shift) - 1;
-		std::size_t cause = 3;
-		for (std::size_t way = 0; way < CrossTable::remembered_ways; ++way)
-			if (set[way].key == key)
-				cause = 2;
-		if (cause == 3) {
-			for (std::size_t way = 0; way < CrossTable::remembered_ways;
-			     ++way)
-				if (set[way].key != 0 &&
-				    ((set[way].key ^ address) & low) == 0)
-					cause = 1;
-		}
-		if (cause == 3 && set[0].key == 0)
-			cause = 0;
-		counters::remembered_misses[cause].fetch_add(1,
-			std::memory_order_relaxed);
-	}
-#endif
-	/* An answer that holds for every lookup of this version is remembered:
-	 * no entry covers the target, or the library's code has no entry there
-	 * (both fixed by the entries and the blob). A page not yet verified is
-	 * not: the host verifies it before the next lookup. */
-	bool covered = false;
-	if (const auto *const found = table->find(address);
-	    found != nullptr && ((address - found->bias) & 3U) == 0) {
-		const auto &entry = *found;
-		const auto library = directory().library(entry.library);
-		const std::uint64_t offset = address - entry.bias;
-		const auto page = (offset - library.table_base) / page_size;
-		/* The target's text page must have matched its stored hash; a
-		 * page not yet verified ends the entry at the branch, and the
-		 * host verifies it before the next one. */
-		if (entry.pages[page] == 0) {
-			covered = true;
-		} else if (const auto native = native_entry(library,
-				   (offset - library.table_base) / 4);
-			   native != 0) {
-			UML_AOT_COUNT(cross_hits, 1);
-			const void *const code =
-				uml_aot_blob + library.unit_offset + native;
-			remember(table, address,
-				{key, code, &entry, &entry.pages[page]});
-			return {code, &entry};
-		}
-	}
-	UML_AOT_COUNT(cross_misses, 1);
-#if UML_AOT_DIAGNOSTICS
-	note_cross_miss(table, address);
-#endif
-	if (!covered)
-		remember(table, address, {key, nullptr, nullptr, nullptr});
-	return {};
+	return answer_lookup(table, table->find(address), address);
 }
 
 } // namespace
@@ -1459,74 +1350,18 @@ void CrossTable::seal() noexcept
 	indexed = sound;
 }
 
-namespace {
-
-/* The transfer of a binder no executor named one for: a crossing site's
- * transfer fails, and the site steps. */
-std::uint32_t no_transfer(::uml::memory::Tlb *, std::uint64_t, void *,
-	std::size_t, std::uint32_t) noexcept
-{
-	return 0;
-}
-
-/* The units a spent budget is refilled with: the budget of an entry, so the
- * stop conditions are looked at no less often than when every entry left at
- * its budget. */
-constexpr std::uint64_t poll_units = 4096;
-
-/* Rewritten code spent its budget (the budget thunk in tools/aot/rewrite.py):
- * the units it may run on, or 0 to leave as it did before it asked. */
-std::uint64_t poll(const CrossTable *table, std::uint64_t used) noexcept
-{
-	const auto *state = table->poll_state;
-	if (state == nullptr)
-		return 0;
-	std::size_t left = 4;
-	if (used + poll_units > state->allowance) {
-		left = 0;
-	} else if (state->interrupt.state_pending()) {
-		left = 1;
-	} else if (state->renew != nullptr &&
-		   state->renew->load(std::memory_order_relaxed)) {
-		left = 2;
-	} else {
-		const auto now =
-			darwin_uml_static_vm_execution_context_sequences(
-				state->context);
-		if (now.execution_interrupt != 0 ||
-		    now.code_changes != state->code_changes ||
-		    now.mapping_changes != state->mapping_changes)
-			left = 3;
-	}
 #if UML_AOT_DIAGNOSTICS
-	if (left == 4)
-		counters::polls_continued.fetch_add(1, std::memory_order_relaxed);
-	else
-		counters::polls_left[left].fetch_add(1, std::memory_order_relaxed);
+Target lookup_by_scan(const CrossTable *table, std::uint64_t address) noexcept
+{
+	return answer_lookup(table, table->find_by_scan(address), address);
+}
 #endif
-	return left == 4 ? poll_units : 0;
-}
-
-} // namespace
 
 #if UML_AOT_DIAGNOSTICS
-/* The refill thunk's call, with the instruction's slot (the thunk's T1,
- * x27, which a callee keeps) as a fourth argument: the trampoline below puts
- * it in x3 and branches, so the return address stays the thunk's. */
-extern "C" std::uint64_t uml_aot_refill_site(void *tlb, std::uint64_t address,
-	std::uint64_t code, std::uint64_t site) noexcept;
-asm(".text\n"
-    ".p2align 2\n"
-    ".globl _uml_aot_refill_diag\n"
-    "_uml_aot_refill_diag:\n"
-    "\tmov x3, x27\n"
-    "\tb _uml_aot_refill_site\n");
 extern "C" std::uint64_t uml_aot_refill_diag(void *tlb, std::uint64_t address,
-	std::uint64_t code) noexcept;
-extern "C" std::uint64_t uml_aot_refill_site(void *tlb, std::uint64_t address,
-	std::uint64_t code, std::uint64_t site) noexcept
+	std::uint64_t code) noexcept
 {
-	note_refill(tlb, address, code, site, __builtin_return_address(0));
+	note_refill(tlb, address, code);
 	return refill(tlb, address, code);
 }
 #endif
@@ -1563,27 +1398,81 @@ BlobRange blob_range() noexcept
 	const auto &d = directory();
 	if (!d.valid)
 		return {};
-	/* The page-digest hash, 16 bytes a slot, closes the blob. */
-	return {uml_aot_blob, uml_aot_blob + d.hash + 16 * std::size_t{d.slots}};
+	/* The page-digest hash closes the blob. */
+	return {uml_aot_blob,
+		uml_aot_blob + d.hash + hash_slot_size * std::size_t{d.slots}};
 }
 
+Footprint footprint() noexcept
+{
+	return {binder_tables(max_instances, page_state_ring).total +
+			entry_state_allowance,
+		sizeof(VerdictTable)};
+}
+
+namespace {
+
+/* What a start knows when it takes its decision, for its line. */
+[[nodiscard]] start_line::Facts facts_of(::uml::cpu::AotSelection selection,
+	const ::uml::cpu::AotRelease *release, std::string_view forced_off,
+	bool valid) noexcept
+{
+	start_line::Facts facts;
+	facts.selection = selection;
+	facts.forced_off = forced_off;
+	facts.environment_off = environment_turned_off();
+	facts.valid = valid;
+	if (valid)
+		facts.blob = header_release();
+	facts.booted = release;
+	return facts;
+}
+
+/* The line of a start whose decision select() has taken: the blob is entered
+ * (`wanted`), or the reason it is not. */
+void say_decided(bool wanted, const start_line::Facts &facts) noexcept
+{
+	start_line::Line line;
+	if (wanted)
+		start_line::say_entered(line, facts.blob.id,
+			static_cast<std::uint64_t>(uml_aot_blob_end - uml_aot_blob),
+			directory().libraries);
+	else
+		start_line::say_not_entered(line, facts);
+	line.emit();
+}
+
+/* The line of a start that does not enter the blob and does not start
+ * either, for a launch that insists on it. */
+void say_refused(const start_line::Facts &facts) noexcept
+{
+	start_line::Line line;
+	start_line::say_not_entered(line, facts, true);
+	line.emit();
+}
+
+} // namespace
+
 bool select(::uml::cpu::AotSelection selection,
-	const ::uml::cpu::AotRelease *release) noexcept
+	const ::uml::cpu::AotRelease *release,
+	std::string_view forced_off) noexcept
 {
 	using ::uml::cpu::AotSelection;
 	/* A blob that is not valid, or was made from another release than the
 	 * one booted, is never entered: not under `automatic`, and a launch that
 	 * insists on it does not start. */
-	const bool fits = directory().valid && release != nullptr &&
-		made_from(*release);
+	const bool valid = directory().valid;
+	const bool fits = valid && release != nullptr && made_from(*release);
 	bool wanted = false;
 	switch (selection) {
 	case AotSelection::automatic:
 		wanted = fits && environment_enabled();
 		break;
 	case AotSelection::on:
-		if (!fits)
+		if (!fits) {
+			say_refused(facts_of(selection, release, forced_off, valid));
 			return false;
+		}
 		wanted = true;
 		break;
 	case AotSelection::off:
@@ -1607,15 +1496,27 @@ bool select(::uml::cpu::AotSelection selection,
 			if (wanted)
 				start_reporter();
 #endif
+			say_decided(wanted, facts_of(selection, release, forced_off, valid));
 			return true;
 		}
-		if ((state != 0) == wanted)
+		if ((state != 0) == wanted) {
+			say_decided(wanted, facts_of(selection, release, forced_off, valid));
 			return true;
-		if (wanted)
-			return selection != AotSelection::on;
+		}
+		if (wanted) {
+			/* The session ran without the component and keeps doing so. */
+			const bool kept = selection != AotSelection::on;
+			start_line::Line line;
+			start_line::say_not_entered(line,
+				facts_of(selection, release, forced_off, valid), !kept);
+			line.emit();
+			return kept;
+		}
 		if (g_state.compare_exchange_weak(state, 0,
-			    std::memory_order_relaxed))
+			    std::memory_order_relaxed)) {
+			say_decided(wanted, facts_of(selection, release, forced_off, valid));
 			return true;
+		}
 	}
 }
 
@@ -1774,97 +1675,25 @@ void note_engine_run(std::uint64_t instructions) noexcept
 		instructions, std::memory_order_relaxed);
 }
 
-void note_dispatch(unsigned finds, unsigned enters) noexcept
+void note_dispatch(unsigned finds, unsigned enters,
+	std::uint64_t instructions) noexcept
 {
+	const auto raise = [](std::atomic<std::uint64_t> &most,
+				   std::uint64_t value) {
+		auto seen = most.load(std::memory_order_relaxed);
+		while (seen < value &&
+		       !most.compare_exchange_weak(
+			       seen, value, std::memory_order_relaxed)) {
+		}
+	};
+	raise(counters::max_series_entries, enters);
+	raise(counters::max_series_instructions, instructions);
 	counters::dispatches.fetch_add(1, std::memory_order_relaxed);
 	if (enters != 0)
 		counters::dispatches_entered.fetch_add(1, std::memory_order_relaxed);
 	const std::size_t bucket = finds <= 4 ? finds : finds <= 8 ? 5 :
 		finds <= 16 ? 6 : 7;
 	counters::dispatch_finds[bucket].fetch_add(1, std::memory_order_relaxed);
-}
-
-void note_exit(const CrossTable &table, const CpuState &cpu, Reason reason,
-	::uml::memory::StaticGuestMemory &memory,
-	unsigned long generation) noexcept
-{
-	auto kind = reason == Reason::budget ? ExitKind::budget :
-		reason == Reason::step ? ExitKind::step : ExitKind::outside;
-	const auto pc = cpu.pc;
-	if (reason == Reason::branch) {
-		for (std::uint64_t index = 0; index < table.count; ++index) {
-			const auto &entry = table.entries[index];
-			if (pc < entry.low || pc >= entry.high)
-				continue;
-			const auto library = directory().library(entry.library);
-			const auto offset = pc - entry.bias - library.table_base;
-			if ((pc & 3U) != 0 ||
-			    native_entry(library, offset / 4) == 0)
-				kind = ExitKind::no_entry;
-			else if (entry.pages[offset / page_size] == 0)
-				kind = ExitKind::unverified;
-			else
-				kind = ExitKind::resumable;
-			break;
-		}
-	}
-	const bool returned = pc == cpu.registers[30];
-	counters::exit_kinds[static_cast<std::size_t>(kind)][returned].fetch_add(
-		1, std::memory_order_relaxed);
-	t_last_exit = kind;
-	if (kind == ExitKind::budget || kind == ExitKind::step)
-		return;
-	const std::uint64_t code = static_cast<std::uint64_t>(kind) << 1 |
-		(returned ? 1U : 0U);
-	std::uint64_t key = pc ^ (code << 56) ^
-		(static_cast<std::uint64_t>(generation) << 40);
-	key = (key ^ (key >> 29)) * 0xbf58476d1ce4e5b9ULL;
-	key = (key ^ (key >> 32)) | 1;
-	std::size_t slot = (key >> 17) % counters::exit_slots;
-	for (std::size_t probe = 0; probe < 32; ++probe) {
-		auto &at = counters::exit_targets[(slot + probe) %
-			counters::exit_slots];
-		auto seen = at.key.load(std::memory_order_relaxed);
-		if (seen == key) {
-			at.count.fetch_add(1, std::memory_order_relaxed);
-			return;
-		}
-		if (seen != 0 || !at.key.compare_exchange_strong(seen, key,
-			    std::memory_order_relaxed)) {
-			if (seen == key) {
-				at.count.fetch_add(1, std::memory_order_relaxed);
-				return;
-			}
-			continue;
-		}
-		at.pc = pc;
-		at.space = generation;
-		at.kind = static_cast<std::uint32_t>(code);
-		std::uint32_t count = static_cast<std::uint32_t>(std::min<std::uint64_t>(
-			at.words.size(), (page_size - (pc & (page_size - 1))) / 4));
-		if ((pc & 3U) != 0 || !memory.fetch(pc, std::as_writable_bytes(
-			    std::span{at.words.data(), count})))
-			count = 0;
-		at.word_count = count;
-		at.count.fetch_add(1, std::memory_order_relaxed);
-		at.ready.store(1, std::memory_order_release);
-		return;
-	}
-}
-
-void note_after_exit(bool entered) noexcept
-{
-	if (t_last_exit == ExitKind::count)
-		return;
-	counters::exit_next[static_cast<std::size_t>(t_last_exit)][entered]
-		.fetch_add(1, std::memory_order_relaxed);
-	t_last_exit = ExitKind::count;
-}
-
-void note_step_word(std::uint32_t word) noexcept
-{
-	counters::step_classes[step_class_of(word)].fetch_add(1,
-		std::memory_order_relaxed);
 }
 
 std::size_t instance_capacity() noexcept
@@ -1886,6 +1715,8 @@ Stats stats() noexcept
 	for (std::size_t i = 0; i < result.refusals.size(); ++i)
 		result.refusals[i] = get(counters::refusals[i]);
 	result.max_retired = get(counters::max_retired);
+	result.max_series_entries = get(counters::max_series_entries);
+	result.max_series_instructions = get(counters::max_series_instructions);
 	result.verify_nanos = get(counters::verify_nanos);
 	result.step_nanos = get(counters::step_nanos);
 	result.steps_run = get(counters::steps_run);
@@ -1894,6 +1725,15 @@ Stats stats() noexcept
 	result.mops_slow = get(counters::mops_slow);
 	result.mops_fault = get(counters::mops_fault);
 	result.mops_illegal = get(counters::mops_illegal);
+	result.cross_done = get(counters::cross_done);
+	result.svc_exits = get(counters::svc_exits);
+	result.run_leaders = get(counters::run_leaders);
+	result.run_crossings = get(counters::run_crossings);
+	result.run_members = get(counters::run_members);
+	result.entry_timed = get(counters::entry_timed);
+	result.entry_nanos_max = get(counters::entry_nanos_max);
+	result.entry_over_50us = get(counters::entry_over_50us);
+	result.entry_over_500us = get(counters::entry_over_500us);
 	for (std::size_t i = 0; i < result.finds.size(); ++i)
 		result.finds[i] = get(counters::find_results[i]);
 	result.shared_hits = get(counters::shared_hits);
@@ -1914,9 +1754,6 @@ Stats stats() noexcept
 	result.stack_engine_free = get(counters::stack_engine_free);
 	result.stack_max_growth = get(counters::stack_max_growth);
 	result.libraries_refused = directory().refused;
-	result.polls_continued = get(counters::polls_continued);
-	for (std::size_t i = 0; i < result.polls_left.size(); ++i)
-		result.polls_left[i] = get(counters::polls_left[i]);
 	return result;
 }
 
@@ -1927,7 +1764,13 @@ void reset_stats() noexcept
 		     &counters::poisoned, &counters::enters, &counters::steps,
 		     &counters::retired, &counters::refills,
 		     &counters::refill_failures, &counters::cross_hits,
-		     &counters::cross_misses, &counters::max_retired,
+		     &counters::cross_misses, &counters::cross_done,
+		     &counters::svc_exits, &counters::run_leaders,
+		     &counters::run_crossings, &counters::run_members,
+		     &counters::entry_timed, &counters::entry_nanos_max,
+		     &counters::entry_over_50us, &counters::entry_over_500us,
+		     &counters::max_retired, &counters::max_series_entries,
+		     &counters::max_series_instructions,
 		     &counters::verify_nanos, &counters::step_nanos,
 		     &counters::steps_run, &counters::code_bumps,
 		     &counters::history_queries, &counters::mops_slow,
@@ -1972,47 +1815,74 @@ void reset_stats() noexcept
 			counter.store(0, std::memory_order_relaxed);
 	for (auto &counter : counters::refill_kinds)
 		counter.store(0, std::memory_order_relaxed);
-	counters::polls_continued.store(0, std::memory_order_relaxed);
-	for (auto &counter : counters::polls_left)
-		counter.store(0, std::memory_order_relaxed);
-	for (auto &counter : counters::refill_pc_key)
-		counter.store(0, std::memory_order_relaxed);
-	for (auto &row : counters::refill_pc_count)
-		for (auto &counter : row)
-			counter.store(0, std::memory_order_relaxed);
 }
 
 } // namespace diagnostics
 #endif
 
-Binder::Binder() noexcept
+namespace {
+
+/* The ring a binder takes when its limits name none: this build's. A
+ * diagnostics build also reads DARWIN_UML_AOT_PAGE_RING (bytes, whole host
+ * pages, at most this build's ring: the cache budget is charged for that
+ * much, footprint()), so that one binary runs a series of smaller rings. */
+std::size_t default_ring_bytes() noexcept
 {
-	for (auto &slot : cross_) {
 #if UML_AOT_DIAGNOSTICS
-		slot.table.refill = &uml_aot_refill_diag;
-#else
-		slot.table.refill = &refill;
-#endif
-		slot.table.lookup = &lookup;
-		slot.table.mops = &mops;
+	if (const char *const value = std::getenv("DARWIN_UML_AOT_PAGE_RING")) {
+		char *end = nullptr;
+		const auto bytes = std::strtoull(value, &end, 10);
+		if (end != value && *end == '\0' && bytes >= host_page_bytes &&
+		    bytes % host_page_bytes == 0 && bytes <= page_state_ring)
+			return static_cast<std::size_t>(bytes);
 	}
-	const auto whole = [](std::size_t bytes) {
-		return (bytes + host_page - 1) & ~(host_page - 1);
-	};
-	const auto instances_bytes = whole(max_instances * sizeof(Instance));
-	const auto heads_bytes = whole(index_buckets * sizeof(std::uint16_t));
-	const auto size = instances_bytes + heads_bytes +
-		whole(page_slots * sizeof(PageSlot));
-	void *const mapping = mmap(nullptr, size, PROT_READ | PROT_WRITE,
-		MAP_ANON | MAP_PRIVATE, -1, 0);
-	if (mapping != MAP_FAILED) {
-		auto *const base = static_cast<std::byte *>(mapping);
-		tables_ = mapping;
-		tables_size_ = size;
-		instances_ = reinterpret_cast<Instance *>(base);
-		heads_ = reinterpret_cast<std::uint16_t *>(base + instances_bytes);
-		pages_ = reinterpret_cast<PageSlot *>(
-			base + instances_bytes + heads_bytes);
+#endif
+	return page_state_ring;
+}
+
+} // namespace
+
+Binder::Binder() noexcept : Binder{Limits{}}
+{
+}
+
+Binder::Binder(Limits limits) noexcept
+	: ring_bytes_{limits.ring_bytes != 0 ? limits.ring_bytes :
+		default_ring_bytes()},
+	  capacity_{limits.instances != 0 ? limits.instances : max_instances},
+	  index_buckets_{index_bucket_count(capacity_)},
+	  page_slots_{page_slot_count(capacity_)}
+{
+#if UML_AOT_DIAGNOSTICS
+	cross_.refill = &uml_aot_refill_diag;
+#else
+	cross_.refill = &refill;
+#endif
+	cross_.lookup = &lookup;
+	cross_.mops = &mops;
+	cross_.cross = &cross_access;
+	/* The ring must hold the page states of the largest library, or an
+	 * instance of it could never be bound: the binder then has no tables and
+	 * the engine runs everything. */
+	if (capacity_ > 16384 || ring_bytes_ < directory().max_pages) {
+		ring_bytes_ = 0;
+	} else {
+		const auto layout = binder_tables(capacity_, ring_bytes_);
+		void *const mapping = mmap(nullptr, layout.total,
+			PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+		if (mapping != MAP_FAILED) {
+			auto *const base = static_cast<std::byte *>(mapping);
+			tables_ = mapping;
+			tables_size_ = layout.total;
+			instances_ = reinterpret_cast<Instance *>(base);
+			heads_ = reinterpret_cast<std::uint16_t *>(
+				base + layout.instances);
+			pages_ = reinterpret_cast<PageSlot *>(
+				base + layout.instances + layout.heads);
+			ring_ = reinterpret_cast<std::uint8_t *>(
+				base + layout.instances + layout.heads + layout.slots);
+			ring_bytes_ = layout.ring;
+		}
 	}
 #if UML_AOT_DIAGNOSTICS
 	counters::binder_bytes.store(sizeof(Binder), std::memory_order_relaxed);
@@ -2032,15 +1902,13 @@ Binder::~Binder()
 	/* So do the page slots it filled. */
 	std::size_t filled = 0;
 	if (pages_ != nullptr)
-		for (std::size_t at = 0; at < page_slots; ++at)
+		for (std::size_t at = 0; at < page_slots_; ++at)
 			if (pages_[at].page != 0)
 				++filled;
 	counters::page_slots_filled.fetch_sub(filled, std::memory_order_relaxed);
 	const std::lock_guard guard{binders_lock()};
 	std::erase(binders(), this);
 #endif
-	for (std::size_t at = 0; at < used_; ++at)
-		std::free(instances_[at].pages);
 	if (tables_ != nullptr)
 		munmap(tables_, tables_size_);
 }
@@ -2051,23 +1919,71 @@ std::size_t Binder::tables_bytes() const noexcept
 	return tables_size_;
 }
 
+std::size_t Binder::instances_in_use() const noexcept
+{
+	std::size_t count = 0;
+	for (std::size_t at = 0; at < used_; ++at)
+		if (instances_[at].used)
+			++count;
+	return count;
+}
+
+std::size_t Binder::page_state_bytes() const noexcept
+{
+	std::size_t held = 0;
+	for (std::size_t at = 0; at < used_; ++at)
+		if (instances_[at].used)
+			held += instances_[at].page_count;
+	return held;
+}
+
+bool Binder::bind_for_test(unsigned long generation, std::uint32_t library,
+	std::uint64_t bias) noexcept
+{
+	return tables_ != nullptr && library < directory().libraries &&
+		bind_instance(generation, library, bias, 0) != nullptr;
+}
+
+bool Binder::holds_for_test(unsigned long generation, std::uint32_t library,
+	std::uint64_t bias) noexcept
+{
+	return tables_ != nullptr && find_instance(generation, library, bias) !=
+		nullptr;
+}
+
+std::uint32_t Binder::largest_library_for_test() noexcept
+{
+	const auto &dir = directory();
+	std::uint32_t best = 0;
+	for (std::uint32_t index = 0; index < dir.libraries; ++index)
+		if (dir.library(index).pages > dir.library(best).pages)
+			best = index;
+	return best;
+}
+
+std::size_t Binder::library_pages_for_test(std::uint32_t library) noexcept
+{
+	return directory().valid && library < directory().libraries ?
+		directory().library(library).pages : 0;
+}
+
 std::size_t Binder::tables_resident_bytes() const noexcept
 {
 	if (tables_ == nullptr)
 		return 0;
-	std::vector<char> in_core(tables_size_ / host_page);
+	std::vector<char> in_core(tables_size_ / host_page_bytes);
 	if (mincore(tables_, tables_size_, in_core.data()) != 0)
 		return 0;
 	std::size_t count = 0;
 	for (const char page : in_core)
 		if ((page & MINCORE_INCORE) != 0)
 			++count;
-	return count * host_page;
+	return count * host_page_bytes;
 }
 #endif
 
 std::size_t Binder::bucket_of(unsigned long generation, std::uint32_t library,
-	std::uint64_t bias) noexcept
+	std::uint64_t bias) const noexcept
 {
 	std::uint64_t key = generation;
 	for (const std::uint64_t part : {std::uint64_t{library}, bias}) {
@@ -2075,7 +1991,7 @@ std::size_t Binder::bucket_of(unsigned long generation, std::uint32_t library,
 		key *= 0xff51afd7ed558ccdULL;
 		key ^= key >> 33;
 	}
-	return static_cast<std::size_t>(key % index_buckets);
+	return static_cast<std::size_t>(key % index_buckets_);
 }
 
 Binder::Instance *Binder::find_instance(unsigned long generation,
@@ -2197,14 +2113,9 @@ Binder::Verdict Binder::verify_page(
 		UML_AOT_COUNT_LIBRARY(library_mutable_pages, instance.library);
 		return Verdict::mutable_page;
 	}
-	[[maybe_unused]] bool admission_unused = true;
+	bool admission_unused = true;
 	const auto outcome = verify_through_table(g_verdicts,
 		[&](std::uint64_t at, PageStamp &stamp) noexcept {
-#if !UML_AOT_SHARED_VERDICTS
-			(void)at;
-			(void)stamp;
-			return false;
-#else
 			/* The first stamp asked for is the one that admitted the page,
 			 * read after the sequence above and before any fetch, which is
 			 * where the stamp before the fetch is read; the second, after a
@@ -2221,7 +2132,6 @@ Binder::Verdict Binder::verify_page(
 				return false;
 			stamp = {seen.stamp.identity, seen.epoch, seen.shareable};
 			return true;
-#endif
 		},
 		[&]() noexcept {
 			alignas(8) std::array<std::byte, page_size> page;
@@ -2326,6 +2236,91 @@ void Binder::sync(void *context, unsigned long generation,
 	sync_changes_ = code_changes;
 }
 
+std::uint8_t *Binder::take_page_states(std::size_t pages, std::size_t place,
+	std::size_t &freed, bool &evicted) noexcept
+{
+	const std::size_t count = pages != 0 ? pages : 1;
+	if (ring_ == nullptr || count > ring_bytes_)
+		return nullptr;
+	if (ring_head_ + count > ring_bytes_)
+		ring_head_ = 0;
+	const auto *const low = ring_ + ring_head_;
+	const auto *const high = low + count;
+	/* Every instance whose states overlap the bytes taken, and the place the
+	 * new instance takes, whatever it held. A retired place is marked unused
+	 * first, so that one scan of the page slots clears every slot that names
+	 * any of them (a place that never held an instance is named by none). */
+	bool any = false;
+	for (std::size_t at = 0; at < used_; ++at) {
+		auto &held = instances_[at];
+		if (!held.used)
+			continue;
+		const std::uint8_t *const first = held.pages;
+		const std::uint8_t *const last = first + std::max<std::size_t>(
+			held.page_count, 1);
+		if (at != place && (last <= low || first >= high))
+			continue;
+		unlink_instance(at);
+		freed += held.page_count;
+		held.used = false;
+		held.pages = nullptr;
+		held.page_count = 0;
+		evicted = true;
+		any = true;
+	}
+	if (any)
+		for (std::size_t at = 0; at < page_slots_; ++at)
+			if (pages_[at].page != 0 && pages_[at].instance >= 0 &&
+			    !instances_[static_cast<std::size_t>(pages_[at].instance)]
+				    .used) {
+				pages_[at] = PageSlot{};
+#if UML_AOT_DIAGNOSTICS
+				counters::page_slots_filled.fetch_sub(1,
+					std::memory_order_relaxed);
+#endif
+			}
+	auto *const states = ring_ + ring_head_;
+	std::memset(states, 0, count);
+	ring_head_ += count;
+	return states;
+}
+
+Binder::Instance *Binder::bind_instance(unsigned long generation,
+	std::uint32_t library_index, std::uint64_t bias,
+	std::uint64_t code_changes) noexcept
+{
+	Instance *found = find_instance(generation, library_index, bias);
+	if (found != nullptr)
+		return found;
+	const auto library = directory().library(library_index);
+	const auto victim = next_instance_;
+	/* The page states first: with none, nothing changes. Taking them retires
+	 * every instance their bytes overlapped and the one whose place this
+	 * takes. */
+	std::size_t freed = 0;
+	bool evicted = false;
+	auto *const states = take_page_states(library.pages, victim, freed,
+		evicted);
+	if (states == nullptr)
+		return nullptr;
+	next_instance_ = (next_instance_ + 1) % capacity_;
+	note_instance(this, generation, library_index, bias, evicted, freed,
+		library.pages);
+	used_ = std::max(used_, victim + 1);
+	found = &instances_[victim];
+	*found = Instance{};
+	found->generation = generation;
+	found->library = library_index;
+	found->bias = bias;
+	found->used = true;
+	found->pages = states;
+	found->page_count = library.pages;
+	found->state_changes = code_changes;
+	link_instance(victim);
+	++epoch_;
+	return found;
+}
+
 std::int32_t Binder::resolve(::uml::memory::StaticGuestMemory &memory,
 	void *, unsigned long generation, std::uint64_t code_changes,
 	std::uint64_t page_va) noexcept
@@ -2354,47 +2349,10 @@ std::int32_t Binder::resolve(::uml::memory::StaticGuestMemory &memory,
 	const auto library = dir.library(library_index);
 	const std::uint64_t bias =
 		page_va - (library.table_base + page_index * page_size);
-	Instance *found = find_instance(generation, library_index, bias);
-	if (found == nullptr) {
-		/* The page states first: with none, nothing changes. */
-		auto *const states = static_cast<std::uint8_t *>(
-			std::calloc(library.pages != 0 ? library.pages : 1, 1));
-		if (states == nullptr)
-			return not_ready;
-		const auto victim = next_instance_;
-		next_instance_ = (next_instance_ + 1) % max_instances;
-		note_instance(this, generation, library_index, bias,
-			instances_[victim].used, instances_[victim].page_count,
-			library.pages);
-		if (instances_[victim].used) {
-			stale_cross(instances_[victim].generation);
-			unlink_instance(victim);
-			/* No page slot may name the instance that takes this place;
-			 * a place that never held one is named by none. */
-			for (std::size_t at = 0; at < page_slots; ++at)
-				if (pages_[at].page != 0 &&
-				    pages_[at].instance == static_cast<std::int16_t>(victim)) {
-					pages_[at] = PageSlot{};
-#if UML_AOT_DIAGNOSTICS
-					counters::page_slots_filled.fetch_sub(1,
-						std::memory_order_relaxed);
-#endif
-				}
-			std::free(instances_[victim].pages);
-		}
-		used_ = std::max(used_, victim + 1);
-		found = &instances_[victim];
-		*found = Instance{};
-		found->generation = generation;
-		found->library = library_index;
-		found->bias = bias;
-		found->used = true;
-		found->pages = states;
-		found->page_count = library.pages;
-		found->state_changes = code_changes;
-		link_instance(victim);
-		stale_cross(generation);
-	}
+	Instance *found = bind_instance(generation, library_index, bias,
+		code_changes);
+	if (found == nullptr)
+		return not_ready;
 	return found->poisoned ? none :
 		static_cast<std::int32_t>(found - instances_);
 }
@@ -2416,7 +2374,7 @@ Hit Binder::find(::uml::memory::StaticGuestMemory &memory, void *context,
 	/* Every instance of the address space is current before any is used. */
 	sync(context, generation, code_changes);
 	const auto page_va = pc & ~(page_size - 1);
-	auto &slot = pages_[((page_va >> 12) ^ generation) % page_slots];
+	auto &slot = pages_[((page_va >> 12) ^ generation) % page_slots_];
 	const auto tag = page_va | 1;
 	const auto slot_generation = static_cast<std::uint32_t>(generation);
 	bool fresh = slot.page == tag && slot.generation == slot_generation;
@@ -2512,7 +2470,7 @@ Hit Binder::find(::uml::memory::StaticGuestMemory &memory, void *context,
 		case Verdict::mismatch:
 			instance.poisoned = true;
 			UML_AOT_COUNT(poisoned, 1);
-			stale_cross(instance.generation);
+			++epoch_;
 			note_find(FindResult::poisoned, instance.library);
 			return {};
 		}
@@ -2543,88 +2501,39 @@ Hit Binder::entry(std::uint32_t instance_index,
 		instance_index, instance.library, instance.pages};
 }
 
-void Binder::stale_cross(unsigned long generation) noexcept
-{
-	for (auto &slot : cross_)
-		if (slot.generation == generation)
-			slot.built = false;
-}
-
 const CrossTable &Binder::cross(unsigned long generation,
-	std::uint64_t code_changes, const Poll *poll_state) noexcept
+	std::uint64_t code_changes) noexcept
 {
 #if UML_AOT_DIAGNOSTICS
-	if (g_cross_owner != this || g_cross_generation != generation)
-		counters::cross_switches.fetch_add(1, std::memory_order_relaxed);
 	g_cross_owner = this;
 	g_cross_generation = generation;
 #endif
-	++cross_ticks_;
-	/* The address space's own table, or else the least recently used one
-	 * (one never built first). */
-	CrossSlot *slot = nullptr;
-	CrossSlot *oldest = &cross_[0];
-	for (auto &candidate : cross_) {
-		if (candidate.used != 0 && candidate.generation == generation) {
-			slot = &candidate;
-			break;
-		}
-		if (candidate.used < oldest->used)
-			oldest = &candidate;
-	}
-	if (slot != nullptr && slot->built && slot->changes == code_changes) {
-		slot->used = cross_ticks_;
-		slot->table.poll = poll_state != nullptr ? &poll : nullptr;
-		slot->table.poll_state = poll_state;
-		slot->table.host_features = host_features_;
-		slot->table.transfer = transfer_ != nullptr ? transfer_ : no_transfer;
-		return slot->table;
-	}
-#if UML_AOT_DIAGNOSTICS
-	counters::cross_builds[slot == nullptr ? 0 : !slot->built ? 1 : 2]
-		.fetch_add(1, std::memory_order_relaxed);
-#endif
-	if (slot == nullptr)
-		slot = oldest;
-	auto &table = slot->table;
-	table.count = 0;
-	/* A remembered lookup holds for the entries it was filled under: a new
-	 * version leaves every slot's key behind. A key keeps the version's low
-	 * 16 bits, so the slots are cleared before those bits come round again
-	 * (a cleared key, 0, is no branch target). */
-	if ((++table.version & CrossTable::version_mask) == 0) {
-		table.remembered.fill({});
-		++table.version;
-	}
+	if (cross_generation_ == generation && cross_epoch_ == epoch_ &&
+	    cross_changes_ == code_changes)
+		return cross_;
+	cross_.count = 0;
 	for (std::size_t at = 0; at < used_; ++at) {
 		const auto &instance = instances_[at];
 		if (!instance.used || instance.poisoned ||
 		    instance.generation != generation ||
 		    instance.state_changes != code_changes)
 			continue;
-		if (table.count >= CrossTable::capacity)
+		/* The table holds the instances of one address space; one it has
+		 * no room for is left to the engine, never written past its
+		 * entries. */
+		if (cross_.count >= CrossTable::capacity)
 			break;
 		const auto library = directory().library(instance.library);
-		table.entries[table.count++] = {
+		cross_.entries[cross_.count++] = {
 			instance.bias + library.table_base,
 			instance.bias + library.table_end, instance.bias,
 			instance.pages, instance.library, 0};
 	}
-	table.seal();
-	slot->generation = generation;
-	slot->changes = code_changes;
-	slot->used = cross_ticks_;
-	slot->built = true;
-	table.poll = poll_state != nullptr ? &poll : nullptr;
-	table.poll_state = poll_state;
-	table.host_features = host_features_;
-	table.transfer = transfer_ != nullptr ? transfer_ : no_transfer;
-	return table;
-}
-
-void Binder::set_transfer(Transfer transfer) noexcept
-{
-	transfer_ = transfer;
+	cross_.seal();
+	cross_generation_ = generation;
+	cross_epoch_ = epoch_;
+	cross_changes_ = code_changes;
+	return cross_;
 }
 
 bool Binder::locate(unsigned long generation, std::uint64_t address,
@@ -2660,12 +2569,55 @@ EnterResult enter(CpuState &cpu, ::uml::memory::Tlb &tlb, const Hit &hit,
 	UML_AOT_COUNT(enters, 1);
 	UML_AOT_SAMPLE_STACK();
 #if UML_AOT_DIAGNOSTICS
-	if (hit.library < 64)
+	if (hit.library < diagnostics::library_slots)
 		counters::library_enters[hit.library].fetch_add(
 			1, std::memory_order_relaxed);
+	note_entry_watch(hit.library, cpu.pc - hit.bias);
 #endif
-	const auto result = function(&cpu, &tlb, hit.bias, hit.native, budget,
+#if UML_AOT_DIAGNOSTICS
+	/* One entry in sixteen is timed by the thread's CPU time, which a
+	 * preempted host thread does not inflate: the longest stretch a vCPU
+	 * runs rewritten code without polling for an interrupt. */
+	thread_local std::uint32_t timing = 0;
+	const bool timed = (++timing & 15U) == 0;
+	const auto began = timed ?
+		clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0;
+#endif
+	auto result = function(&cpu, &tlb, hit.bias, hit.native, budget,
 		&table, hit.pages);
+#if UML_AOT_DIAGNOSTICS
+	if (timed) {
+		const auto spent =
+			clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began;
+		counters::entry_timed.fetch_add(1, std::memory_order_relaxed);
+		if (spent > 50000)
+			counters::entry_over_50us.fetch_add(1, std::memory_order_relaxed);
+		if (spent > 500000)
+			counters::entry_over_500us.fetch_add(1,
+				std::memory_order_relaxed);
+		auto longest = counters::entry_nanos_max.load(std::memory_order_relaxed);
+		while (longest < spent &&
+		       !counters::entry_nanos_max.compare_exchange_weak(
+			       longest, spent, std::memory_order_relaxed)) {
+		}
+	}
+#endif
+#if UML_AOT_DIAGNOSTICS
+	/* A layout that counts runs of accesses (tools/aot/rewrite.py
+	 * --count-runs) keeps them in the count word above the 16 bits of
+	 * instructions: runs, the crossing ones and the members; one that
+	 * counts tags (--count-tags) keeps the accesses, the tagged ones and
+	 * the changes between tagged and untagged there (bit 31 is whether it
+	 * saw an access, bit 63 the last one's state). Any other layout leaves
+	 * those bits zero. */
+	counters::run_leaders.fetch_add((result.retired >> 16) & 0x7fff,
+		std::memory_order_relaxed);
+	counters::run_crossings.fetch_add((result.retired >> 32) & 0xffff,
+		std::memory_order_relaxed);
+	counters::run_members.fetch_add((result.retired >> 48) & 0x7fff,
+		std::memory_order_relaxed);
+	result.retired &= 0xffff;
+#endif
 	UML_AOT_COUNT(retired, result.retired);
 #if UML_AOT_DIAGNOSTICS
 	{
@@ -2675,12 +2627,14 @@ EnterResult enter(CpuState &cpu, ::uml::memory::Tlb &tlb, const Hit &hit,
 			       seen, result.retired, std::memory_order_relaxed)) {
 		}
 	}
+	if (result.reason == Reason::svc)
+		counters::svc_exits.fetch_add(1, std::memory_order_relaxed);
 	if (result.reason == Reason::step) {
 		counters::steps.fetch_add(1, std::memory_order_relaxed);
 		for (std::uint64_t index = 0; index < table.count; ++index) {
 			const auto &entry = table.entries[index];
 			if (cpu.pc >= entry.low && cpu.pc < entry.high) {
-				if (entry.library < 64)
+				if (entry.library < diagnostics::library_slots)
 					counters::library_steps[entry.library].fetch_add(
 						1, std::memory_order_relaxed);
 				note_step((std::uint64_t{entry.library} << 40) |

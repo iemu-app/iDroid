@@ -40,6 +40,7 @@ struct ExtNamed final {
   Ext ext;
 };
 
+// clang-format off
 constexpr ExtNamed extension_mnemonics[] = {
     {"CRC32B", Ext::crc32},   {"CRC32H", Ext::crc32},
     {"CRC32W", Ext::crc32},   {"CRC32CB", Ext::crc32},
@@ -62,6 +63,7 @@ constexpr ExtNamed extension_mnemonics[] = {
     {"VCVTM", Ext::vcvt_round}, {"VJCVT", Ext::vjcvt},
     {"SB", Ext::sb},
 };
+// clang-format on
 
 } // namespace
 
@@ -115,7 +117,12 @@ bool extension_lowered(aarch32::Form form) noexcept {
 }
 
 aarch32::Profile decode_profile() noexcept {
-  return a32_decode_profile(::uml::cpu::host_capabilities());
+  return decode_profile(::uml::cpu::host_capabilities());
+}
+
+aarch32::Profile
+decode_profile(const ::uml::cpu::HostCapabilities &host) noexcept {
+  return a32_decode_profile(host);
 }
 
 bool is_library_form(aarch32::Form form) noexcept {
@@ -165,6 +172,19 @@ bool continues_past(const aarch32::Instruction &inst) noexcept {
   case Op::b:
     // A condition other than always, to a target after the branch.
     return inst.cond < 14U && static_cast<std::int32_t>(o.imm32) >= 0;
+  case Op::cbz: case Op::cbnz:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool conditional_branch(const aarch32::Instruction &inst) noexcept {
+  if (inst.status != aarch32::Status::ok || inst.next_it.bits() != 0U)
+    return false;
+  switch (op_info(inst.form).op) {
+  case Op::b:
+    return inst.cond < 14U;
   case Op::cbz: case Op::cbnz:
     return true;
   default:

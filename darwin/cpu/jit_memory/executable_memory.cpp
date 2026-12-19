@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 /* Which route this object takes to JIT memory.
  *
@@ -26,6 +27,11 @@
  */
 #ifndef UML_JIT_MEMORY_REGION_ROUTE
 #define UML_JIT_MEMORY_REGION_ROUTE 0
+#endif
+/* A phone measurement build, whose preparation also runs code in every page of
+ * the region (check_every_page). */
+#ifndef UML_JIT_MEASUREMENT
+#define UML_JIT_MEASUREMENT 0
 #endif
 #ifndef UML_JIT_MEMORY_REGION_TEST
 #define UML_JIT_MEMORY_REGION_TEST 0
@@ -42,6 +48,7 @@
 #if UML_JIT_MEMORY_REGION_ROUTE
 #include <mach/mach.h>
 #include <mach/vm_map.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <sys/proc.h>
@@ -263,7 +270,21 @@ constinit Window window;
  *   5. wire the pages through the writable mapping, because whether a blessing
  *      survives the kernel reclaiming or compressing a page is not known;
  *   6. write a stub through the alias and call it through the executable
- *      mapping, so a region that does not run fails here and not in a guest.
+ *      mapping, so a region that does not run fails here and not in a guest;
+ *   7. give the alias's page-table entries back (retire_written_pages). The
+ *      kernel charges the process for every entry that maps a page, so the
+ *      debugger's pass through the executable mapping plus the wiring through
+ *      the alias would charge each page twice. An inaccessible range keeps no
+ *      entries and stays wired, because the wire belongs to the mapping.
+ *
+ * Every page the JIT writes through the alias gets an entry again, so a writer
+ * gives back the entries of its completed pages as it goes, and the owner
+ * those of a range released. A range is inaccessible during the two calls that
+ * do it, so only the thread that owns the range and writes none of it
+ * meanwhile may: each arena's range has one writer at a time, and a page it
+ * gives back lies behind its write position. A kernel that refuses, or that
+ * unwires the pages with the entries (only the preparation's call is checked,
+ * and the pages are wired again then), leaves the region charged twice.
  *
  * The debugger reads x0 and x1 as 40 bits, so the region lies below 1 TiB.
  * The process is released from its CS_KILL flag while a debugger is attached
@@ -271,9 +292,7 @@ constinit Window window;
  * the check can catch it. A debugger that stops the process stops every
  * thread; the bound on the request guards a debugger that stops one.
  */
-constexpr std::size_t region_granule = 16U * 1024U;
-/* The most one region holds. The JIT's budget is a few hundred MiB. */
-constexpr std::size_t region_limit = 1024U * 1024U * 1024U;
+constexpr std::size_t region_granule = host_page_bytes;
 constexpr std::uintptr_t region_address_limit = std::uintptr_t{1} << 40U;
 constexpr std::uintptr_t region_prediction_block = std::uintptr_t{1} << 29U;
 constexpr auto debugger_bound = std::chrono::minutes{10};
@@ -285,6 +304,12 @@ constexpr std::uint32_t request_word = 0xd43e01a0U;
 /* What the host test steers; see executable_memory_testing.hpp. */
 std::atomic<bool> test_sends_requests{false};
 std::atomic<bool (*)() noexcept> test_traced_probe{nullptr};
+std::atomic<void (*)(void *, std::size_t) noexcept> test_blessing{nullptr};
+std::atomic<void (*)(void *, void *, std::size_t) noexcept> test_region_mapped{nullptr};
+std::atomic<void (*)(testing::CheckPoint) noexcept> test_check_probe{nullptr};
+std::atomic<bool> test_refuses_retirement{false};
+std::atomic<bool> test_unwires_on_retirement{false};
+std::atomic<unsigned> test_retirement_attempts{0};
 #endif
 
 /* How a request to the debugger came back. */
@@ -427,12 +452,16 @@ struct Answer final {
 [[nodiscard]] Reply ask_debugger(std::uint64_t command, std::uint64_t address,
 	std::uint64_t length) noexcept
 {
-#if UML_JIT_MEMORY_REGION_TEST
-	if (!test_sends_requests.load())
-		return Reply::answered;
-#endif
 	if (!traced())
 		return Reply::no_debugger;
+#if UML_JIT_MEMORY_REGION_TEST
+	if (!test_sends_requests.load()) {
+		const auto bless = test_blessing.load();
+		if (command == 1 && bless != nullptr)
+			bless(reinterpret_cast<void *>(address), length);
+		return Reply::answered;
+	}
+#endif
 	if (!arm_trap_guard())
 		return Reply::unanswered;
 	try {
@@ -471,35 +500,113 @@ struct Answer final {
 #endif
 }
 
+/* The check below (`runs`) and what it shares with its fault handler. The
+ * preparation lock serializes the check, so one set of these is enough. */
 sigjmp_buf fault_jump;
+/* The thread that is running the stub, and only while it runs: the one fault
+ * the check answers. A fault on that thread at any other time, and one on any
+ * other thread, is not the check's. */
+std::atomic<pthread_t> checking_thread{};
+/* The actions the check's handlers displaced, as they were read. They are set
+ * before the handlers go in and stay as they are until the check is over. */
+struct sigaction displaced_bus {};
+struct sigaction displaced_segv {};
+struct sigaction displaced_ill {};
 
-void on_fault(int, siginfo_t *, void *)
+/* A fault the check owns leaves the stub. Any other puts back, whole, the
+ * action its signal had and returns: the instruction runs again, and the
+ * kernel delivers the fault under that action, with its flags, mask and
+ * stack, as it would have without the check. That gives up two things on
+ * purpose: the check is unguarded for that signal from then on, and a signal
+ * sent by software that lands here is consumed, since no instruction runs
+ * again. */
+void on_fault(int signal_number, siginfo_t *, void *)
 {
-	siglongjmp(fault_jump, 1);
+	if (pthread_equal(pthread_self(),
+		    checking_thread.load(std::memory_order_relaxed)) != 0)
+		siglongjmp(fault_jump, 1);
+	const auto &displaced = signal_number == SIGBUS ? displaced_bus :
+		signal_number == SIGILL                 ? displaced_ill :
+							  displaced_segv;
+	(void)sigaction(signal_number, &displaced, nullptr);
 }
+
+/* The check's fault handlers, in for the whole check and put back once at its
+ * end, so that what they displaced never changes while one may read it. They
+ * are put back as they were read: no first-party code sets a SIGBUS, SIGSEGV
+ * or SIGILL action while a preparation runs, the guest kernel's own come
+ * after it. */
+class FaultGuard final {
+public:
+	FaultGuard() noexcept
+	{
+		(void)sigaction(SIGBUS, nullptr, &displaced_bus);
+		(void)sigaction(SIGSEGV, nullptr, &displaced_segv);
+		(void)sigaction(SIGILL, nullptr, &displaced_ill);
+		struct sigaction action {};
+		action.sa_sigaction = on_fault;
+		action.sa_flags = SA_SIGINFO | SA_NODEFER;
+		sigemptyset(&action.sa_mask);
+		(void)sigaction(SIGBUS, &action, nullptr);
+		(void)sigaction(SIGSEGV, &action, nullptr);
+		(void)sigaction(SIGILL, &action, nullptr);
+	}
+
+	~FaultGuard()
+	{
+		(void)sigaction(SIGBUS, &displaced_bus, nullptr);
+		(void)sigaction(SIGSEGV, &displaced_segv, nullptr);
+		(void)sigaction(SIGILL, &displaced_ill, nullptr);
+	}
+
+	FaultGuard(const FaultGuard &) = delete;
+	FaultGuard &operator=(const FaultGuard &) = delete;
+};
 
 /* Runs `stub` (a function of no arguments that returns a 32-bit value) and
  * reports whether it returned `expected`, answering a fault in it with false.
- * Callers hold the preparation lock, which is what makes the one jump buffer
- * safe. */
+ * The caller holds the preparation lock, which is what makes the one jump
+ * buffer safe, and a FaultGuard.
+ *
+ * The jump target is set before anything is armed, and the check answers a
+ * fault on this thread only from just before the stub to just after it.
+ *
+ * The jump saves no signal mask. Darwin's siglongjmp restores a saved one with
+ * sigprocmask(), which sets the mask of every thread in the process to the
+ * checker's: a thread of the work queue blocks TERM, INT, USR1 and more, and
+ * after one failed check the whole process ignores SIGTERM. The handler's
+ * SA_NODEFER and empty sa_mask leave the checker's own mask as it was, and the
+ * fault path sets it again for this thread alone, so that stays true if the
+ * handler's flags change. */
 [[nodiscard]] bool runs(void *stub, std::uint32_t expected) noexcept
 {
-	struct sigaction action {};
-	action.sa_sigaction = on_fault;
-	action.sa_flags = SA_SIGINFO | SA_NODEFER;
-	sigemptyset(&action.sa_mask);
-	struct sigaction previous_bus {};
-	struct sigaction previous_segv {};
-	struct sigaction previous_ill {};
-	(void)sigaction(SIGBUS, &action, &previous_bus);
-	(void)sigaction(SIGSEGV, &action, &previous_segv);
-	(void)sigaction(SIGILL, &action, &previous_ill);
+	sigset_t mask;
+	sigemptyset(&mask);
+	const bool have_mask =
+		pthread_sigmask(SIG_SETMASK, nullptr, &mask) == 0;
+#if UML_JIT_MEMORY_REGION_TEST
+	if (const auto probe = test_check_probe.load())
+		probe(testing::CheckPoint::guard_down);
+#endif
 	volatile bool ok = false;
-	if (sigsetjmp(fault_jump, 1) == 0)
-		ok = reinterpret_cast<std::uint32_t (*)()>(stub)() == expected;
-	(void)sigaction(SIGBUS, &previous_bus, nullptr);
-	(void)sigaction(SIGSEGV, &previous_segv, nullptr);
-	(void)sigaction(SIGILL, &previous_ill, nullptr);
+	if (sigsetjmp(fault_jump, 0) == 0) {
+		checking_thread.store(pthread_self(), std::memory_order_relaxed);
+		std::atomic_signal_fence(std::memory_order_seq_cst);
+#if UML_JIT_MEMORY_REGION_TEST
+		if (const auto probe = test_check_probe.load())
+			probe(testing::CheckPoint::guard_up);
+#endif
+		const auto value =
+			reinterpret_cast<std::uint32_t (*)()>(stub)();
+		std::atomic_signal_fence(std::memory_order_seq_cst);
+		checking_thread.store(pthread_t{}, std::memory_order_relaxed);
+		ok = value == expected;
+	} else {
+		std::atomic_signal_fence(std::memory_order_seq_cst);
+		checking_thread.store(pthread_t{}, std::memory_order_relaxed);
+		if (have_mask)
+			(void)pthread_sigmask(SIG_SETMASK, &mask, nullptr);
+	}
 	return ok;
 }
 
@@ -514,6 +621,16 @@ void note(const char *step, bool with_errno = false) noexcept
 	else
 		std::fprintf(stderr, "Kernarium: JIT memory: %s\n", step);
 }
+
+/* How giving back a range of the alias's page-table entries ended. */
+enum class Retired : std::uint8_t {
+	/* The entries are gone and the range is writable again. */
+	done,
+	/* The kernel refused to make the range inaccessible: nothing changed. */
+	refused,
+	/* The range was made inaccessible and could not be made writable again. */
+	lost,
+};
 
 class Region final {
 public:
@@ -530,9 +647,9 @@ public:
 	[[nodiscard]] RegionStatus prepare(std::size_t wanted) noexcept
 	{
 		std::lock_guard lock{prepare_mutex_};
-		const auto granules = granules_for(wanted);
-		if (wanted == 0 || granules * region_granule > region_limit)
+		if (wanted == 0 || wanted > maximum_executable_region_bytes)
 			return RegionStatus::failed;
+		const auto granules = granules_for(wanted);
 		if (ready())
 			return granules <= granules_ ? RegionStatus::ready
 						      : RegionStatus::smaller;
@@ -557,8 +674,8 @@ public:
 			give_back(executable, writable, size);
 			return RegionStatus::no_debugger;
 		}
-		/* From a request the debugger is involved: whatever happens, this
-		 * process does not try again. */
+		/* A debugger is involved. Only a confirmed departure that leaves
+		 * the region unusable lets this process try again. */
 		spent_ = true;
 		if (prepared != Reply::answered) {
 			/* A debugger that answers late still writes into the
@@ -575,8 +692,8 @@ public:
 			note("the debugger did not detach");
 			return RegionStatus::failed;
 		}
-		if (mlock(writable, size) != 0) {
-			note("the region could not be wired", true);
+		const bool debugger_gone = detached == Reply::no_debugger;
+		if (!debugger_gone && !wire(writable, size)) {
 			give_back(executable, writable, size);
 			return RegionStatus::failed;
 		}
@@ -585,8 +702,52 @@ public:
 			give_back(executable, writable, size);
 			return RegionStatus::failed;
 		}
-		if (!check(executable, writable, size)) {
-			note("the prepared pages did not run code");
+		/* A lost debugger may have advanced the breakpoint before
+		 * writing the pages. Check before faulting in the entire region,
+		 * and again once it is wired so the pages cannot be reclaimed. */
+		bool runnable = check(executable, writable, size);
+		if (debugger_gone && runnable)
+			runnable = wire(writable, size) && check(executable, writable, size);
+#if UML_JIT_MEASUREMENT
+		if (runnable)
+			runnable = check_every_page(executable, writable, size);
+#endif
+		if (!runnable) {
+			give_back(executable, writable, size);
+			/* Nothing can still write into a departed debugger's region. */
+			if (debugger_gone) {
+				spent_ = false;
+				return RegionStatus::no_debugger;
+			}
+			return RegionStatus::failed;
+		}
+		/* No thread holds an address of the alias before the region is ready,
+		 * so nothing writes while its pages are inaccessible. A kernel that
+		 * refuses leaves the region as it is, charged twice. */
+		kern_return_t failure = KERN_SUCCESS;
+		switch (drop_entries(writable, size, failure)) {
+		case Retired::done:
+			/* The wire belongs to the mapping on a kernel that keeps it. One
+			 * that dropped it with the entries leaves the pages to be
+			 * reclaimed and their blessing lost: wire them again, entries
+			 * and all, and stop giving entries back. This is the only place
+			 * the wire is checked; the later calls are not. */
+			if (!wired(writable, size)) {
+				if (mlock(writable, size) != 0) {
+					note("the region could not be wired again", true);
+					give_back(executable, writable, size);
+					return RegionStatus::failed;
+				}
+				stop_retiring("giving the writable mapping's entries back "
+					      "unwired it, so it is wired again and the region is "
+					      "charged twice in the footprint");
+			}
+			break;
+		case Retired::refused:
+			stop_retiring(kept_note);
+			break;
+		case Retired::lost:
+			note_lost(failure);
 			give_back(executable, writable, size);
 			return RegionStatus::failed;
 		}
@@ -610,6 +771,18 @@ public:
 		return first == Set::none ? nullptr : base_ + first * region_granule;
 	}
 
+#if UML_JIT_MEMORY_REGION_TEST
+	[[nodiscard]] std::size_t used_bytes() noexcept
+	{
+		if (!ready())
+			return 0;
+		os_unfair_lock_lock(&lock_);
+		const auto used = used_.used(granules_);
+		os_unfair_lock_unlock(&lock_);
+		return used * region_granule;
+	}
+#endif
+
 	/* Whether mapping came from the region; if so its granules return to it.
 	 * The pages stay mapped, blessed and wired for the life of the process. */
 	[[nodiscard]] bool release(void *mapping, std::size_t size) noexcept
@@ -621,10 +794,53 @@ public:
 		const auto count = granules_for(size);
 		if (count > granules_ - first)
 			return true;
+		/* The caller wrote the range last and owns it until the granules are
+		 * free, so no thread writes it while it is retired. */
+		retire(mapping, count * region_granule);
 		os_unfair_lock_lock(&lock_);
 		used_.mark(first, count, false);
 		os_unfair_lock_unlock(&lock_);
 		return true;
+	}
+
+	/* Gives back the writable mapping's page-table entries for the whole pages
+	 * inside `size` bytes at `executable`. The caller owns the range, and no
+	 * thread writes any page of it until the call returns. */
+	void retire(void *executable, std::size_t size) noexcept
+	{
+		if (!ready() || !retiring_.load(std::memory_order_relaxed))
+			return;
+		auto *begin = static_cast<std::byte *>(executable);
+		if (!contains(begin) ||
+		    size > static_cast<std::size_t>(
+				   base_ + granules_ * region_granule - begin))
+			return;
+		/* base_ is page aligned, so the pages of the region are the
+		 * multiples of the granule from it. The range shrinks to the pages
+		 * it holds whole. */
+		const auto first = (static_cast<std::size_t>(begin - base_) +
+				    region_granule - 1U) / region_granule;
+		const auto last = (static_cast<std::size_t>(begin - base_) + size) /
+				  region_granule;
+		if (first >= last)
+			return;
+		begin = base_ + first * region_granule;
+		auto *const end = base_ + last * region_granule;
+		kern_return_t failure = KERN_SUCCESS;
+		switch (drop_entries(begin + delta_,
+			static_cast<std::size_t>(end - begin), failure)) {
+		case Retired::done:
+			return;
+		case Retired::refused:
+			stop_retiring(kept_note);
+			return;
+		case Retired::lost:
+			/* A range no thread can write would fault the next writer, and
+			 * that is a crash in a guest that nothing can tell from this
+			 * one. */
+			note_lost(failure);
+			std::abort();
+		}
 	}
 
 	[[nodiscard]] void *alias(void *executable) const noexcept
@@ -634,7 +850,7 @@ public:
 	}
 
 private:
-	using Set = GranuleSet<region_limit / region_granule>;
+	using Set = GranuleSet<maximum_executable_region_bytes / region_granule>;
 
 	[[nodiscard]] static constexpr std::size_t granules_for(
 		std::size_t size) noexcept
@@ -698,27 +914,153 @@ private:
 		}
 		executable = reinterpret_cast<std::byte *>(address);
 		writable = reinterpret_cast<std::byte *>(alias_address);
+#if UML_JIT_MEMORY_REGION_TEST
+		if (const auto mapped = test_region_mapped.load())
+			mapped(executable, writable, size);
+#endif
 		return true;
 	}
 
-	/* Writes `mov w0, #value; ret` through the alias at the first and the last
-	 * granule and runs both through the executable mapping. */
+	[[nodiscard]] static bool wire(std::byte *writable, std::size_t size) noexcept
+	{
+		if (mlock(writable, size) == 0)
+			return true;
+		note("the region could not be wired", true);
+		return false;
+	}
+
+	/* Writes `mov w0, #value; ret` through the alias at `offset` and runs it
+	 * through the executable mapping. The caller holds a FaultGuard. */
+	[[nodiscard]] static bool stub_runs(std::byte *executable,
+		std::byte *writable, std::size_t offset,
+		std::uint32_t value) noexcept
+	{
+		auto *words = reinterpret_cast<std::uint32_t *>(writable + offset);
+		words[0] = 0x52800000U | (value << 5U);
+		words[1] = 0xd65f03c0U;
+		sys_icache_invalidate(executable + offset, 8);
+		return runs(executable + offset, value);
+	}
+
+	/* Runs a stub in the first and the last granule. */
 	[[nodiscard]] static bool check(std::byte *executable,
 		std::byte *writable, std::size_t size) noexcept
 	{
+		const FaultGuard guard;
 		const std::array<std::size_t, 2> offsets{0, size - region_granule};
 		std::uint32_t value = 0x5a5a;
 		for (const auto offset : offsets) {
-			auto *words = reinterpret_cast<std::uint32_t *>(
-				writable + offset);
-			words[0] = 0x52800000U | (value << 5U);
-			words[1] = 0xd65f03c0U;
-			sys_icache_invalidate(executable + offset, 8);
-			if (!runs(executable + offset, value))
+			if (!stub_runs(executable, writable, offset, value)) {
+				note("the prepared pages did not run code");
 				return false;
+			}
 			++value;
 		}
 		return true;
+	}
+
+#if UML_JIT_MEASUREMENT
+	/* A stub in every granule, so a debugger's write that skipped a page
+	 * fails the preparation here and not a guest later. The lines carry the
+	 * measurement build's tag, which the packaging checks refuse in a
+	 * product (scripts/check-no-aot-diagnostics.py). */
+	[[nodiscard]] static bool check_every_page(std::byte *executable,
+		std::byte *writable, std::size_t size) noexcept
+	{
+		const FaultGuard guard;
+		const auto pages = size / region_granule;
+		for (std::size_t page = 0; page < pages; ++page) {
+			if (!stub_runs(executable, writable, page * region_granule,
+				    static_cast<std::uint32_t>(page & 0xffffU))) {
+				std::fprintf(stderr,
+					"JITMEAS region page %zu of %zu did not run code\n",
+					page, pages);
+				return false;
+			}
+		}
+		std::fprintf(stderr,
+			"JITMEAS region ran code in every one of %zu pages\n", pages);
+		return true;
+	}
+#endif
+
+	static constexpr const char *kept_note =
+		"the kernel keeps the writable mapping's page-table entries, so the "
+		"region is charged twice in the footprint";
+
+	/* Dropping entries does not work here: the region goes on as it is and
+	 * says why once. */
+	void stop_retiring(const char *why) noexcept
+	{
+		if (retiring_.exchange(false))
+			note(why);
+	}
+
+	/* Whether every page of the `size` bytes at `start` lies in a mapping that
+	 * holds a wire. */
+	[[nodiscard]] static bool wired(const std::byte *start,
+		std::size_t size) noexcept
+	{
+		auto cursor = reinterpret_cast<vm_address_t>(start);
+		const auto end = cursor + size;
+		natural_t depth = 0;
+		while (cursor < end) {
+			auto address = cursor;
+			vm_size_t length = 0;
+			vm_region_submap_info_data_64_t information{};
+			mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+			if (vm_region_recurse_64(mach_task_self(), &address, &length,
+				    &depth,
+				    reinterpret_cast<vm_region_recurse_info_t>(&information),
+				    &count) != KERN_SUCCESS)
+				return false;
+			if (information.is_submap) {
+				++depth;
+				continue;
+			}
+			if (address > cursor || information.user_wired_count == 0)
+				return false;
+			cursor = address + length;
+		}
+		return true;
+	}
+
+	/* Makes `size` bytes of the writable mapping inaccessible and writable
+	 * again, which takes away the page-table entries of every page in it and
+	 * leaves each page wired. The caller owns the range: a thread that writes
+	 * it meanwhile faults. */
+	[[nodiscard]] static Retired drop_entries(std::byte *alias,
+		std::size_t size, kern_return_t &failure) noexcept
+	{
+#if UML_JIT_MEMORY_REGION_TEST
+		test_retirement_attempts.fetch_add(1);
+		if (test_refuses_retirement.load())
+			return Retired::refused;
+		if (test_unwires_on_retirement.load())
+			(void)munlock(alias, size);
+#endif
+		const auto address = reinterpret_cast<vm_address_t>(alias);
+		if (vm_protect(mach_task_self(), address, size, FALSE,
+			    VM_PROT_NONE) != KERN_SUCCESS)
+			return Retired::refused;
+		/* The same call that made the range writable before, on a range
+		 * that is still mapped: a second attempt is for a call the kernel
+		 * interrupted, which does not happen. */
+		for (int attempt = 0; attempt != 3; ++attempt) {
+			failure = vm_protect(mach_task_self(), address, size, FALSE,
+				VM_PROT_READ | VM_PROT_WRITE);
+			if (failure == KERN_SUCCESS)
+				return Retired::done;
+		}
+		return Retired::lost;
+	}
+
+	static void note_lost(kern_return_t failure) noexcept
+	{
+		std::fprintf(stderr,
+			"Kernarium: JIT memory: the writable mapping could not be made "
+			"writable again (kern_return_t %d)\n",
+			static_cast<int>(failure));
 	}
 
 	/* A region the debugger blessed and the process cannot use. */
@@ -734,6 +1076,9 @@ private:
 	std::mutex prepare_mutex_;
 	os_unfair_lock lock_ = OS_UNFAIR_LOCK_INIT;
 	std::atomic<bool> ready_{};
+	/* Whether the kernel lets the alias's entries go; false from its first
+	 * refusal. */
+	std::atomic<bool> retiring_{true};
 	bool spent_{};
 	std::byte *base_{};
 	std::ptrdiff_t delta_{};
@@ -758,6 +1103,41 @@ void send_real_requests(bool send) noexcept
 void set_traced_probe(bool (*probe)() noexcept) noexcept
 {
 	test_traced_probe.store(probe);
+}
+
+void set_blessing(void (*bless)(void *, std::size_t) noexcept) noexcept
+{
+	test_blessing.store(bless);
+}
+
+void set_region_mapped(void (*mapped)(void *, void *, std::size_t) noexcept) noexcept
+{
+	test_region_mapped.store(mapped);
+}
+
+void set_check_probe(void (*probe)(CheckPoint) noexcept) noexcept
+{
+	test_check_probe.store(probe);
+}
+
+void refuse_retirement(bool refuse) noexcept
+{
+	test_refuses_retirement.store(refuse);
+}
+
+void unwire_on_retirement(bool unwire) noexcept
+{
+	test_unwires_on_retirement.store(unwire);
+}
+
+unsigned retirement_attempts() noexcept
+{
+	return test_retirement_attempts.load();
+}
+
+std::size_t used_region_bytes() noexcept
+{
+	return region.used_bytes();
 }
 
 int request(std::uint64_t command) noexcept
@@ -848,6 +1228,16 @@ void *writable_alias(void *executable) noexcept
 void invalidate_instruction_cache(void *code, std::size_t size)
 {
 	sys_icache_invalidate(code, size);
+}
+
+void retire_written_pages(void *executable, std::size_t size)
+{
+#if UML_JIT_MEMORY_REGION_ROUTE
+	region.retire(executable, size);
+#else
+	(void)executable;
+	(void)size;
+#endif
 }
 
 bool debugger_route() noexcept

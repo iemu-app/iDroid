@@ -14,7 +14,7 @@ public enum BootKind: Hashable, Sendable {
     case normal, firstStart, upgrade, restart
 }
 
-/// The one guest Andarium keeps: Android's data with the processors and
+/// The guest of a virtual machine: Android's data with the processors and
 /// memory it runs with. Its data has no capacity: it takes the device's free
 /// space (`GuestStorage`).
 public struct Guest: Equatable, Codable, Sendable {
@@ -31,6 +31,16 @@ public struct Guest: Equatable, Codable, Sendable {
     /// The person's choice to share this device's location with the guest's
     /// GNSS receiver.
     public var location: PermissionChoice
+    /// The person's choice to share this device's Bluetooth Low Energy radio
+    /// with the guest (central role only), read when the guest starts and
+    /// never during a run. Off for a new guest and for one stored before the
+    /// switch existed.
+    public var bluetooth: Bool
+    /// The person's choice to copy text between the guest's clipboard and this
+    /// device's, read when the guest starts and never during a run
+    /// (`ClipboardStart`). Off for a new guest and for one stored before the
+    /// switch existed.
+    public var clipboard: Bool
     /// The person's choice to let the guest play its haptics (Android's
     /// vibrator and haptic feedback) on this device's Taptic Engine. On for
     /// a new guest and for one stored before the switch existed. A game
@@ -43,6 +53,21 @@ public struct Guest: Equatable, Codable, Sendable {
     /// Whether iCloud and computer backups include the guest's files. Off by
     /// default: the guest is several GiB that Android can set up again.
     public var includeInBackups: Bool
+    /// What Android does when the application leaves the foreground. Keeps
+    /// media playing for a new guest and for one stored before the choice
+    /// existed.
+    public var background: BackgroundMode
+    /// The forwards from a port on this device into a port in Android
+    /// (`PortForward`), at most 16 and in the order the person made them.
+    public var portForwards: [PortForward]
+    /// The switch for all of them. On for a new guest and for one stored before
+    /// the feature existed; a record that has the list and not the switch reads
+    /// off (`PortForwardRecord`).
+    public var portForwardingOn: Bool
+    /// What the guest remembers of Android's screen reader
+    /// (`ScreenReaderChoices`): nothing for a new guest and for one stored
+    /// before the card could be declined for good.
+    public var screenReader = ScreenReaderChoices()
     /// Whether Android's shared storage (/sdcard) is the host directory the
     /// Files app shows (`GuestLocations.sharedStorage`) rather than part of
     /// /data. Decided when the guest is created, so a guest never loses sight
@@ -61,7 +86,8 @@ public struct Guest: Equatable, Codable, Sendable {
     /// A capacity an earlier version stored is not read, and a save drops it.
     private enum CodingKeys: String, CodingKey {
         case cores, memoryMiB, microphone
-        case includeInBackups, location, haptics, camera, root
+        case includeInBackups, location, haptics, camera, root, background, bluetooth, clipboard
+        case portForwards, portForwardingOn, screenReader
         case sharedStorageInFiles, network
     }
 
@@ -69,16 +95,24 @@ public struct Guest: Equatable, Codable, Sendable {
         cores: Int, memoryMiB: Int, microphone: PermissionChoice = .ask, includeInBackups: Bool = false,
         location: PermissionChoice = .ask, haptics: Bool = true, camera: PermissionChoice = .ask,
         root: RootState = RootState(),
+        background: BackgroundMode = .default, bluetooth: Bool = false, clipboard: Bool = false,
+        portForwards: [PortForward] = [], portForwardingOn: Bool = true, screenReader: ScreenReaderChoices = ScreenReaderChoices(),
         sharedStorageInFiles: Bool = false, network: GuestNetworkMode = .standard, usedBytes: UInt64 = 0
     ) {
         self.cores = cores
         self.memoryMiB = memoryMiB
         self.microphone = microphone
         self.location = location
+        self.bluetooth = bluetooth
+        self.clipboard = clipboard
         self.haptics = haptics
         self.camera = camera
         self.root = root
         self.includeInBackups = includeInBackups
+        self.background = background
+        self.portForwards = portForwards
+        self.portForwardingOn = portForwardingOn
+        self.screenReader = screenReader
         self.sharedStorageInFiles = sharedStorageInFiles
         self.network = network
         self.usedBytes = usedBytes
@@ -90,10 +124,26 @@ public struct Guest: Equatable, Codable, Sendable {
         memoryMiB = try values.decode(Int.self, forKey: .memoryMiB)
         microphone = PermissionChoice.decode(.microphone, in: values)
         location = PermissionChoice.decode(.location, in: values)
+        bluetooth = try values.decodeIfPresent(Bool.self, forKey: .bluetooth) ?? false
+        clipboard = try values.decodeIfPresent(Bool.self, forKey: .clipboard) ?? false
         includeInBackups = try values.decode(Bool.self, forKey: .includeInBackups)
         haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? true
         camera = PermissionChoice.decode(.camera, in: values)
         root = try values.decodeIfPresent(RootState.self, forKey: .root) ?? RootState()
+        // A stored value of another kind, or a mode this version does not
+        // know, is no choice: the guest takes the default rather than fail to
+        // load.
+        background = (try? values.decodeIfPresent(BackgroundMode.self, forKey: .background)) ?? .default
+        // The forwards are read entry by entry and the switch for all by its own
+        // rule: neither key can fail the guest's load (`PortForwardRecord`).
+        let entries = (try? values.decodeIfPresent([PortForwardRecord.Entry].self, forKey: .portForwards)) ?? nil
+        var switchValue: Bool?
+        if values.contains(.portForwardingOn) {
+            switchValue = (try? values.decode(Bool.self, forKey: .portForwardingOn)) ?? false
+        }
+        (portForwards, portForwardingOn) = PortForwardRecord.resolve(
+            entries: (entries ?? []).map(\.forward), listKeyPresent: values.contains(.portForwards), switchValue: switchValue)
+        screenReader = (try? values.decodeIfPresent(ScreenReaderChoices.self, forKey: .screenReader)) ?? ScreenReaderChoices()
         sharedStorageInFiles = try values.decodeIfPresent(Bool.self, forKey: .sharedStorageInFiles) ?? false
         network = GuestNetworkMode(stored: try? values.decodeIfPresent(String.self, forKey: .network))
     }
@@ -109,6 +159,9 @@ public struct Guest: Equatable, Codable, Sendable {
         // and the application's memory of them goes.
         guest.root.attention = nil
         guest.root.dataReplaced()
+        // The data held the screen reader the person installed: the choices
+        // about it go with it.
+        guest.screenReader = ScreenReaderChoices()
         return guest
     }
 

@@ -70,7 +70,8 @@ function(uml_stage_macos_gpu_frameworks)
 endfunction()
 
 # uml_add_macos_embedded_kernel_app(<target> <main source> <kernel artifact>
-#     [NETWORK_PROVIDER <target>] [TEST_ONLY] [EDGE_TEST] [GNSS_TEST_SOURCE])
+#     [NETWORK_PROVIDER <target>] [TEST_ONLY] [EDGE_TEST] [GNSS_TEST_SOURCE]
+#     [INPUT_SCRIPT] [COLOUR_TEST])
 #
 # NETWORK_PROVIDER names the user network the launcher links instead of the
 # product's. TEST_ONLY makes a launcher for the tests that is no product: it is
@@ -80,14 +81,28 @@ endfunction()
 # (edge_test/background_edge_control.hpp); no product launcher compiles it.
 # GNSS_TEST_SOURCE (a TEST_ONLY launcher only) adds the `--location` forms of
 # gnss/test_source.hpp, which no product launcher accepts.
+# INPUT_SCRIPT (a TEST_ONLY launcher only) adds `--input-script=`, the scripted
+# stylus and touchscreen source of input/virtio/script.hpp, which no product
+# launcher accepts.
+# COLOUR_TEST (a TEST_ONLY launcher only) adds `--display-colour=` and
+# `--offer-scanout-10bit`, with which the display states a wide-colour or HDR
+# capability and offers the 10-bit scanout formats to a guest
+# (gpu/colour_test_options.hpp), and the Android launcher's
+# `--wide-colour-boot-arg`. No product launcher accepts them.
 function(uml_add_macos_embedded_kernel_app
         TARGET_NAME MAIN_SOURCE ARTIFACT_TARGET)
-    cmake_parse_arguments(_uml_app "TEST_ONLY;EDGE_TEST;GNSS_TEST_SOURCE" "NETWORK_PROVIDER" "" ${ARGN})
+    cmake_parse_arguments(_uml_app "TEST_ONLY;EDGE_TEST;GNSS_TEST_SOURCE;INPUT_SCRIPT;COLOUR_TEST" "NETWORK_PROVIDER" "" ${ARGN})
     if(_uml_app_EDGE_TEST AND NOT _uml_app_TEST_ONLY)
         message(FATAL_ERROR "${TARGET_NAME}: EDGE_TEST needs TEST_ONLY")
     endif()
     if(_uml_app_GNSS_TEST_SOURCE AND NOT _uml_app_TEST_ONLY)
         message(FATAL_ERROR "${TARGET_NAME}: GNSS_TEST_SOURCE needs TEST_ONLY")
+    endif()
+    if(_uml_app_INPUT_SCRIPT AND NOT _uml_app_TEST_ONLY)
+        message(FATAL_ERROR "${TARGET_NAME}: INPUT_SCRIPT needs TEST_ONLY")
+    endif()
+    if(_uml_app_COLOUR_TEST AND NOT _uml_app_TEST_ONLY)
+        message(FATAL_ERROR "${TARGET_NAME}: COLOUR_TEST needs TEST_ONLY")
     endif()
     if(NOT TARGET "${ARTIFACT_TARGET}")
         message(FATAL_ERROR
@@ -176,6 +191,12 @@ function(uml_add_macos_embedded_kernel_app
     if(_uml_app_GNSS_TEST_SOURCE)
         target_link_libraries("${TARGET_NAME}" PRIVATE UML::GnssTestSource)
     endif()
+    if(_uml_app_INPUT_SCRIPT)
+        target_link_libraries("${TARGET_NAME}" PRIVATE UML::VirtioInputScript)
+    endif()
+    if(_uml_app_COLOUR_TEST)
+        target_link_libraries("${TARGET_NAME}" PRIVATE UML::GpuColourTestOptions)
+    endif()
     if(_uml_app_NETWORK_PROVIDER)
         target_link_libraries("${TARGET_NAME}" PRIVATE
             "${_uml_app_NETWORK_PROVIDER}")
@@ -185,7 +206,9 @@ function(uml_add_macos_embedded_kernel_app
     target_compile_definitions("${TARGET_NAME}" PRIVATE
         UML_APP_HAS_SLIRP=$<BOOL:${UML_BUILD_NETWORK_PROVIDER}>
         UML_APP_EDGE_TEST=$<BOOL:${_uml_app_EDGE_TEST}>
-        UML_APP_GNSS_TEST_SOURCE=$<BOOL:${_uml_app_GNSS_TEST_SOURCE}>)
+        UML_APP_GNSS_TEST_SOURCE=$<BOOL:${_uml_app_GNSS_TEST_SOURCE}>
+        UML_APP_INPUT_SCRIPT=$<BOOL:${_uml_app_INPUT_SCRIPT}>
+        UML_APP_COLOUR_TEST=$<BOOL:${_uml_app_COLOUR_TEST}>)
     # The executable carries its property list in __TEXT,__info_plist, where
     # CoreFoundation reads the identifier of a process that is not an
     # application bundle.
@@ -265,6 +288,16 @@ function(uml_link_linux_boot_files TARGET_NAME)
         "${_uml_boot_base}" "${_uml_boot_init}")
 endfunction()
 
+# Builds the launchers that take `--input-script=` without the integration
+# tests: the scripted stylus runs of the real transport need only them.
+option(UML_STYLUS_TEST_LAUNCHERS
+    "Build the launchers with the scripted stylus and touchscreen source" OFF)
+
+# Builds the Android launcher of the colour extension's guest rows without the
+# integration tests.
+option(UML_ANDROID_COLOUR_TEST_LAUNCHER
+    "Build the Android launcher whose display states a colour capability" OFF)
+
 if(UML_BUILD_CLI)
     uml_add_macos_embedded_kernel_app(
         uml-darwin linux_main.cpp "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}")
@@ -294,6 +327,16 @@ if(UML_BUILD_CLI)
             TEST_ONLY GNSS_TEST_SOURCE)
         uml_link_linux_boot_files(uml-darwin-gnss-test)
     endif()
+    # The Linux launcher with `--input-script=` (input/virtio/script.hpp), for
+    # the tests of the guest's stylus on the real transport. The product
+    # launchers refuse it, and nothing installs or packages this one.
+    if(UML_BUILD_INTEGRATION_TESTS OR UML_STYLUS_TEST_LAUNCHERS)
+        uml_add_macos_embedded_kernel_app(
+            uml-darwin-input-test linux_main.cpp
+            "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}"
+            TEST_ONLY INPUT_SCRIPT)
+        uml_link_linux_boot_files(uml-darwin-input-test)
+    endif()
 endif()
 
 if(UML_BUILD_ANDROID17_CLI)
@@ -311,6 +354,57 @@ if(UML_BUILD_ANDROID17_CLI)
             uml-darwin-android17-edge-test android17_main.cpp
             "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" TEST_ONLY EDGE_TEST)
         target_link_libraries(uml-darwin-android17-edge-test PRIVATE
+            UML::AndroidBoot)
+    endif()
+    # The Android launcher whose `--location` also takes
+    # `interrupted:LAT,LON,ALT,SPEED,COURSE` (gnss/test_source.hpp), for the guest
+    # row that an NMEA listener gets nothing of an epoch the host withdrew its
+    # position from half way. The product launcher above refuses that form, and
+    # nothing installs or packages this one. It is built for the integration
+    # tests and wherever a release is named for the row.
+    if(UML_BUILD_INTEGRATION_TESTS OR UML_ANDROID_GNSS_RELEASE)
+        uml_add_macos_embedded_kernel_app(
+            uml-darwin-android17-gnss-test android17_main.cpp
+            "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" TEST_ONLY GNSS_TEST_SOURCE)
+        target_link_libraries(uml-darwin-android17-gnss-test PRIVATE
+            UML::AndroidBoot)
+    endif()
+    # The Android launcher whose host cannot render to the 10-bit and
+    # half-float formats (withheld_render_caps_test.hpp), for the guest row
+    # that such a guest offers neither. The product launcher above has no such
+    # code, and nothing installs or packages this one. It is built for the
+    # integration tests and wherever a release is named for the row.
+    if(UML_BUILD_INTEGRATION_TESTS OR UML_ANDROID_WIDE_RENDER_TARGETS_RELEASE)
+        uml_add_macos_embedded_kernel_app(
+            uml-darwin-android17-gpucaps-test android17_main.cpp
+            "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" TEST_ONLY)
+        target_link_libraries(uml-darwin-android17-gpucaps-test PRIVATE
+            UML::AndroidBoot
+            uml_gpu_renderer_withheld_caps_test
+            uml_gpu_withheld_render_caps_test)
+    endif()
+    # The Android launcher whose display states a wide-colour or HDR capability
+    # (`--display-colour=`), offers the 10-bit scanout formats
+    # (`--offer-scanout-10bit`) and adds the wide-colour boot argument
+    # (`--wide-colour-boot-arg`), for the guest rows of the colour extension
+    # (gpu/colour_test_options.hpp). The product launcher above accepts none of
+    # them, and nothing installs or packages this one. It is built for the
+    # integration tests and wherever a release is named for the row.
+    if(UML_BUILD_INTEGRATION_TESTS OR UML_ANDROID_COLOUR_TEST_LAUNCHER)
+        uml_add_macos_embedded_kernel_app(
+            uml-darwin-android17-colour-test android17_main.cpp
+            "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" TEST_ONLY COLOUR_TEST)
+        target_link_libraries(uml-darwin-android17-colour-test PRIVATE
+            UML::AndroidBoot)
+    endif()
+    # The Android launcher with `--input-script=` (input/virtio/script.hpp),
+    # for the tests of the guest's stylus on the real transport. The product
+    # launcher refuses it, and nothing installs or packages this one.
+    if(UML_BUILD_INTEGRATION_TESTS OR UML_STYLUS_TEST_LAUNCHERS)
+        uml_add_macos_embedded_kernel_app(
+            uml-darwin-android17-input-test android17_main.cpp
+            "${UML_ACTIVE_KERNEL_ARTIFACT_TARGET}" TEST_ONLY INPUT_SCRIPT)
+        target_link_libraries(uml-darwin-android17-input-test PRIVATE
             UML::AndroidBoot)
     endif()
 endif()

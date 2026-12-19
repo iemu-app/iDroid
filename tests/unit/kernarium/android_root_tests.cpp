@@ -57,7 +57,7 @@ void aRequestThatEndsBeforeTheWordNeverStatesIt()
 void theWordComesBeforeTheLaterApisFields()
 {
     /* A later field is a later API: what follows the word is runtime API
-     * 47's, beginning with host_sockets, so every request that reaches a
+     * 66's, beginning with host_sockets, so every request that reaches a
      * later field states the word too, and one that ends before the word
      * states neither. */
     require(bootSizeBeforeRoot + sizeof(std::uint32_t) ==
@@ -127,6 +127,62 @@ void aRequestThatEndsBeforeTheKernelSUWordNeverStatesIt()
     require(KERNARIUM_RUNTIME_API_VERSION >= 52U);
 }
 
+/* A request of the current layout that states `safe`. */
+kernarium_runtime_boot safeRequest(std::uint32_t safe)
+{
+    kernarium_runtime_boot boot {};
+    boot.struct_size = static_cast<std::uint32_t>(sizeof(boot));
+    boot.android_safe_mode = safe;
+    return boot;
+}
+
+void aRequestThatStatesNothingStartsNormally()
+{
+    require(!safeMode(safeRequest(0U)));
+    kernarium_runtime_boot zeroed {};
+    zeroed.struct_size = static_cast<std::uint32_t>(sizeof(zeroed));
+    require(!safeMode(zeroed));
+    /* The word is its own: the root word does not ask for the safe start. */
+    require(!safeMode(request(1U)));
+    require(rootMode(safeRequest(1U)) == RootMode::off);
+}
+
+void anyNonzeroSafeWordAsksForTheSafeStart()
+{
+    require(safeMode(safeRequest(1U)));
+    require(safeMode(safeRequest(2U)));
+    require(safeMode(safeRequest(0xffffffffU)));
+}
+
+void aRequestThatEndsBeforeTheSafeWordNeverStatesIt()
+{
+    /* A request that ends at or inside the word: whatever the bytes past its
+     * struct_size hold is not its own. */
+    kernarium_runtime_boot boot = safeRequest(1U);
+    boot.struct_size = static_cast<std::uint32_t>(bootSizeBeforeSafeMode);
+    require(!safeMode(boot));
+    boot.struct_size = static_cast<std::uint32_t>(
+        bootSizeBeforeSafeMode + sizeof(boot.android_safe_mode) - 1U);
+    require(!safeMode(boot));
+    boot.struct_size = static_cast<std::uint32_t>(
+        bootSizeBeforeSafeMode + sizeof(boot.android_safe_mode));
+    require(safeMode(boot));
+}
+
+void theSafeWordIsFollowedOnlyByTheDisplayEdgesPointerAndTheApiIsTheOneThatAddedIt()
+{
+    /* Nothing but the display edges pointer (runtime API 53, in its own test)
+     * may follow the safe word unnoticed. */
+    require(bootSizeBeforeSafeMode + sizeof(std::uint32_t) <=
+            sizeof(kernarium_runtime_boot));
+    require(offsetof(kernarium_runtime_boot, android_display_edges) >=
+            bootSizeBeforeSafeMode + sizeof(std::uint32_t));
+    require(offsetof(kernarium_runtime_boot, android_display_edges) -
+                bootSizeBeforeSafeMode <=
+            sizeof(void*));
+    require(KERNARIUM_RUNTIME_API_VERSION >= 47U);
+}
+
 } // namespace
 
 int main()
@@ -146,6 +202,14 @@ int main()
          aWordThatIsNoSwitchOrTwoRootsCannotBeRun},
         {"a-request-that-ends-before-the-kernelsu-word-never-states-it",
          aRequestThatEndsBeforeTheKernelSUWordNeverStatesIt},
+        {"a-request-that-states-nothing-starts-normally",
+         aRequestThatStatesNothingStartsNormally},
+        {"any-nonzero-safe-word-asks-for-the-safe-start",
+         anyNonzeroSafeWordAsksForTheSafeStart},
+        {"a-request-that-ends-before-the-safe-word-never-states-it",
+         aRequestThatEndsBeforeTheSafeWordNeverStatesIt},
+        {"the-safe-word-is-followed-only-by-the-display-edges-pointer-and-the-api-is-the-one-that-added-it",
+         theSafeWordIsFollowedOnlyByTheDisplayEdgesPointerAndTheApiIsTheOneThatAddedIt},
     };
     return uml::testing::runNamedTests(tests);
 }

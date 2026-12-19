@@ -10,7 +10,7 @@ patch	webkit-check-provider-availability-as-the-system.patch
 patch	packageupdate-start-the-placeholder-in-every-updating-task.patch
 patch	media-let-the-legacy-device-route-set-the-music-volume.patch
 patch	settings-let-apps-read-uids_allowed_on_restricted_networks.patch
-patch	zygote-start-the-secondary-zygote-only-when-a-32-bit-process-needs-i.patch
+patch	zygote-preload-the-secondary-zygote-only-when-a-package-needs-it.patch
 patch	adb-record-the-USB-debugging-setting-in-persist.sys.usb.config.patch
 patch	adb-restart-adbd-instead-of-stopping-it-when-debugging-is-turned-off.patch
 patch	storage-report-exact-virtual-filesystem-sizes.patch
@@ -19,6 +19,18 @@ patch	pm-let-microG-present-Google-s-certificate-on-user-builds.patch
 patch	display-use-the-default-configuration-s-refresh-rate-throttling-map.patch
 patch	SystemConfig-read-the-compass-feature-only-when-the-host-has-a-magne.patch
 patch	SensorPrivacy-no-reminder-for-a-camera-that-the-hardware-toggle-bloc.patch
+patch	CutoutSpecification-read-an-unparsable-specification-as-no-cutout.patch
+patch	Idmap2Service-sync-the-files-of-a-fabricated-overlay.patch
+patch	SystemConfig-read-Bluetooth-only-when-the-host-has-a-controller.patch
+patch	OverlayManagerService-take-the-display-edges-shape-the-host-states-a.patch
+patch	zygote-start-the-secondary-zygote-when-a-package-needs-it.patch
+patch	WebView-create-the-32-bit-relro-file-once-the-secondary-zygote-runs.patch
+patch	Clipboard-bridge-the-eligible-foreground-user-in-system_server.patch
+patch	SystemUI-end-the-back-gesture-above-the-display-s-bottom-safe-inset.patch
+patch	TTS-Scope-stop-and-terminal-dispatch-to-the-synthesis-request.patch
+patch	media-lock-the-YCbCr-attempt-with-its-own-copy-of-the-fence.patch
+patch	TTS-Preserve-range-argument-order-for-file-synthesis.patch
+patch	media-give-an-RGBA-half-float-image-one-plane-of-8-bytes-a-pixel.patch
 patch	clipboard-read-the-text-a-source-defers-when-an-app-first-reads-it.patch
 patch	location-let-an-overlay-serve-GPS-without-a-GNSS-HAL.patch
 patch	biometrics-let-a-fingerprint-HAL-own-its-enrollments.patch

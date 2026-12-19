@@ -15,7 +15,7 @@ declines at once; with the guest's own stack (tproxy) the runner answers Allow o
 brings up a tunnel for itself alone, routed to 192.0.2.0/24, and must read its own datagram out of it. With
 ``--baseline`` (an earlier run's ``--json``) it also compares what applications see of the network with that run's
 and lists each difference. With ``--host-services PORT`` (a loopback port the macOS launcher forwards to the guest's
-vsock port 5562; the run takes the guest's one host services connection) it is the host end too, offering ``webview``
+vsock port 5567; the run takes the guest's one host services connection) it is the host end too, offering ``webview``
 and ``net.dns``: each probe then makes a WebView, whose ``webview.create`` must carry the probe's uid and whether it
 holds INTERNET (``internet``), the name servers of ``net.dns`` must be the default network's the probe saw, and with
 the guest's own stack the probe's tunnel (name server 192.0.2.53) must appear among its VPNs with the probe's uid.

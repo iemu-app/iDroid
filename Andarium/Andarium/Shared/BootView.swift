@@ -16,9 +16,10 @@ import SwiftUI
 /// for it (`NoGoogleNotice.showsOnBoot`).
 ///
 /// A start that has run for three minutes (`SlowStart`; eight for a first
-/// start and the first after an update) without reaching Android puts a notice
+/// start and for the first after an update, unless that one boots Magisk)
+/// without reaching Android puts a notice
 /// above the steps: what the screen is waiting for, the step and the time, Stop
-/// (which asks first).
+/// (which asks first) and, where Send feedback is compiled in, Send feedback.
 /// The boot goes on behind it, and it goes away when the boot completes. There
 /// is no way to dismiss it. It sits above the steps and pushes them down;
 /// where the screen is short, the screen scrolls.
@@ -34,6 +35,9 @@ struct BootView: View {
 
     @State private var stage = 0
     @State private var startedAt = Date()
+    /// The Stop question is taken away for a moment so that it is presented
+    /// again.
+    @State private var stopWithdrawn = false
 
     struct Step {
         let title: String
@@ -62,8 +66,8 @@ struct BootView: View {
         .onCardHalf(.boot)
         .background { backdrop }
         // The screen is dark over the guest's display, whatever the system's
-        // appearance is. UIKit presents the Stop alert in the window's
-        // appearance, which a SwiftUI preference leaves
+        // appearance is. UIKit presents the Stop alert and the feedback sheet
+        // in the window's appearance, which a SwiftUI preference leaves
         // alone: the window is asked for dark while this screen is in it.
         // What follows the boot follows the system.
         .background { DarkWindow() }
@@ -96,6 +100,11 @@ struct BootView: View {
                 await followRuntime(stepCount: steps.count)
                 return
             }
+            #if ANDARIUM_PREVIEW
+            // The preview's stand-in for the runtime's decision about the JIT.
+            if let gate = model.previewBootGate, await !gate(kind) { return }
+            if Task.isCancelled { return }
+            #endif
             for (index, step) in steps.enumerated() {
                 withAnimation(.snappy) { stage = index }
                 try? await Task.sleep(for: .seconds(step.seconds))
@@ -131,7 +140,7 @@ struct BootView: View {
             steps[0] = Step(title: steps[0].title, detail: detail, seconds: 0)
         }
         if model.preparingJit {
-            steps[0] = Step(title: steps[0].title, detail: JitStatus.preparing, seconds: 0)
+            steps[0] = Step(title: steps[0].title, detail: JitStatusLook.preparing.title, seconds: 0)
         }
         // A start with root that puts the Magisk app in the guest has one more
         // step, after Startup; no other start does (`RootAppStep`).
@@ -207,7 +216,14 @@ struct BootView: View {
                 AppOpenBootCard(request: pending.request)
             }
 
-            if model.slowStart.showing {
+            // The JIT question takes the slow notice's place while it shows (the
+            // clock is held, so the notice does not rise over it); the notice
+            // comes back if the boot goes on and is still slow.
+            if let question = model.jitQuestion {
+                JitQuestionPanel(
+                    question: question, dimmed: true,
+                    start: { model.answerJitQuestion(.withoutJit) }, stop: { model.stopJitQuestion() })
+            } else if model.slowStart.showing {
                 slowNotice(steps: steps, current: current)
             }
 
@@ -230,21 +246,6 @@ struct BootView: View {
                     Image(systemName: Self.noteSymbol(kind))
                         .foregroundStyle(Color.accentColor)
                         .accessibilityHidden(true)
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(BootPanel(radius: 22))
-            }
-
-            if let sentence = model.jitLastStart?.fallbackSentence {
-                Label {
-                    Text(sentence)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "bolt.slash.fill")
-                        .foregroundStyle(Color.accentColor)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -299,7 +300,7 @@ struct BootView: View {
                     .foregroundStyle(Color.accentColor)
             }
             .accessibilityAddTraits(.isHeader)
-            Text("The virtual machine is still starting. You can keep waiting, or stop it. To start it again after stopping, close \(AppName.display) in the App Switcher and open it again.")
+            Text("You can keep waiting, or stop it. To start again after a stop, close and reopen \(AppName.display).")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -324,15 +325,24 @@ struct BootView: View {
         .accessibilityIdentifier("boot-slow-notice")
     }
 
-    /// Stop is the application's ordinary size: 44 points at the
+    /// The notice has Send feedback beside Stop.
+    private var offersFeedback: Bool {
+        #if FEEDBACK_MAIL
+        model.feedbackAddress != nil
+        #else
+        false
+        #endif
+    }
+
+    /// Both buttons are the application's ordinary size: 44 points at the
     /// default text size, as the end screen's Copy report is, and no less at
     /// any size (the minimum touch target). The bordered style pads its label
     /// by 7 points above and below, so a label this tall makes 44.
     private static let slowButtonLabelHeight: CGFloat = 30
 
-    /// In a row (`EqualWidthRow`) only where the label fits at its own width;
-    /// stacked, a label wraps. Stop's label is as wide as its longer state, so
-    /// that choosing it moves nothing.
+    /// Side by side, at one width (`EqualWidthRow`), only where both labels fit
+    /// at their own; stacked, a label wraps. Stop's label is as wide as its
+    /// longer state, so that choosing it moves nothing.
     @ViewBuilder
     private func slowButtons(lineLimit: Int?, axis: Axis) -> some View {
         let layout = axis == .horizontal
@@ -345,7 +355,9 @@ struct BootView: View {
                     stopLabel(stopping: true, lineLimit: lineLimit, axis: axis).hidden()
                     stopLabel(stopping: model.slowStart.stopping, lineLimit: lineLimit, axis: axis)
                 }
-                .frame(minHeight: Self.slowButtonLabelHeight)
+                // Beside Send feedback, one width with it; alone, as wide as
+                // its label and no more.
+                .frame(maxWidth: offersFeedback ? .infinity : nil, minHeight: Self.slowButtonLabelHeight)
             }
             .buttonStyle(.bordered)
             .tint(.red)
@@ -354,19 +366,44 @@ struct BootView: View {
             .accessibilityIdentifier("boot-stop")
             // An alert, not a confirmation dialog: on iPhone and iPad that is a
             // popover that shows no Cancel.
+            // UIKit refuses it while the Send feedback sheet is going, and
+            // SwiftUI does not ask again: offered until it shows, put away
+            // by its buttons.
             .alert(
                 "Stop the virtual machine?",
-                isPresented: Binding(get: { model.confirmingStop }, set: { model.confirmingStop = $0 })
+                isPresented: Binding(get: { model.confirmingStop && !stopWithdrawn }, set: { _ in })
             ) {
                 Button("Stop", role: .destructive) { model.stopStart() }
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) { model.confirmingStop = false }
             } message: {
                 Text("To start it again, close \(AppName.display) in the App Switcher and open it again.")
+            }
+            .taskFollowingActive(id: model.confirmingStop) { active in
+                guard active else { return }
+                await PresentedAlert.offer(
+                    $stopWithdrawn, while: { model.confirmingStop }, unless: { PresentedAlert.isUp })
             }
             // Cancel takes the tint: the app's indigo is 2.0:1 to 2.1:1 on the
             // dark alert's glass, this one 4.4:1 to 4.7:1. After the alert,
             // so the alert is inside it; Stop's own red is inside it too.
             .tint(Self.darkAlertTint)
+            #if FEEDBACK_MAIL
+            if model.feedbackAddress != nil {
+                Button {
+                    model.feedbackFromBoot = true
+                } label: {
+                    Text("Send feedback", tableName: "Feedback")
+                        .font(.body.weight(.semibold))
+                        .lineLimit(lineLimit)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: axis == .horizontal, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: Self.slowButtonLabelHeight)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .accessibilityIdentifier("boot-send-feedback")
+            }
+            #endif
         }
     }
 
@@ -508,7 +545,7 @@ struct BootView: View {
 /// Buttons side by side at one width: the ideal width of the widest label, so
 /// that `ViewThatFits` stacks them as soon as either needs more than half of
 /// the row, and a label that changes does not move the other.
-private struct EqualWidthRow: Layout {
+struct EqualWidthRow: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -540,6 +577,12 @@ private struct EqualWidthRow: Layout {
 /// display, which needs no backdrop sampling.
 struct BootPanel: ViewModifier {
     let radius: CGFloat
+
+    /// Every boot shows the guest dimmed behind it, so `dimmed` changes
+    /// nothing; it is the argument `JitQuestionPanel` passes.
+    init(dimmed: Bool = true, radius: CGFloat) {
+        self.radius = radius
+    }
 
     func body(content: Content) -> some View {
         content.background(

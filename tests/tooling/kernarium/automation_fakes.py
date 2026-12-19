@@ -29,8 +29,9 @@ Scenario kinds:
   was not given: XCTest's timeout line, or the authentication cancelled with
   an English or a localized description, `relaunch_after` seconds after the
   runner came up, 0.3 by default), `silent` (the runner stops
-  beating and xcodebuild stays) or `busy` (a command that never ends shows in
-  the heartbeat, which keeps beating).
+  beating and xcodebuild stays), `busy` (a command that never ends shows in
+  the heartbeat, which keeps beating) or `mute` (the heartbeat keeps beating
+  and the serve loop answers nothing: a host whose main thread hangs).
 - `serve` also takes the control `forged-diagnostic` (a command's failure text
   that carries the lost-connection lines of another process: a healthy host),
   `launch-failed` (xcodebuild reports a failed launch, CoreDevice error 10002,
@@ -77,11 +78,13 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 
 # The block xcodebuild prints when the connection to the device is lost, as its
 # log shows it (the launch report ids, the pointers and the device are left
@@ -176,6 +179,7 @@ sys.exit(1)
 '''
 
 XCODEBUILD = r'''#!@PYTHON@
+import datetime
 import fcntl
 import json
 import os
@@ -208,8 +212,9 @@ def say(text):
     print(text, flush=True)
 
 
-def runner_up():
-    stamp = time.strftime("%Y-%m-%d %H:%M:%S") + ".123456+0900"
+def runner_up(when=None, stamp=None):
+    stamp = stamp or datetime.datetime.fromtimestamp(when or time.time()).astimezone().strftime(
+        "%Y-%m-%d %H:%M:%S.%f%z")
     say(f"{stamp} KernariumAutomation-Runner[1:2] [Default] Running tests...")
 
 
@@ -328,7 +333,7 @@ if scenario.get("stubborn"):
 child = None
 if scenario.get("child"):
     # What xcodebuild leaves behind when it dies: a helper in its group.
-    child = subprocess.Popen(["sleep", "3600"]).pid
+    child = subprocess.Popen([os.path.join(root, "bin", "host-helper")]).pid
 parent = subprocess.run(["ps", "-o", "command=", "-p", str(os.getppid())],
                         stdout=subprocess.PIPE, text=True).stdout.strip()
 with open(os.path.join(root, "invocations.jsonl"), "a") as handle:
@@ -344,7 +349,8 @@ if kind == "exit":
     sys.exit(scenario.get("status", 70))
 if kind == "no-runner":
     time.sleep(3600)
-runner_up()
+enable_started = time.time()
+runner_up(enable_started, scenario.get("enable_banner"))
 if kind == "up-silent":
     time.sleep(3600)
 if kind == "lost-during-start":
@@ -369,6 +375,9 @@ for name in os.listdir(os.path.join(channel, "inbox")):
 while scenario.get("hold") and action() != "go":
     time.sleep(0.05)
 say("Test Case '-[KernariumAutomation.AutomationHost testServe]' started.")
+if "enable_duration" in scenario:
+    enabled = datetime.datetime.fromtimestamp(enable_started + scenario["enable_duration"])
+    say(f"    t = 0.00s Start Test at {enabled.isoformat(sep=' ', timespec='milliseconds')}")
 started = time.time()
 served = [0]
 busy = None
@@ -427,12 +436,23 @@ while True:
         time.sleep(3600)
     if now == "busy" and busy is None:
         busy = time.time()
+    if now == "mute":
+        write_state(started, served[0], command=busy)
+        time.sleep(0.1)
+        continue
     if answer(served):
         write_state(started, served[0], finished=True)
         sys.exit(0)
     write_state(started, served[0], command=busy)
     time.sleep(0.1)
 '''
+
+HOST_HELPER = """#!@PYTHON@
+import time
+
+time.sleep(3600)
+"""
+
 
 CAFFEINATE = r'''#!@PYTHON@
 import json
@@ -465,31 +485,80 @@ GOOD_SETTINGS = {
     "UserAttachmentLifetime": "keepNever",
 }
 
+GUARDED_TOOLS = ("xcrun", "devicectl", "xcodebuild", "caffeinate", "idevicecrashreport")
+
+
+def populate_tool_guard(directory, original):
+    violations = directory / "violations"
+    for name in GUARDED_TOOLS:
+        tool = directory / name
+        tool.write_text(f"#!{sys.executable}\n"
+                        f"with open({str(violations)!r}, 'a') as log:\n"
+                        f"    print({name!r}, file=log)\n"
+                        "raise SystemExit(125)\n")
+        tool.chmod(0o755)
+    for name in ("ps", "plutil"):
+        system_tool = shutil.which(name, path=original)
+        if system_tool is not None:
+            (directory / name).symlink_to(system_tool)
+    return violations
+
+
+@contextmanager
+def guard_device_tools():
+    """Give fixture processes a PATH with no system device-tool fallback."""
+    original = os.environ["PATH"]
+    with tempfile.TemporaryDirectory(prefix="automation-tool-guard-") as scratch:
+        guard = Path(scratch)
+        violations = populate_tool_guard(guard, original)
+        os.environ["PATH"] = str(guard)
+        try:
+            yield
+        finally:
+            os.environ["PATH"] = original
+            if violations.exists():
+                raise AssertionError("unmocked device tools: " + violations.read_text())
+
 
 class FakeDevice:
     """The files, scripts and environment of one fake device."""
 
     def __init__(self, udid: str = "00000000-0000000000000000") -> None:
         self.udid = udid
-        self.scratch = tempfile.TemporaryDirectory(prefix="automation-fake-")
-        self.root = Path(self.scratch.name).resolve()
+        # Removal is explicit so a failed process check keeps the directory
+        # intact even after the fixture itself is collected.
+        self.root = Path(tempfile.mkdtemp(prefix="automation-fake-")).resolve()
+        try:
+            self._populate()
+        except BaseException:
+            shutil.rmtree(self.root)
+            raise
+
+    def _populate(self) -> None:
         self.bin = self.root / "bin"
         self.state_dir = self.root / "state"
         self.derived = self.root / "derived"
         self.reports = self.root / "reports"
         self.channel = self.root / "container/Documents/automation"
         self.bin.mkdir()
+        self.violations = populate_tool_guard(self.bin, os.environ["PATH"])
+        registry = self.root / "processes"
+        registry.mkdir()
         for name, template in (("xcrun", XCRUN), ("xcodebuild", XCODEBUILD),
-                               ("caffeinate", CAFFEINATE)):
+                               ("caffeinate", CAFFEINATE), ("host-helper", HOST_HELPER)):
             path = self.bin / name
+            if name != "xcrun":
+                # The census can time out before the fake emits its usual log.
+                header, _, body = template.partition("\n")
+                template = (header + "\nimport os\n"
+                            f"with open(os.path.join({str(registry)!r}, str(os.getpid())), 'w') as pidfile:\n"
+                            "    print(os.getpgrp(), file=pidfile)\n" + body)
             path.write_text(template.replace("@PYTHON@", sys.executable)
                             .replace("@LOST_BLOCK@", repr(LOST_BLOCK))
                             .replace("@LAUNCH_FAILED_BLOCK@",
                                      repr(LAUNCH_FAILED_BLOCK)))
             path.chmod(0o755)
-        self.environment = dict(
-            os.environ, FAKE_ROOT=str(self.root),
-            PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        self.environment = dict(os.environ, FAKE_ROOT=str(self.root), PATH=str(self.bin))
         products = self.derived / "Build/Products"
         products.mkdir(parents=True)
         target = {"TestBundlePath": "__TESTHOST__/PlugIns/Host.xctest",
@@ -513,7 +582,7 @@ class FakeDevice:
 
     def control(self, nonce: str, action: str) -> None:
         """Tells the fake host that has `nonce` to `go` (leave its hold) or to
-        `die`, `lifetime`, `relaunch`, `silent` or `busy`."""
+        `die`, `lifetime`, `relaunch`, `silent`, `busy` or `mute`."""
         directory = self.root / "control"
         directory.mkdir(exist_ok=True)
         (directory / nonce).write_text(action)
@@ -573,37 +642,99 @@ class FakeDevice:
             text=True).stdout.strip()
         return bool(shown) and not shown.startswith("Z")
 
-    def kill_hosts(self) -> None:
-        """Ends every fake host and supervisor this device started: only a
-        process whose command line names this device's own scratch folder."""
-        for record in self.invocations():
-            for pid in (record["pid"], record["ppid"]):
-                shown = subprocess.run(
-                    ["ps", "-o", "command=", "-p", str(pid)],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    text=True).stdout
-                if str(self.root) in shown:
-                    try:
-                        os.killpg(pid, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError):
-                        try:
-                            os.kill(pid, signal.SIGKILL)
-                        except (ProcessLookupError, PermissionError):
-                            pass
+    def live_processes(self, groups: set[int], known: dict[int, str]) -> dict[int, str]:
+        # Look at argv as well as the groups it identifies. A host can be
+        # starting up (before it records an invocation), or already orphaned.
+        rows = subprocess.run(
+            ["ps", "-axww", "-o", "pid=,ppid=,pgid=,stat=,command="],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            errors="replace", check=True, timeout=5).stdout.splitlines()
+        processes = {}
+        owned = set()
+        for row in rows:
+            fields = row.split(None, 4)
+            if len(fields) != 5 or not all(value.isdecimal() for value in fields[:3]):
+                continue
+            pid, parent, group, state, command = fields
+            if state.startswith("Z"):
+                continue
+            pid, parent, group = int(pid), int(parent), int(group)
+            processes[pid] = (parent, group, command)
+            if (command.startswith(f"{sys.executable} {self.bin}/")
+                    or ("ipad-automation.py " in command
+                        and f" --state-dir {self.root}/" in command)):
+                owned.add(pid)
+                if pid == group:
+                    # The group can outlive its identified leader.
+                    groups.add(group)
+        # Keep waiting for signalled children even if they were reparented.
+        return {pid: command for pid, (parent, group, command) in processes.items()
+                if (pid in owned or group in groups or parent in owned
+                    or known.get(pid) == command)}
 
-    def kill_caffeinate(self) -> None:
-        for record in self.caffeinated():
-            shown = subprocess.run(
-                ["ps", "-o", "command=", "-p", str(record["pid"])],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True).stdout
-            if str(self.root) in shown:
-                try:
-                    os.kill(record["pid"], signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+    def end_known_processes(self):
+        """End registered fixture processes even if the full census failed."""
+        known = {}
+        for path in (self.root / "processes").glob("*"):
+            try:
+                known[int(path.name)] = int(path.read_text())
+            except (OSError, ValueError):
+                continue
+        try:
+            invocations = self.invocations()
+        except (OSError, ValueError):
+            invocations = []
+        for invocation in invocations:
+            group = invocation.get("ppid")
+            for pid in (group, invocation.get("pid"), invocation.get("child")):
+                if isinstance(pid, int):
+                    known[pid] = group
+        for path in self.root.rglob("supervisor-*.json"):
+            try:
+                record = json.loads(path.read_text())
+                pid = record.get("pid")
+                nonce = record.get("nonce")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(pid, int) and path.name == f"supervisor-{nonce}.json":
+                known[pid] = pid
+        for pid, group in known.items():
+            if pid <= 1 or pid == os.getpid():
+                continue
+            try:
+                if os.getpgid(pid) == group:
+                    os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
 
     def cleanup(self) -> None:
-        self.kill_caffeinate()
-        self.kill_hosts()
-        self.scratch.cleanup()
+        try:
+            self.census_cleanup()
+        except (OSError, subprocess.SubprocessError, AssertionError):
+            self.end_known_processes()
+            raise
+        if self.root.exists():
+            violations = self.violations.read_text() if self.violations.exists() else ""
+            shutil.rmtree(self.root)
+            if violations:
+                raise AssertionError("unmocked device tools: " + violations)
+
+    def census_cleanup(self):
+        groups: set[int] = set()
+        signalled: dict[int, str] = {}
+        deadline = time.monotonic() + 5
+        running = self.live_processes(groups, signalled)
+        while running and time.monotonic() < deadline:
+            for pid in running.keys() - signalled.keys():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    # On macOS a process that just exited can refuse a signal
+                    # until it is reaped. The next listing decides if it ended.
+                    pass
+                signalled[pid] = running[pid]
+            time.sleep(0.05)
+            running = self.live_processes(groups, signalled)
+        if running:
+            remaining = ", ".join(f"{pid} ({command})" for pid, command in running.items())
+            raise AssertionError(f"fake device cleanup found live processes: {remaining}")

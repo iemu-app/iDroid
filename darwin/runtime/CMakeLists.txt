@@ -13,7 +13,7 @@ add_library(uml_static_runtime OBJECT
     ${CMAKE_CURRENT_SOURCE_DIR}/static_guest.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/x86_gadget_runtime.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/x86_runtime_support.cpp)
-# The seam to the macOS-only x86-64 JIT; no other product compiles it.
+# The seam to the x86-64 JIT; no other product compiles it.
 if(UML_X86_64_JIT_RUNTIME)
     target_sources(uml_static_runtime PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/x86_jit_runtime.cpp)
@@ -111,6 +111,10 @@ uml_declare_architecture_target(uml_runtime_session_record runtime)
 target_include_directories(uml_runtime_session_record PUBLIC
     ${PROJECT_SOURCE_DIR}/darwin
     ${PROJECT_SOURCE_DIR}/darwin/runtime)
+# The line about the process's signing reads its entitlements through
+# CoreFoundation.
+target_link_libraries(uml_runtime_session_record PUBLIC
+    "-framework CoreFoundation")
 
 # The stall record: the classification of the vCPU carriers' samples into
 # events and the text of the session record's stall slot. It reads no clock
@@ -223,6 +227,16 @@ target_include_directories(uml_runtime_guest_sync PUBLIC
     ${PROJECT_SOURCE_DIR}/darwin/runtime
     ${PROJECT_SOURCE_DIR}/darwin/platform)
 
+# The slot through which the process's audio hub learns of the host's hold on
+# the guest and says when it has given way to it.
+add_library(uml_runtime_guest_hold_participant OBJECT
+    ${PROJECT_SOURCE_DIR}/darwin/runtime/guest_hold_participant.cpp)
+add_library(UML::RuntimeGuestHoldParticipant ALIAS
+    uml_runtime_guest_hold_participant)
+uml_declare_architecture_target(uml_runtime_guest_hold_participant runtime)
+target_include_directories(uml_runtime_guest_hold_participant PUBLIC
+    ${PROJECT_SOURCE_DIR}/darwin/runtime)
+
 add_library(uml_runtime_entry OBJECT
     ${PROJECT_SOURCE_DIR}/darwin/runtime/bridge.cpp
     ${PROJECT_SOURCE_DIR}/darwin/runtime/guest_hand_back.cpp)
@@ -260,6 +274,7 @@ target_sources(uml_runtime_objects INTERFACE
     $<TARGET_OBJECTS:uml_runtime_guest_statistics>
     $<TARGET_OBJECTS:uml_runtime_guest_selector>
     $<TARGET_OBJECTS:uml_runtime_guest_sync>
+    $<TARGET_OBJECTS:uml_runtime_guest_hold_participant>
     $<TARGET_OBJECTS:uml_runtime_entry>
     $<TARGET_OBJECTS:uml_static_runtime>)
 
@@ -289,4 +304,33 @@ if(TARGET uml_memory_test_component)
         UML::PlatformComponent)
     target_include_directories(uml_runtime_core_test_variant INTERFACE
         ${PROJECT_SOURCE_DIR}/darwin)
+endif()
+
+# The x86-64 runtime's seam to the x86-64 JIT and the context that dispatches
+# to it, compiled with the x86-64 product's macros for the seam's unit test
+# (tests/unit/x86_64): the unit trees define the macros off, and no product
+# builds this.
+if(UML_BUILD_UNIT_TESTS AND TARGET uml_x86_64_jit)
+    add_library(uml_runtime_x86_jit_test_variant OBJECT
+        ${CMAKE_CURRENT_SOURCE_DIR}/context.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/native_kernel_layout.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/x86_jit_runtime.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/x86_runtime_support.cpp)
+    uml_declare_architecture_target(uml_runtime_x86_jit_test_variant runtime)
+    target_link_libraries(uml_runtime_x86_jit_test_variant PRIVATE
+        UML::RuntimeContract
+        UML::Descriptor
+        UML::RunRouting
+        UML::HostEnvironment
+        UML::MemoryHeap
+        uml_cpu_engine_factory
+        uml_static_guest_memory)
+    target_include_directories(uml_runtime_x86_jit_test_variant PRIVATE
+        ${PROJECT_SOURCE_DIR}/darwin
+        ${PROJECT_SOURCE_DIR}/darwin/memory
+        ${PROJECT_SOURCE_DIR}/darwin/memory/mmu)
+    target_compile_options(uml_runtime_x86_jit_test_variant PRIVATE
+        -UDARWIN_UML_X86_64_JIT -DDARWIN_UML_X86_64_JIT=1
+        -UDARWIN_UML_X86_64_USERSPACE_ONLY
+        -DDARWIN_UML_X86_64_USERSPACE_ONLY=1)
 endif()

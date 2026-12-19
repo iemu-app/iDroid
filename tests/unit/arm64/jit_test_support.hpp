@@ -4,6 +4,7 @@
 #include "uml_darwin_guest.h"
 #include "uml_darwin_cpu.h"
 #include "uml_darwin_static_mmu.h"
+#include "cpu/engine.hpp"
 #include "runtime/execution_engine.hpp"
 #include "guest_register_tail.hpp"
 #include "scratch_backing.hpp"

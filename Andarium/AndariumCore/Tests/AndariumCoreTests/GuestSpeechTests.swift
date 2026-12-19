@@ -99,13 +99,13 @@ struct GuestSpeechTests {
     }
 
     @Test func qualityIsAndroidsVoiceQuality() {
-        #expect(SpeechVoice.Quality.allAndroid == [300, 400, 500])
-        #expect(SpeechVoice.Quality(android: 100) == .standard)
-        #expect(SpeechVoice.Quality(android: 450) == .enhanced)
-        #expect(SpeechVoice.Quality(android: 500) == .premium)
+        #expect(HostSpeechVoice.Quality.allAndroid == [300, 400, 500])
+        #expect(HostSpeechVoice.Quality(android: 100) == .standard)
+        #expect(HostSpeechVoice.Quality(android: 450) == .enhanced)
+        #expect(HostSpeechVoice.Quality(android: 500) == .premium)
     }
 
-    private let voices: [SpeechVoice] = [
+    private let voices: [HostSpeechVoice] = [
         .init(identifier: "en-AU.Karen", name: "Karen", language: "en-AU", quality: .standard),
         .init(identifier: "en-GB.Daniel", name: "Daniel", language: "en-GB", quality: .standard),
         .init(identifier: "en-GB.Arthur", name: "Arthur", language: "en-GB", quality: .premium),
@@ -258,6 +258,6 @@ struct GuestSpeechTests {
     }
 }
 
-private extension SpeechVoice.Quality {
+private extension HostSpeechVoice.Quality {
     static var allAndroid: [Int] { [Self.standard, .enhanced, .premium].map(\.android) }
 }

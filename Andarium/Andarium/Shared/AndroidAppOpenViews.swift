@@ -89,8 +89,11 @@ struct AppOpenWaitingCard: View {
     }
 
     private var text: String {
-        hold == .space
-            ? AndroidAppsWords.waitingSpaceText(device: model.host.name) : AndroidAppsWords.waitingUpdateText
+        switch hold {
+        case .space: AndroidAppsWords.waitingSpaceText(device: model.host.name)
+        case .stikDebug: AndroidAppsWords.waitingJitText
+        case .update, .snapshot: AndroidAppsWords.waitingUpdateText
+        }
     }
 }
 
@@ -103,14 +106,14 @@ struct AppOpenPill: View {
         HStack(spacing: 10) {
             AndroidAppIconView(id: request.component.identifier, label: request.label, size: 26)
             Text(AndroidAppsWords.openingPill(request.label))
-                .font(.subheadline.weight(.semibold))
+                .noticeTitleText()
                 .lineLimit(1)
             ProgressView().controlSize(.small)
         }
         .padding(.vertical, 8)
         .padding(.leading, 8)
         .padding(.trailing, 14)
-        .glassEffect(.regular, in: .capsule)
+        .noticeBacking(.capsule)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("app-open-pill")
@@ -141,13 +144,12 @@ struct AppOpenFailureBanner: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(words.title.keepingTogether).font(.subheadline.weight(.semibold))
+                Text(words.title.keepingTogether).noticeTitleText()
                 Text(words.text.keepingTogether)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .noticeBodyText()
                     .fixedSize(horizontal: false, vertical: true)
                 if banner.failure.canRetry {
-                    Button(AndroidAppsWords.tryAgain, action: retry)
+                    Button(action: retry) { Text(AndroidAppsWords.tryAgain).noticeButtonWords() }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .padding(.top, 6)
@@ -169,7 +171,7 @@ struct AppOpenFailureBanner: View {
             .accessibilityIdentifier("app-open-banner-dismiss")
         }
         .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .noticeBacking()
         .frame(maxWidth: 640)
         .padding(.horizontal, 24)
         .accessibilityElement(children: .contain)

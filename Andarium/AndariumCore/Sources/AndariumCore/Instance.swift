@@ -130,7 +130,10 @@ public struct ReleaseIdentity: Equatable, Sendable {
 /// `instance.json`: schema 1, or schema 2 for an instance an unsigned proof
 /// created, which also says so (`unsigned_proof`). A reader of schema 1 alone
 /// refuses a schema 2 record, so an app version before the proof rule cannot
-/// update a proof's instance to a signed release.
+/// update a proof's instance to a signed release. A locked disk's record is
+/// schema 3 and carries `key_store` (and `unsigned_proof` when it applies): a
+/// reader before the key store refuses it, so an older app can neither start
+/// the disk nor rewrite its record.
 public struct InstanceState: Equatable, Sendable {
     public struct Completed: Equatable, Sendable, Codable {
         public var releaseID: String
@@ -152,6 +155,9 @@ public struct InstanceState: Equatable, Sendable {
         public var systemDiskSHA256: String
         public var dataLayout: Int
         public var lastBooted: String
+        /// The key store the disk was locked with when the update began, so a
+        /// restore of the update puts the lock back as it was.
+        public var keyStore: KeyStoreRecord?
 
         private enum CodingKeys: String, CodingKey {
             case releaseID = "release_id"
@@ -160,6 +166,78 @@ public struct InstanceState: Equatable, Sendable {
             case systemDiskSHA256 = "system_disk_sha256"
             case dataLayout = "data_layout"
             case lastBooted = "last_booted"
+            case keyStore = "key_store"
+        }
+    }
+
+    /// What a locked disk records about its key store (`level` 1 is the only
+    /// value written; a reader refuses any other). The master key is never
+    /// here: this names which store and generation the disk's blobs use.
+    public struct KeyStoreRecord: Equatable, Sendable, Codable {
+        /// `committed`: locked, no good start yet. `started`: a start with the
+        /// host's keys reached boot completion.
+        public enum Phase: String, Equatable, Sendable, Codable {
+            case committed
+            case started
+        }
+
+        /// The guest's walk for this store and generation, learnt in a run.
+        public struct Swept: Equatable, Sendable, Codable {
+            public var store: String
+            public var generation: Int
+            public var version: Int
+
+            public init(store: String, generation: Int, version: Int) {
+                self.store = store
+                self.generation = generation
+                self.version = version
+            }
+        }
+
+        public struct Milestones: Equatable, Sendable, Codable {
+            public var swept: Swept?
+
+            public init(swept: Swept? = nil) {
+                self.swept = swept
+            }
+        }
+
+        public static let level1 = 1
+
+        public var store: String
+        public var generation: Int
+        public var level: Int
+        public var phase: Phase
+        public var milestones: Milestones
+
+        public init(
+            store: String, generation: Int, level: Int = KeyStoreRecord.level1, phase: Phase = .committed,
+            milestones: Milestones = Milestones()
+        ) {
+            self.store = store
+            self.generation = generation
+            self.level = level
+            self.phase = phase
+            self.milestones = milestones
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            let store = try values.decode(String.self, forKey: .store)
+            let generation = try values.decode(Int.self, forKey: .generation)
+            let level = try values.decode(Int.self, forKey: .level)
+            guard KeyStoreName.isStoreID(store), generation >= 1, level == Self.level1 else {
+                throw InstanceError.state(KeyStoreWords.keyStoreOfUnknownKind)
+            }
+            self.init(
+                store: store, generation: generation, level: level,
+                phase: try values.decode(Phase.self, forKey: .phase),
+                milestones: try values.decodeIfPresent(Milestones.self, forKey: .milestones) ?? Milestones()
+            )
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case store, generation, level, phase, milestones
         }
     }
 
@@ -188,11 +266,15 @@ public struct InstanceState: Equatable, Sendable {
     /// Whether an unsigned proof created the instance: the record says so
     /// itself, whatever the release ID looks like.
     public var isUnsignedProof: Bool
+    /// The key store the disk's blobs use. Nil: the keys are in Android, and
+    /// the record stays schema 1 or 2.
+    public var keyStore: KeyStoreRecord?
 
     public init(
         dataLayout: Int, releaseID: String, buildFingerprint: String, buildIncremental: String,
         systemDiskSHA256: String, createdWith: String, lastBooted: String,
-        lastCompleted: Completed? = nil, pendingUpdate: Pending? = nil, isUnsignedProof: Bool = false
+        lastCompleted: Completed? = nil, pendingUpdate: Pending? = nil, isUnsignedProof: Bool = false,
+        keyStore: KeyStoreRecord? = nil
     ) {
         self.dataLayout = dataLayout
         self.releaseID = releaseID
@@ -204,6 +286,7 @@ public struct InstanceState: Equatable, Sendable {
         self.lastCompleted = lastCompleted
         self.pendingUpdate = pendingUpdate
         self.isUnsignedProof = isUnsignedProof
+        self.keyStore = keyStore
     }
 
     public var buildNumber: Int { Int(buildIncremental) ?? 0 }
@@ -237,15 +320,20 @@ extension InstanceState: Codable {
         case lastCompleted = "last_completed"
         case pendingUpdate = "pending_update"
         case unsignedProof = "unsigned_proof"
+        case keyStore = "key_store"
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         // Schema 1 is every signed release's record; schema 2 is a proof's, and
-        // says `unsigned_proof` true.
+        // says `unsigned_proof` true; schema 3 is a locked disk's, with its
+        // `key_store`, and a schema without the key store never has one.
         let schema = try values.decode(Int.self, forKey: .schema)
-        let proof = schema == 2 ? try values.decodeIfPresent(Bool.self, forKey: .unsignedProof) : nil
-        guard schema == 1 || proof == true else {
+        let proof = schema >= 2 ? try values.decodeIfPresent(Bool.self, forKey: .unsignedProof) : nil
+        let keyStore = try values.decodeIfPresent(KeyStoreRecord.self, forKey: .keyStore)
+        guard schema == 1 && keyStore == nil || schema == 2 && proof == true && keyStore == nil
+            || schema == 3 && keyStore != nil
+        else {
             throw InstanceError.state("This virtual machine's instance.json is of a schema \(AppName.display) does not know.")
         }
         let build = try values.decode(String.self, forKey: .buildIncremental)
@@ -262,14 +350,14 @@ extension InstanceState: Codable {
             lastBooted: try values.decode(String.self, forKey: .lastBooted),
             lastCompleted: try values.decodeIfPresent(Completed.self, forKey: .lastCompleted),
             pendingUpdate: try values.decodeIfPresent(Pending.self, forKey: .pendingUpdate),
-            isUnsignedProof: proof == true
+            isUnsignedProof: proof == true, keyStore: keyStore
         )
     }
 
     /// The two optional fields are written as `null`, as the schema has them.
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(isUnsignedProof ? 2 : 1, forKey: .schema)
+        try values.encode(keyStore != nil ? 3 : isUnsignedProof ? 2 : 1, forKey: .schema)
         try values.encode(dataLayout, forKey: .dataLayout)
         try values.encode(releaseID, forKey: .releaseID)
         try values.encode(buildFingerprint, forKey: .buildFingerprint)
@@ -280,6 +368,7 @@ extension InstanceState: Codable {
         if let lastCompleted { try values.encode(lastCompleted, forKey: .lastCompleted) } else { try values.encodeNil(forKey: .lastCompleted) }
         if let pendingUpdate { try values.encode(pendingUpdate, forKey: .pendingUpdate) } else { try values.encodeNil(forKey: .pendingUpdate) }
         if isUnsignedProof { try values.encode(true, forKey: .unsignedProof) }
+        if let keyStore { try values.encode(keyStore, forKey: .keyStore) }
     }
 }
 
@@ -320,6 +409,10 @@ public struct InstanceDecision: Equatable, Sendable {
 }
 
 public enum InstanceRules {
+    /// What a start refuses with when data is there and no record says which
+    /// system wrote it, and when it appears while a create applies.
+    public static let dataWithoutRecordReason = "The virtual machine's data has no record of which system wrote it."
+
     /// What to do before starting `release` on an instance. `dataExists`
     /// says whether the instance holds data (the vectors' `data`: its data
     /// folder, or the data disk of an instance of data layout 1). Pure: it
@@ -338,7 +431,7 @@ public enum InstanceRules {
         }
         guard let state else {
             if dataExists {
-                return InstanceDecision(.refuseConflict, "The virtual machine's data has no record of which system wrote it.")
+                return InstanceDecision(.refuseConflict, dataWithoutRecordReason)
             }
             return InstanceDecision(.create, "A new guest.")
         }
@@ -472,11 +565,24 @@ public struct InstanceFiles: Sendable {
     /// installation gets values of its own. The temporary name a write of it
     /// uses starts with the same text.
     public static let identityFile = "identity.json"
+    /// The installation's Bluetooth address and salt, in a file of their own
+    /// beside the identity file, which earlier versions read and never find
+    /// changed for them. Its name starts with the identity file's, so every
+    /// deletion of the identity by that prefix (an erase, a new data folder)
+    /// deletes it, and so does a write of it that was cut short.
+    public static let bluetoothFile = "identity.json.bluetooth"
 
     public var directory: URL
+    /// The file calls Set Up's guard and removal make, which a test replaces.
+    var io: SnapshotFileOperations = .live
 
     public init(directory: URL) {
         self.directory = directory
+    }
+
+    init(directory: URL, io: SnapshotFileOperations) {
+        self.directory = directory
+        self.io = io
     }
 
     public var state: URL { directory.appendingPathComponent(Self.stateFile) }
@@ -488,6 +594,7 @@ public struct InstanceFiles: Sendable {
     /// Whether the guest's first Android boot has not been seen to complete.
     public var firstBootPending: Bool { FileManager.default.fileExists(atPath: firstBoot.path) }
     public var identity: URL { directory.appendingPathComponent(Self.identityFile) }
+    public var bluetooth: URL { directory.appendingPathComponent(Self.bluetoothFile) }
     /// The user's snapshots of the data (`SnapshotStore`), which an erase
     /// deletes with the rest.
     public var snapshots: URL { directory.appendingPathComponent(SnapshotStore.directoryName, isDirectory: true) }
@@ -550,10 +657,28 @@ public struct InstanceFiles: Sendable {
         FileManager.default.fileExists(atPath: directory.appendingPathComponent(pending.snapshot).path)
     }
 
-    public func readState() throws -> InstanceState? {
-        guard FileManager.default.fileExists(atPath: state.path) else { return nil }
+    /// The record's bytes; nil only when the record is not there. Any other
+    /// failure to read it is thrown.
+    func readStateData() throws -> Data? {
         do {
-            return try JSONDecoder().decode(InstanceState.self, from: Data(contentsOf: state))
+            let data = try io.read(state, Self.stateLimit + 1)
+            guard data.count <= Self.stateLimit else { throw POSIXError(.EFBIG) }
+            return data
+        } catch where Self.isNoSuchFile(error) {
+            return nil
+        }
+    }
+
+    /// A record is a few hundred bytes of JSON; one larger than this is not one.
+    static let stateLimit = 1 << 20
+
+    /// The record, or nil when there is none. Only a record that is not there
+    /// is absent: a lookup or a read that fails is thrown, so that no caller
+    /// takes a transient failure for a missing record.
+    public func readState() throws -> InstanceState? {
+        do {
+            guard let data = try readStateData() else { return nil }
+            return try JSONDecoder().decode(InstanceState.self, from: data)
         } catch let error as InstanceError {
             throw error
         } catch {
@@ -561,12 +686,31 @@ public struct InstanceFiles: Sendable {
         }
     }
 
-    /// Replaces `instance.json` atomically.
+    /// Replaces `instance.json` atomically and durably: a temporary
+    /// file, its flush, the rename, and a flush of the directory, so a record
+    /// that names a key store is on the volume before anything depends on it.
     public func write(_ value: InstanceState) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try io.createDirectory(directory)
+        let data = try Self.encoded(value)
+        // Named as the key store's recovery expects of an interrupted write: `<file>.tmp-<16 hex digits>`.
+        let temporary = directory.appendingPathComponent(
+            Self.stateFile + KeyStoreName.temporaryInfix + KeyStoreHex.encode(KeyStoreEntropy.system.bytes(8)))
+        do {
+            try io.write(data, temporary)
+            try io.flush(temporary)
+            try io.rename(temporary, state)
+        } catch {
+            try? io.remove(temporary)
+            throw error
+        }
+        try io.flush(directory)
+    }
+
+    /// The bytes of a record, as every writer of one makes them.
+    static func encoded(_ value: InstanceState) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(value).write(to: state, options: .atomic)
+        return try encoder.encode(value)
     }
 
     /// The decision's inputs as the files have them.
@@ -667,25 +811,79 @@ public struct InstanceFiles: Sendable {
     }
 
     /// Deletes both folders, the record, the installation's identity, the
-    /// copies an update left, the user's snapshots and the text message
-    /// notice, and what an instance of data layout 1 kept (its data disk and
-    /// the disk's snapshots), trying each of them; the first failure is thrown
-    /// once the rest are done.
-    public func removeAll() throws {
-        let manager = FileManager.default
-        var doomed = [state, dataFolder, metadataFolder, legacyDataDisk]
-        for entry in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
-        where Self.isUpdateCopy(entry) || entry.hasPrefix(Self.identityFile) {
+    /// copies an update left, the key store's index and files, the user's
+    /// snapshots, and what an instance of data layout 1 kept (its data disk
+    /// and the disk's snapshots), trying each of them; the first failure is
+    /// thrown once the rest are done. This is the erase: the only path that
+    /// removes what Set Up's guard protects. A name the guard refuses in any
+    /// letter case is removed as the folder lists it, and only absence is no
+    /// failure: a listing that fails is one.
+    ///
+    /// A key store's erase keeps its own journal (`keepingKeyStoreJournal`):
+    /// it records what is left to do and is the last thing the erase deletes.
+    /// The journal is the entry its own path reaches; any other spelling of its
+    /// name is a file of its own, which a guarded folder would still hold.
+    public func removeAll(keepingKeyStoreJournal: Bool = false) throws {
+        let entries = try listedEntries()
+        let journal = keepingKeyStoreJournal ? try keyStoreJournalEntry(among: entries) : nil
+        var doomed: [URL] = []
+        for entry in entries where Self.isEraseTarget(entry) && entry != journal {
             doomed.append(directory.appendingPathComponent(entry))
         }
-        doomed.append(snapshots)
         // The record of the walk the guest owes (`PartialSweepLedger`) is the
         // data's: a guest made after this one starts with a record of its own.
         doomed.append(PartialSweepLedger.url(in: directory))
         doomed.append(firstBoot)
+        try removeAbsentOrFail(doomed)
+    }
+
+    /// The listed entry that the journal's own path reaches: the name itself, or
+    /// on a volume that does not tell letter cases apart, the one spelling the
+    /// listing shows for a path that is there. nil when the path reaches none.
+    private func keyStoreJournalEntry(among entries: [String]) throws -> String? {
+        let spellings = entries.filter(Self.isKeyStoreJournal)
+        if spellings.contains(KeyStoreName.journalFile) { return KeyStoreName.journalFile }
+        guard let spelling = spellings.first else { return nil }
+        do {
+            _ = try io.inspect(directory.appendingPathComponent(KeyStoreName.journalFile))
+            return spelling
+        } catch where Self.isNoSuchFile(error) {
+            return nil
+        }
+    }
+
+    /// The first release's disk and its partial copy, as the folder lists
+    /// them. Only the confirmed Erase removes them (`removeAll` does not).
+    func removeLegacyImages() throws {
+        try removeAbsentOrFail(try listedEntries().filter(Self.isLegacyImage).map { directory.appendingPathComponent($0) })
+    }
+
+    /// The folder's entries; a folder that is not there has none, and any other
+    /// failure is thrown.
+    private func listedEntries() throws -> [String] {
+        do {
+            return try io.list(directory)
+        } catch where Self.isNoSuchFile(error) {
+            return []
+        }
+    }
+
+    /// What the erase deletes of what the folder lists.
+    private static func isEraseTarget(_ entry: String) -> Bool {
+        let lowered = entry.lowercased()
+        return [dataFolder, metadataFolder, legacyDataDisk, stateFile, SnapshotStore.directoryName.lowercased()]
+            .contains(lowered)
+            || isUpdateCopy(entry) || entry.hasPrefix(identityFile) || isKeyStoreFile(entry)
+    }
+
+    /// Removes each of `urls`, all of them whatever fails; a name that is not
+    /// there is no failure, and the first other one is thrown at the end. What
+    /// is there is judged without following a link: a link that points nowhere
+    /// is there, and goes.
+    private func removeAbsentOrFail(_ urls: [URL]) throws {
         var failure: Error?
-        for url in doomed where manager.fileExists(atPath: url.path) {
-            do { try manager.removeItem(at: url) } catch { failure = failure ?? error }
+        for url in urls {
+            do { try io.remove(url) } catch where Self.isNoSuchFile(error) {} catch { failure = failure ?? error }
         }
         if let failure { throw failure }
     }
@@ -714,7 +912,7 @@ public struct InstanceFiles: Sendable {
                 dataLayout: pending.from.dataLayout, releaseID: pending.from.releaseID,
                 buildFingerprint: pending.from.buildFingerprint, buildIncremental: pending.from.buildIncremental,
                 systemDiskSHA256: pending.from.systemDiskSHA256, createdWith: current.createdWith,
-                lastBooted: pending.from.lastBooted
+                lastBooted: pending.from.lastBooted, keyStore: pending.from.keyStore
             )
             restored.lastCompleted = current.lastCompleted
             try write(restored)
@@ -726,17 +924,23 @@ public struct InstanceFiles: Sendable {
         }
         if action == .create {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            // The runtime makes both folders at the next start; what is there
-            // belongs to no installation, an earlier layout's data disk
-            // included.
-            try? manager.removeItem(at: dataFolder)
-            try? manager.removeItem(at: metadataFolder)
-            try? removeDataDisk()
+            // The decision to create said no data was here; data that has
+            // appeared since is never removed (`requireNoDisk`). The runtime
+            // makes both folders at the next start: a metadata folder left
+            // without its data, and the update copies of an earlier layout's
+            // data disk, belong to no installation.
+            try requireNoDisk()
+            try removeForNewGuest(dataFolder)
+            try removeForNewGuest(legacyDataDisk)
+            try removeForNewGuest(metadataFolder)
+            for entry in (try? io.list(directory)) ?? [] where entry.hasPrefix(Self.legacyDiskSnapshotPrefix) {
+                try removeForNewGuest(directory.appendingPathComponent(entry))
+            }
             // A data folder made at the next start is a new installation,
             // whatever identity an earlier one left beside it.
-            for entry in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
+            for entry in (try? io.list(directory)) ?? []
             where entry.hasPrefix(Self.identityFile) {
-                try? manager.removeItem(at: directory.appendingPathComponent(entry))
+                try removeForNewGuest(directory.appendingPathComponent(entry))
             }
             // A data folder that is made at the next start holds nothing.
             if !manager.fileExists(atPath: dataFolder.path) { try PartialSweepLedger.markSettled(in: directory) }
@@ -773,15 +977,17 @@ public struct InstanceFiles: Sendable {
             from: InstanceState.Origin(
                 releaseID: current.releaseID, buildFingerprint: current.buildFingerprint,
                 buildIncremental: current.buildIncremental, systemDiskSHA256: current.systemDiskSHA256,
-                dataLayout: current.dataLayout, lastBooted: current.lastBooted
+                dataLayout: current.dataLayout, lastBooted: current.lastBooted, keyStore: current.keyStore
             )
         )
-        var updated = InstanceState(
-            dataLayout: current.dataLayout, releaseID: release.releaseID, buildFingerprint: release.buildFingerprint,
-            buildIncremental: String(release.buildNumber), systemDiskSHA256: release.systemDiskSHA256,
-            createdWith: current.createdWith, lastBooted: when, lastCompleted: current.lastCompleted,
-            pendingUpdate: pending
-        )
+        // The lock is the data's, not the release's: it goes on across the update.
+        var updated = current
+        updated.releaseID = release.releaseID
+        updated.buildFingerprint = release.buildFingerprint
+        updated.buildIncremental = String(release.buildNumber)
+        updated.systemDiskSHA256 = release.systemDiskSHA256
+        updated.lastBooted = when
+        updated.pendingUpdate = pending
         try write(updated)
         if action == .migrate {
             try removeDataDisk()
@@ -789,6 +995,27 @@ public struct InstanceFiles: Sendable {
             try write(updated)
         }
         return updated
+    }
+
+    /// The copy of the data from before an update, when the call that ended the
+    /// update failed after its record was visible: the directory flush that
+    /// makes the record durable threw, so the record has no pending update,
+    /// nothing names the copy any more, and it is still there under the name of
+    /// the release the record is at. It goes once the record is durable, that
+    /// is, once the directory flushes: until then it is what a lost record
+    /// would be restored from.
+    private func removeFinishedUpdateCopy(of record: InstanceState) throws {
+        guard record.pendingUpdate == nil else { return }
+        let copies = [
+            dataSnapshot(for: record.releaseID), metadataSnapshot(for: record.releaseID),
+            directory.appendingPathComponent(Self.legacyDiskSnapshotPrefix + record.releaseID),
+        ]
+        // A name that is there without being followed: a link to nothing is there.
+        guard copies.contains(where: { (try? FileManager.default.attributesOfItem(atPath: $0.path)) != nil }) else {
+            return
+        }
+        try io.flush(directory)
+        removeSnapshot(Self.snapshotPrefix + record.releaseID)
     }
 
     /// Records that a start of `release` reached `sys.boot_completed`. Call it
@@ -802,29 +1029,51 @@ public struct InstanceFiles: Sendable {
         guard var current = try readState(), current.releaseID == release.releaseID else {
             throw InstanceError.state("The virtual machine was not started with this system.")
         }
+        try removeFinishedUpdateCopy(of: current)
         // Android booted: this was the guest's first boot, or it no longer is.
         try? FileManager.default.removeItem(at: firstBoot)
-        guard let snapshot = current.pendingUpdate?.snapshot else { return current }
-        current.pendingUpdate = nil
+        // A start of a locked disk reaches here only with the host's keys: the
+        // lock is no longer a first try.
+        var changed = false
+        if current.keyStore?.phase == .committed {
+            current.keyStore?.phase = .started
+            changed = true
+        }
+        let snapshot = current.pendingUpdate?.snapshot
+        if snapshot != nil {
+            current.pendingUpdate = nil
+            changed = true
+        }
+        guard changed else { return current }
         try write(current)
-        removeSnapshot(snapshot)
+        if let snapshot { removeSnapshot(snapshot) }
         return current
     }
 
     /// Records that `release` reached `sys.boot_completed` and the guest shut
     /// down cleanly (`lastCompleted`). A pending update that `booted` did not
     /// end is over: its snapshot is deleted.
+    ///
+    /// `swept` is what the run learnt of the guest's walk for the disk's key
+    /// store; it is kept only when it names this disk's store and
+    /// generation, and a record without a key store keeps none.
     @discardableResult
-    public func complete(release: ReleaseIdentity, now: Date = Date()) throws -> InstanceState {
+    public func complete(
+        release: ReleaseIdentity, now: Date = Date(), swept: InstanceState.KeyStoreRecord.Swept? = nil
+    ) throws -> InstanceState {
         guard var current = try readState(), current.releaseID == release.releaseID else {
             throw InstanceError.state("The virtual machine was not started with this system.")
         }
+        try removeFinishedUpdateCopy(of: current)
         try? FileManager.default.removeItem(at: firstBoot)
         let snapshot = current.pendingUpdate?.snapshot
         current.lastCompleted = InstanceState.Completed(
             releaseID: release.releaseID, buildIncremental: String(release.buildNumber), at: Self.timestamp(now)
         )
         current.pendingUpdate = nil
+        if let swept, let lock = current.keyStore, swept.store == lock.store, swept.generation == lock.generation {
+            current.keyStore?.milestones.swept = swept
+        }
         try write(current)
         if let snapshot { removeSnapshot(snapshot) }
         return current

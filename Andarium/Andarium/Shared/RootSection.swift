@@ -69,33 +69,77 @@ struct RootWarningAlert: ViewModifier {
     }
 }
 
+/// The alert that asks before a safe start: what the start changes and for how long.
+struct RootSafeStartAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.alert(
+            RootWords.safeStartTitle,
+            isPresented: Binding(
+                get: { model.rootSafeStartAlertShowing },
+                set: { if !$0 { model.cancelSafeStart() } }
+            )
+        ) {
+            Button("Start") { model.startSafely() }
+                .accessibilityIdentifier("home-root-safe-start-confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(RootWords.safeStartMessage.keepingTogether)
+        }
+    }
+}
+
 extension View {
+    func rootSafeStartAlert() -> some View { modifier(RootSafeStartAlert()) }
     func rootWarningAlert() -> some View { modifier(RootWarningAlert()) }
 }
 
 /// What Home owes the person after a start with root that did not finish
-/// (`RootFallbackRule`): paused with its ways out (with KernelSU also a start
-/// in its safe mode and one without root), turned off, or a start the person
-/// stopped. Only where the release carries root.
+/// (`RootFallbackRule`): paused with its ways out (a start in safe mode where
+/// the release has one), turned off, or a start the person stopped. Only where
+/// the release carries root; the words follow its root (`AppModel.rootKind`).
 struct RootNoticeCard: View {
     @Environment(AppModel.self) private var model
+
+    /// "Start in safe mode", which asks first under Magisk (`RootSafeStartAlert`).
+    private var safeStart: NoticeAction {
+        NoticeAction(
+            label: RootWords.safeStart, identifier: "root-notice-safe-start",
+            disabled: model.jitCoordinator.startWaitsForStikDebug, perform: { model.askSafeStart() })
+    }
 
     var body: some View {
         if model.rootAvailable, let attention = model.rootAttention {
             switch attention {
             case .failedStart:
-                NoticeCard(
-                    symbol: "exclamationmark.triangle.fill", color: .orange,
-                    title: RootWords.pausedTitle, text: RootWords.pausedText(model.rootKind),
-                    action: NoticeAction(
-                        label: RootWords.tryAgain, identifier: "root-notice-try-again",
-                        perform: { withAnimation { model.tryRootAgain() } }),
-                    secondAction: NoticeAction(
-                        label: RootWords.turnOff, identifier: "root-notice-turn-off",
-                        perform: { withAnimation { model.setRoot(false) } }),
-                    moreActions: model.rootKind == .kernelSU ? kernelSUWaysOut : []
-                )
-                .accessibilityIdentifier("home-root-notice")
+                let tryAgain = NoticeAction(
+                    label: RootWords.tryAgain, identifier: "root-notice-try-again",
+                    disabled: model.jitCoordinator.startWaitsForStikDebug,
+                    perform: { withAnimation { model.tryRootAgain() } })
+                let turnOff = NoticeAction(
+                    label: RootWords.turnOff, identifier: "root-notice-turn-off",
+                    perform: { withAnimation { model.setRoot(false) } })
+                // KernelSU's pause also offers one start without root.
+                let without = model.rootKind == .kernelSU ? [NoticeAction(
+                    label: RootWords.startWithoutRoot, identifier: "root-notice-start-without",
+                    disabled: model.jitCoordinator.startWaitsForStikDebug,
+                    perform: { model.start(.normal, withoutRoot: true) })] : []
+                if model.rootSafeStartOffered {
+                    NoticeCard(
+                        symbol: "exclamationmark.triangle.fill", color: .orange,
+                        title: RootWords.pausedTitle, text: RootWords.pausedText(model.rootKind, safe: true),
+                        action: safeStart, secondAction: tryAgain, thirdAction: turnOff, moreActions: without
+                    )
+                    .accessibilityIdentifier("home-root-notice")
+                } else {
+                    NoticeCard(
+                        symbol: "exclamationmark.triangle.fill", color: .orange,
+                        title: RootWords.pausedTitle, text: RootWords.pausedText(model.rootKind),
+                        action: tryAgain, secondAction: turnOff, moreActions: without
+                    )
+                    .accessibilityIdentifier("home-root-notice")
+                }
             case .turnedOffAfterFailure:
                 NoticeCard(
                     symbol: "key.fill", color: .orange,
@@ -104,29 +148,28 @@ struct RootNoticeCard: View {
                 )
                 .accessibilityIdentifier("home-root-notice")
             case .stoppedStart:
-                NoticeCard(
-                    symbol: "stop.circle.fill", color: .orange,
-                    title: RootWords.stoppedTitle, text: RootWords.stoppedText,
-                    action: NoticeAction(
-                        label: RootWords.startWithoutRoot, identifier: "root-notice-start-without",
-                        perform: { model.start(.normal, withoutRoot: true) }),
-                    onClose: { withAnimation { model.dismissRootNotice() } }
-                )
-                .accessibilityIdentifier("home-root-notice")
+                let without = NoticeAction(
+                    label: RootWords.startWithoutRoot, identifier: "root-notice-start-without",
+                    disabled: model.jitCoordinator.startWaitsForStikDebug,
+                    perform: { model.start(.normal, withoutRoot: true) })
+                if model.rootSafeStartOffered {
+                    NoticeCard(
+                        symbol: "stop.circle.fill", color: .orange,
+                        title: RootWords.stoppedTitle, text: RootWords.stoppedText(model.rootKind, safe: true),
+                        action: safeStart, secondAction: without,
+                        onClose: { withAnimation { model.dismissRootNotice() } }
+                    )
+                    .accessibilityIdentifier("home-root-notice")
+                } else {
+                    NoticeCard(
+                        symbol: "stop.circle.fill", color: .orange,
+                        title: RootWords.stoppedTitle, text: RootWords.stoppedText,
+                        action: without,
+                        onClose: { withAnimation { model.dismissRootNotice() } }
+                    )
+                    .accessibilityIdentifier("home-root-notice")
+                }
             }
         }
-    }
-
-    /// KernelSU's further ways out of a pause: one start in its safe mode, to
-    /// remove a module in the manager, and one start without root.
-    private var kernelSUWaysOut: [NoticeAction] {
-        [
-            NoticeAction(
-                label: RootWords.startInSafeMode, identifier: "root-notice-safe-mode",
-                perform: { model.startRootSafeMode() }),
-            NoticeAction(
-                label: RootWords.startWithoutRoot, identifier: "root-notice-start-without",
-                perform: { model.start(.normal, withoutRoot: true) }),
-        ]
     }
 }

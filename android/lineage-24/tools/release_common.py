@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path, PurePosixPath
 
 _ARTIFACTS = str(Path(__file__).resolve().parents[3] / "kernel/common/artifacts")
@@ -39,6 +40,46 @@ require_integer = _CHECKS.require_integer
 require_hex = _CHECKS.require_hex
 safe_relative = _CHECKS.safe_relative
 parse_env = _CHECKS.parse_env
+
+SPEECH_PROPERTY = "ro.kernarium.speech"
+SPEECH_PROPERTIES_ENTRY = "SYSTEM_EXT/etc/build.prop"
+SPEECH_RECOVERY_PROPERTIES_ENTRY = "RECOVERY/RAMDISK/prop.default"
+SPEECH_RELAY_ENTRY = "SYSTEM_EXT/bin/kernarium_speech_relay"
+SPEECH_INIT_ENTRY = "SYSTEM_EXT/etc/init/kernarium_speech.rc"
+
+
+def speech_version(archive: zipfile.ZipFile) -> int | None:
+    """The optional host profile, as declared by the packaged property and files."""
+    values = []
+    recovery_values = []
+    installed = set()
+    for info in archive.infolist():
+        name = info.filename
+        if name in (SPEECH_RELAY_ENTRY, SPEECH_INIT_ENTRY) and not info.is_dir():
+            installed.add(name)
+        if (info.is_dir() or PurePosixPath(name).name not in {"build.prop", "default.prop", "prop.default"}):
+            continue
+        if info.file_size > 1 << 20:
+            fail(f"property file is unexpectedly large: {name}")
+        for line in archive.read(info).decode("utf-8", errors="strict").splitlines():
+            key, equals, value = line.partition("=")
+            if equals and key.strip() == SPEECH_PROPERTY:
+                # The recovery ramdisk combines the partition properties for recovery boot.
+                if name == SPEECH_RECOVERY_PROPERTIES_ENTRY:
+                    recovery_values.append(value.strip())
+                else:
+                    values.append((name, value.strip()))
+    if not values and not recovery_values and not installed:
+        return None
+    if values != [(SPEECH_PROPERTIES_ENTRY, "1")]:
+        fail(f"the speech relay profile must set exactly {SPEECH_PROPERTY}=1 in {SPEECH_PROPERTIES_ENTRY}")
+    if recovery_values not in ([], ["1"]):
+        fail(f"{SPEECH_RECOVERY_PROPERTIES_ENTRY} may only contain a single copy of {SPEECH_PROPERTY}=1")
+    missing = {SPEECH_RELAY_ENTRY, SPEECH_INIT_ENTRY} - installed
+    if missing:
+        fail(f"the speech relay profile is missing {', '.join(sorted(missing))}")
+    return 1
+
 
 # Schema 7 records the object IDs of the release's input paths (outer.input_trees,
 # android/lineage-24/support/release/input-paths.tsv). Schema 8 may also carry the
@@ -176,8 +217,49 @@ ANDROID_KEYS = {
 }
 # Releases published after the ABI list was added carry it; earlier ones do not,
 # and still validate. The host shows it as the architectures the image enables.
-ANDROID_OPTIONAL_KEYS = {"abi_list"}
+# `display_edges` is the version of the display edges protocol the image's helper
+# speaks (ro.kernarium.display_edges); an image without the helper records none,
+# and the host then keeps the safe area.
+# `media_bridge` is the version of the media bridge protocol the image's reader tool
+# speaks (ro.kernarium.media_bridge); an image without the tool records none, and the
+# host then does not offer Android's media on the Lock Screen.
+# The same holds for the boot options: the names of what a start of the image can
+# take beyond the ordinary one, which the publisher derives from the image. The
+# host offers an option only where the release names it.
+# Speech records the major version advertised by the image's speech relay.
+ANDROID_OPTIONAL_KEYS = {"abi_list", "display_edges", "media_bridge", "speech", "boot_options"}
+DISPLAY_EDGES_VERSIONS = range(1, 10)
+MEDIA_BRIDGE_VERSIONS = range(1, 10)
+SPEECH_VERSIONS = range(1, 10)
 ABI_NAME_RE = re.compile(r"[a-z0-9_]+(?:-[a-z0-9_]+)*")
+# The boot options a release may name, each with the target-files entry that makes
+# the image take it: "safe_mode" is the init file that turns the host's safe-mode
+# argument into Android's own safe mode (overlay/tools/kernarium_safe_mode.rc), and
+# "bluetooth" is the Bluetooth HAL, which init starts when the host passes
+# androidboot.kernarium.bluetooth=1 (overlay/bluetooth). "edges" is code of the
+# framework and has no file of its own: the product marks an image whose overlay
+# manager takes the shape of the screen the host states at boot
+# (androidboot.kernarium.edges) with the system_ext property below.
+BOOT_OPTION_ENTRIES = {
+    "safe_mode": "SYSTEM_EXT/etc/init/kernarium_safe_mode.rc",
+    "bluetooth": "VENDOR/bin/hw/android.hardware.bluetooth-service.andarium",
+    "clipboard": "SYSTEM_EXT/etc/init/kernarium_clipboard.rc",
+}
+BOOT_OPTION_PROPERTIES = {
+    "edges": "ro.kernarium.display_edges_boot",
+}
+BOOT_OPTIONS = tuple(BOOT_OPTION_ENTRIES) + tuple(BOOT_OPTION_PROPERTIES)
+
+
+def boot_options_of(entries, properties=None) -> list[str]:
+    """The boot options a target-files image takes, from the names of its entries and the properties of its
+    system_ext partition: an option is named only where the file that makes the image take it is there, or the
+    property that marks it is 1."""
+    names = set(entries)
+    properties = properties or {}
+    return [option for option, entry in BOOT_OPTION_ENTRIES.items() if entry in names] + [
+        option for option, name in BOOT_OPTION_PROPERTIES.items() if properties.get(name) == "1"
+    ]
 SOURCE_KEYS = {
     "manifest_repository",
     "manifest_revision",
@@ -355,18 +437,54 @@ def validate_manifest(value: object) -> dict:
     require_string(manifest["published_at_utc"], "publication timestamp")
 
     android = manifest["android"]
-    if isinstance(android, dict) and "abi_list" in android:
-        abi_list = android["abi_list"]
-        if (
-            not isinstance(abi_list, list)
-            or not 1 <= len(abi_list) <= 8
-            or any(
-                not isinstance(abi, str) or ABI_NAME_RE.fullmatch(abi) is None
-                for abi in abi_list
-            )
-            or len(set(abi_list)) != len(abi_list)
-        ):
-            fail("android.abi_list is not a list of distinct ABI names")
+    if isinstance(android, dict):
+        if "abi_list" in android:
+            abi_list = android["abi_list"]
+            if (
+                not isinstance(abi_list, list)
+                or not 1 <= len(abi_list) <= 8
+                or any(
+                    not isinstance(abi, str) or ABI_NAME_RE.fullmatch(abi) is None
+                    for abi in abi_list
+                )
+                or len(set(abi_list)) != len(abi_list)
+            ):
+                fail("android.abi_list is not a list of distinct ABI names")
+        if "display_edges" in android:
+            version = android["display_edges"]
+            if (
+                isinstance(version, bool)
+                or not isinstance(version, int)
+                or version not in DISPLAY_EDGES_VERSIONS
+            ):
+                fail("android.display_edges is not an integer from 1 to 9")
+        if "media_bridge" in android:
+            version = android["media_bridge"]
+            if (
+                isinstance(version, bool)
+                or not isinstance(version, int)
+                or version not in MEDIA_BRIDGE_VERSIONS
+            ):
+                fail("android.media_bridge is not an integer from 1 to 9")
+        if "speech" in android:
+            version = android["speech"]
+            if isinstance(version, bool) or not isinstance(version, int) or version not in SPEECH_VERSIONS:
+                fail("android.speech is not an integer from 1 to 9")
+        if "boot_options" in android:
+            boot_options = android["boot_options"]
+            if (
+                not isinstance(boot_options, list)
+                or not 1 <= len(boot_options) <= 8
+                or any(
+                    not isinstance(option, str) or option not in BOOT_OPTIONS
+                    for option in boot_options
+                )
+                or len(set(boot_options)) != len(boot_options)
+            ):
+                fail(
+                    "android.boot_options is not a list of distinct known option names "
+                    f"({', '.join(BOOT_OPTIONS)})"
+                )
         android = {
             key: item for key, item in android.items()
             if key not in ANDROID_OPTIONAL_KEYS

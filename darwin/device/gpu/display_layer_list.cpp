@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "display_layer_list.hpp"
 
-#include "display_activity_log.hpp"
 #include "video/video_picture_index.hpp"
 
 #include <algorithm>
@@ -98,9 +97,6 @@ DisplayLayer HostVideoLayers::resolve(
     if (!picture || !picture->image) {
         /* The picture is not known yet, or gone: the layer keeps showing its
          * last one, as a plane keeps scanning out its last buffer. */
-        displayActivityLog().record(
-            "host video layer=%u resource=%u miss", record.id,
-            record.resourceId);
         if (const auto last = last_.find(record.id); last != last_.end()) {
             auto kept = last->second;
             kept.x = layer.x;

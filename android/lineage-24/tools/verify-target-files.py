@@ -6,6 +6,8 @@ from __future__ import annotations
 __import__("sys").dont_write_bytecode = True
 
 import argparse
+import array
+import collections
 import functools
 import hashlib
 import io
@@ -18,6 +20,7 @@ import zipfile
 import zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
+from collections.abc import Callable
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,9 +31,12 @@ import default_wallpaper  # noqa: E402
 from release_common import (  # noqa: E402
     BUILD_VARIANTS,
     OTA_CERTIFICATE_ARCHIVES,
+    SPEECH_INIT_ENTRY,
+    SPEECH_RELAY_ENTRY,
     configured_build_variant,
     ota_certificate_member,
     sha256_path,
+    speech_version,
 )
 
 
@@ -248,34 +254,41 @@ ABI_LIST_PROPERTY_FILES = {
     "ODM/etc/build.prop": "odm",
 }
 # What only the vendor properties describe: the one zygote, which is 64-bit,
-# and the 64-bit compiler ART Service runs.
+# the 64-bit compiler ART Service runs, and that compiler's variant and
+# features (the runtime's JIT reads them too: LSE atomics and the dot product,
+# no half-precision arithmetic; the board names them).
 VENDOR_ABI_PROPERTIES = {
     "ro.zygote": "zygote64",
     "dalvik.vm.dex2oat64.enabled": "true",
+    "dalvik.vm.isa.arm64.variant": "cortex-a53",
+    "dalvik.vm.isa.arm64.features": "lse,dotprod",
 }
 # The second architecture's variants for bionic and dex2oat, which a
 # 64-bit-only product does not have. The build still writes the bionic ones,
 # empty (ro.bionic.2nd_arch=), so only a value names a second architecture.
 SECOND_ARCH_PROPERTY_PREFIXES = ("ro.bionic.2nd_", "dalvik.vm.isa.arm.")
 # The 32-bit runtime a multilib product adds: the second zygote's process, the
-# bootstrap linker that starts 32-bit processes, and ART's images of the arm
-# ISA. The platform installs every zygote init script whatever the product;
-# ro.zygote picks the one init imports, which check_abi_properties requires
-# to be zygote64.
+# bootstrap linker that starts 32-bit processes, BoringSSL's 32-bit self test,
+# and ART's images of the arm ISA. The platform installs every zygote init
+# script whatever the product; ro.zygote picks the one init imports, which
+# check_abi_properties requires to be zygote64.
 THIRTY_TWO_BIT_RUNTIME_ENTRIES = {
     "SYSTEM/bin/app_process32",
     "SYSTEM/bin/bootstrap/linker",
-    "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc",
+    "SYSTEM/bin/boringssl_self_test32",
 }
 THIRTY_TWO_BIT_RUNTIME_DIRECTORIES = ("SYSTEM/framework/arm/",)
 # With 32-bit applications the vendor properties describe both zygotes, the
-# 64-bit compiler ART Service runs for both instruction sets, and the second
-# architecture's variant for bionic and dex2oat: a Cortex-A53, whose ART
-# features (division, single-copy atomic LDRD and STRD, the Armv8 additions)
-# the AArch32 engine implements (darwin/cpu/arm64/aarch32/a32_profile.hpp).
+# 64-bit compiler ART Service runs for both instruction sets and its variant
+# and features, and the second architecture's variant for bionic and dex2oat:
+# a Cortex-A53, whose ART features (division, single-copy atomic LDRD and
+# STRD, the Armv8 additions) the AArch32 engine implements
+# (darwin/cpu/arm64/aarch32/a32_profile.hpp).
 MULTILIB_VENDOR_PROPERTIES = {
     "ro.zygote": "zygote64_32",
     "dalvik.vm.dex2oat64.enabled": "true",
+    "dalvik.vm.isa.arm64.variant": "cortex-a53",
+    "dalvik.vm.isa.arm64.features": "lse,dotprod",
     "ro.bionic.2nd_arch": "arm",
     "ro.bionic.2nd_cpu_variant": "cortex-a53",
     "dalvik.vm.isa.arm.variant": "cortex-a53",
@@ -283,8 +296,7 @@ MULTILIB_VENDOR_PROPERTIES = {
 }
 # The 32-bit runtime the image must then carry: the second zygote's process,
 # the bootstrap linker that starts 32-bit processes, ART's boot image of the
-# arm ISA, the multilib zygote script ro.zygote imports, and the product's own
-# definition of the secondary zygote, which replaces that script's.
+# arm ISA, and the multilib zygote script ro.zygote imports.
 MULTILIB_REQUIRED_ENTRIES = {
     *THIRTY_TWO_BIT_RUNTIME_ENTRIES,
     "SYSTEM/framework/arm/boot.oat",
@@ -293,26 +305,72 @@ MULTILIB_REQUIRED_ENTRIES = {
     *mesa_elf_entries(MULTILIB_MESA_ABI_DIRECTORIES),
     *mesa_hal_entries(MULTILIB_MESA_ABI_DIRECTORIES),
 }
-# The secondary zygote does not start at boot (tools/kernarium_zygote_secondary.rc):
-# the product's definition replaces the multilib script's, disabled, a oneshot
-# that init never starts again, and with no onrestart, which would restart the
-# primary zygote and the system server when the system server stops it. The
-# system server starts and stops it (route p0007), as the system_ext property
-# says, and init.rc does not start it with the primary zygote (route p0045).
-SECONDARY_ZYGOTE_RC = "SYSTEM_EXT/etc/init/init.kernarium_zygote_secondary.rc"
-SECONDARY_ZYGOTE_SERVICE = (
-    "service zygote_secondary /system/bin/app_process32 -Xzygote /system/bin --zygote "
-    "--socket-name=zygote_secondary --enable-lazy-preload"
-)
-SECONDARY_ZYGOTE_OPTIONS = (
-    "override", "class main", "user root", "group root readproc reserved_disk",
-    "socket zygote_secondary stream 660 root system", "socket usap_pool_secondary stream 660 root system",
-    "disabled", "oneshot",
-)
-SECONDARY_ZYGOTE_ON_DEMAND = ("ro.zygote.secondary_on_demand", "true")
+# The secondary zygote does not start at boot (route p0037): the multilib
+# script defines it disabled and starts it on each request of the system
+# server (sys.zygote_secondary.start, route p0007), and init.rc starts it at
+# zygote-start only for zygote32_64, whose secondary zygote is the 64-bit one.
 INIT_RC = "SYSTEM/etc/init/hw/init.rc"
+MULTILIB_ZYGOTE_RC = "SYSTEM/etc/init/hw/init.zygote64_32.rc"
+SECONDARY_ZYGOTE_SERVICE_PREFIX = "service zygote_secondary /system/bin/app_process32 "
+SECONDARY_ZYGOTE_REQUEST_TRIGGER = "on property:sys.zygote_secondary.start=1"
+SECONDARY_ZYGOTE_INIT_RC_TRIGGER = "on zygote-start && property:ro.zygote=zygote32_64"
+# The properties the runtime's compiler and ART Service read. No other property
+# file may give one a different value: the vendor partition's is the contract.
+COMPILER_PROPERTIES = frozenset(
+    key for key in MULTILIB_VENDOR_PROPERTIES if key.startswith("dalvik.vm.isa.")
+)
+# What the packaged code records about the compiler it came from, which the
+# vendor properties must agree with: the boot image's OAT header names the
+# instruction set and the feature set dex2oat compiled for, and one native
+# library built from source shows the target of the native compiler.
+BOOT_OAT_ARM64 = "SYSTEM/framework/arm64/boot.oat"
+BOOT_OAT_ARM = "SYSTEM/framework/arm/boot.oat"
+NATIVE_TARGET_LIBRARY = "SYSTEM/lib64/libhwui.so"
+OAT_MAGIC = b"oat\n"
+# OatHeader::kOatVersion (art/runtime/oat/oat.h) of the art revision that base-manifest.xml pins, which
+# its dex2oat writes after the magic: the r33 and proof boot images carry it. The fields read below
+# are at the offsets of this layout only, so another version is refused; a new art revision changes
+# the version and this constant together.
+OAT_VERSION = b"275\0"
+OAT_VERSION_OFFSET = 4
+# The magic, the version, the checksum, the instruction set and the feature bitmap.
+OAT_HEADER_SIZE = 20
+OAT_INSTRUCTION_SET_ARM64 = 2
+OAT_INSTRUCTION_SET_THUMB2 = 3
+OAT_INSTRUCTION_SET_OFFSET = 12
+# ART's feature bitmaps. The arm64 one is the Cortex-A53 variant's (bit 0, the
+# erratum workaround, and bit 1, CRC32) plus the features the vendor property
+# lists; the arm one is the 32-bit compiler's "default" for its variant.
+OAT_ARM64_VARIANT_FEATURES = 0x3
+OAT_ARM64_FEATURE_BITS = {"lse": 0x4, "fp16": 0x8, "dotprod": 0x10, "sve": 0x20}
+OAT_ARM_DEFAULT_FEATURES = 0x7
+BOOT_OAT_LIMIT = 64 << 20
+NATIVE_LIBRARY_LIMIT = 64 << 20
+PF_EXECUTE = 1
 
 
+# "Start in safe mode": the host passes androidboot.kernarium.safe_mode=1 on the first boot of a run
+# (ro.boot.kernarium.safe_mode in the guest), and one platform init file turns it into ro.sys.safemode, which
+# is Android's own safe-mode switch. It is a system_ext file because ro.sys.safemode is a system-internal property that vendor_init may not set. The file
+# is exactly one action, and nothing else sets the property: an image that set it always would be in safe
+# mode at every boot.
+SAFE_MODE_RC = "SYSTEM_EXT/etc/init/kernarium_safe_mode.rc"
+SAFE_MODE_PROPERTY = "ro.sys.safemode"
+SAFE_MODE_ARGUMENT_PROPERTY = "ro.boot.kernarium.safe_mode"
+SAFE_MODE_LINES = [
+    f"on early-init && property:{SAFE_MODE_ARGUMENT_PROPERTY}=1",
+    f"setprop {SAFE_MODE_PROPERTY} 1",
+]
+
+
+SPEECH_APK = "SYSTEM_EXT/priv-app/KernariumSpeech/KernariumSpeech.apk"
+SPEECH_RELAY = "kernarium_speech_relay"
+SPEECH_RELAY_BINARY = "/" + SPEECH_RELAY_ENTRY.lower()
+SPEECH_SOCKET = "/dev/socket/kernarium_speech"
+SPEECH_SOCKET_TYPE = "kernarium_speech_socket"
+SPEECH_PACKAGE = "android.kernarium.speech"
+# The engine's one activity: the page Android's speech settings open from the engine's metadata.
+SPEECH_PAGE = f"{SPEECH_PACKAGE}.SpeechAboutActivity"
 REQUIRED_ENTRIES = {
     "VENDOR/bin/hw/android.hardware.sensors-service.multihal",
     "VENDOR/etc/sensors/hals.conf",
@@ -328,6 +386,13 @@ REQUIRED_ENTRIES = {
     "VENDOR/bin/hw/android.hardware.thermal-service.andarium",
     "VENDOR/etc/init/android.hardware.thermal-service.andarium.rc",
     "VENDOR/etc/vintf/manifest/android.hardware.thermal-service.andarium.xml",
+    "VENDOR/bin/hw/android.hardware.bluetooth-service.andarium",
+    "VENDOR/etc/init/android.hardware.bluetooth-service.andarium.rc",
+    "VENDOR/etc/vintf/manifest/android.hardware.bluetooth-service.andarium.xml",
+    "VENDOR/etc/permissions/kernarium_bluetooth/android.hardware.bluetooth.xml",
+    "VENDOR/etc/permissions/kernarium_bluetooth/android.hardware.bluetooth_le.xml",
+    "VENDOR/etc/permissions/kernarium_bluetooth/kernarium_bluetooth_settings.xml",
+    "SYSTEM_EXT/etc/init/kernarium_bluetooth.rc",
     "VENDOR/etc/displayconfig/default.xml",
     "VENDOR/bin/kernarium_gamepad",
     "VENDOR/etc/init/kernarium_gamepad.rc",
@@ -345,6 +410,7 @@ REQUIRED_ENTRIES = {
     "IMAGES/system_ext.img",
     "IMAGES/vendor.img",
     "META/init_boot_filesystem_config.txt",
+    "META/system_ext_filesystem_config.txt",
     "META/kernel_configs.txt",
     "META/kernel_version.txt",
     "META/misc_info.txt",
@@ -372,8 +438,11 @@ REQUIRED_ENTRIES = {
     "SYSTEM_EXT/etc/init/kernarium_keyboard_default.rc",
     "SYSTEM_EXT/bin/kernarium_screen_default.sh",
     "SYSTEM_EXT/etc/init/kernarium_screen_default.rc",
+    SAFE_MODE_RC,
     "SYSTEM_EXT/bin/kernarium_apps",
     "SYSTEM_EXT/framework/kernarium_apps.jar",
+    "SYSTEM_EXT/bin/kernarium_media",
+    "SYSTEM_EXT/framework/kernarium_media.jar",
     "VENDOR/usr/keylayout/Vendor_1af4_Product_0002.kl",
     "VENDOR/usr/idc/Vendor_1af4_Product_0003.idc",
     "VENDOR/usr/idc/Vendor_1af4_Product_0004.idc",
@@ -407,7 +476,6 @@ REQUIRED_ENTRIES = {
     f"VENDOR/etc/vintf/manifest/{FINGERPRINT_SERVICE}.xml",
     "VENDOR/etc/permissions/android.hardware.fingerprint.xml",
     "VENDOR/lib64/libc2plugin_store.so",
-    "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
     "VENDOR/etc/permissions/handheld_core_hardware.xml",
     "VENDOR/etc/primary_audio_policy_configuration.xml",
     "VENDOR/etc/r_submix_audio_policy_configuration.xml",
@@ -421,8 +489,16 @@ REQUIRED_ENTRIES = {
     "VENDOR/build.prop",
     # The network setup tool's netlink library (Cuttlefish's).
     "VENDOR/lib64/cuttlefish_net.so",
+    "SYSTEM_EXT/bin/kernarium_stream_relay",
+    "SYSTEM_EXT/etc/init/kernarium_clipboard.rc",
     # The application that draws the launcher applications' icons for kernarium_apps (overlay/app_icons).
     "SYSTEM_EXT/app/KernariumIcons/KernariumIcons.apk",
+    # The display edges helper (overlay/edges) and the allowlist that grants it its one privileged permission.
+    "SYSTEM_EXT/priv-app/KernariumEdges/KernariumEdges.apk",
+    SPEECH_APK,
+    "SYSTEM_EXT/etc/permissions/privapp-permissions-android.kernarium.edges.xml",
+    # The helper's exemption from battery saver, which defers the job that takes a request.
+    "SYSTEM_EXT/etc/sysconfig/power-save-android.kernarium.edges.xml",
     *ABI_LIST_PROPERTY_FILES,
     *MESA_ELF_ENTRIES,
     *MESA_HAL_ENTRIES,
@@ -435,6 +511,10 @@ REQUIRED_ENTRIES = {
     "SYSTEM/etc/init/hw/init.zygote64.rc",
     # The platform's init script, which labels the host's folders (PLATFORM_INIT_RC).
     "SYSTEM/etc/init/hw/init.rc",
+    # The 64-bit code whose compiler the vendor properties describe: the boot
+    # image and one library built from source.
+    "SYSTEM/framework/arm64/boot.oat",
+    "SYSTEM/lib64/libhwui.so",
 }
 REQUIRED_PREOPT_APKS = {
     "SYSTEM/priv-app/BlockedNumberProvider/BlockedNumberProvider.apk",
@@ -515,6 +595,9 @@ DLKM_COMPATIBILITY_ENTRIES = {
 }
 TARGET_PARTITIONS = {"SYSTEM", "SYSTEM_EXT", "PRODUCT", "VENDOR", "ODM"}
 FORBIDDEN_STATIC_ENTRIES = {
+    # The inherited product's unavailable-feature file for Bluetooth would take the
+    # features back that the kernarium_bluetooth directory declares for a host that offers it.
+    "VENDOR/etc/permissions/bluetooth_excluded_hardware.xml",
     "IMAGES/super.img",
     "IMAGES/super_empty.img",
     # /data and /metadata are the host's folders: no image seeds them and no tool
@@ -674,8 +757,8 @@ FORBIDDEN_EXECUTABLE_FILENAMES = {
 }
 FORBIDDEN_APP_DIRECTORIES = {
     # The host stands in for the keyboard, the camera application and the SMS application, and the host's VoiceOver
-    # reads Android's own accessibility tree; the image has no accessibility menu, easter egg, screen reader or
-    # speech engine of its own.
+    # reads Android's own accessibility tree; the image has no accessibility menu, easter egg or screen reader of
+    # its own, and its one speech engine speaks with the host's voices (KernariumSpeech).
     "AccessibilityMenu",
     "Aperture",
     "ApertureLensLauncher",
@@ -823,9 +906,9 @@ def camera_layout_files() -> frozenset[str]:
     """The files of the camera layouts, by their path in the target-files archive."""
     return frozenset(camera_layouts.installed())
 
+# The Bluetooth features are not in this set: they are declared in one directory of their own
+# and nowhere else (BLUETOOTH_FEATURES).
 FORBIDDEN_FEATURE_NAMES = {
-    "android.hardware.bluetooth",
-    "android.hardware.bluetooth_le",
     "android.hardware.context_hub",
     "android.hardware.ethernet",
     "android.hardware.telephony",
@@ -978,7 +1061,15 @@ PROPERTY_CONTEXT_FILES = (
 )
 CIL_DONTAUDIT_RULE = re.compile(rb"^\(dontaudit (\S+) (\S+) \((\w+) \(([^)]*)\)\)\)$", re.MULTILINE)
 CIL_ALLOW_RULE = re.compile(rb"^\(allow (\S+) (\S+) \((\w+) \(([^)]*)\)\)\)$", re.MULTILINE)
+CIL_NEVERALLOW_RULE = re.compile(rb"^\(neverallow (\S+) (\S+) \((\w+) \(([^)]*)\)\)\)$", re.MULTILINE)
 CIL_PERMISSIVE_TYPE = re.compile(rb"^\(typepermissive (\S+)\)$", re.MULTILINE)
+CIL_TYPE_ATTRIBUTE = re.compile(rb"\(typeattribute\s+([^\s()]+)\s*\)")
+# A CIL token: a comment, a string, a parenthesis or a name.
+CIL_TOKEN = re.compile(r';[^\n]*|"[^"\n]*"|[()]|[^\s();"]+')
+# The statements cil_statements returns.
+CIL_ACCESS_RULES = frozenset({"allow", "auditallow", "dontaudit", "allowx", "auditallowx", "dontauditx"})
+CIL_LABEL_RULES = frozenset({"typetransition", "typechange", "typemember", "rangetransition"})
+CIL_STATEMENTS = CIL_ACCESS_RULES | CIL_LABEL_RULES | {"typeattributeset", "typealiasactual", "typepermissive"}
 # The only domain that may be permissive, and only in the diagnostics build: the userdebug
 # root shell. A user build has none.
 PERMISSIVE_DOMAINS = {"user": frozenset(), "userdebug": frozenset({"su"})}
@@ -1233,6 +1324,23 @@ APPS_WRAPPER_REQUIRED = (
     "base=/system_ext",
     f"exec app_process $base/bin {APPS_CLASS}",
 )
+# The media reader of the Lock Screen's Now Playing (overlay/media_bridge) is the same kind of shell tool. It keeps no
+# property and no file and the shell domain reaches the media session service as it is, so it has no policy of its own
+# for the verifier to check; the property that names its protocol version is the publisher's to read.
+MEDIA_COMMAND = "kernarium_media"
+MEDIA_WRAPPER = "SYSTEM_EXT/bin/kernarium_media"
+# The mode of an installed file is the one that the partition's filesystem config gives it, not the one of the file
+# in the target-files tree (the build stages a command as 644 and installs it as 755).
+SYSTEM_EXT_FILESYSTEM_CONFIG = "META/system_ext_filesystem_config.txt"
+MEDIA_FILESYSTEM_PATH = "system_ext/bin/kernarium_media"
+MEDIA_JAR = "SYSTEM_EXT/framework/kernarium_media.jar"
+MEDIA_CLASS = "com.kernarium.media.Main"
+MEDIA_WRAPPER_REQUIRED = (
+    "#!/system/bin/sh",
+    "CLASSPATH=$base/framework/kernarium_media.jar",
+    "base=/system_ext",
+    f"exec app_process $base/bin {MEDIA_CLASS}",
+)
 # The host makes /metadata and /metadata/misc without labels, and the platform's init.rc labels
 # both first thing at early-init, before any other script's early-init action (the boot readahead
 # reads /metadata/prefetch from there): init parses init.rc before every script it imports or finds.
@@ -1371,7 +1479,11 @@ def reject_nonstatic_payload(path: PurePosixPath) -> None:
         fail(f"Cuttlefish fstab is forbidden: {path}")
     if any(part in FORBIDDEN_APP_DIRECTORIES for part in path.parts):
         fail(f"unneeded built-in application payload is forbidden: {path}")
-    if path.name in FORBIDDEN_FEATURE_DECLARATIONS and "permissions" in path.parts:
+    if (
+        path.name in FORBIDDEN_FEATURE_DECLARATIONS
+        and "permissions" in path.parts
+        and canonical not in BLUETOOTH_FEATURE_FILES
+    ):
         fail(f"absent hardware feature declaration is forbidden: {path}")
 
 
@@ -1401,6 +1513,24 @@ def check_apex_payload_filesystem(
             payload = apex.getinfo("apex_payload.img")
             with apex.open(payload) as source:
                 prefix = source.read(APEX_PAYLOAD_MAGIC_SIZE)
+                # SystemConfig reads the permission files of every APEX with the flags that allow features:
+                # the .xml files of a payload stay readable in its bytes (the compress hints), and a declaration
+                # of either Bluetooth feature there would give a host that offers none an adapter.
+                chunk, carry = prefix, b""
+                while chunk:
+                    window = carry + chunk
+                    if BLUETOOTH_FEATURE_DECLARATION.search(window):
+                        fail(f"APEX {info.filename} declares a Bluetooth feature: only {BLUETOOTH_PERMISSION_DIRECTORY} does")
+                    # A window of raw bytes cannot tell a comment from an element (a comment may open in an earlier
+                    # window, or in another file of the payload), so a match inside a comment is refused too: the
+                    # safe side. A file that parses is read by its elements (overrides_bluetooth_settings).
+                    if BLUETOOTH_COMPONENT_OVERRIDE.search(window):
+                        fail(
+                            f"APEX {info.filename} overrides a Settings page that needs Bluetooth: only "
+                            f"{BLUETOOTH_SETTINGS_FILE} does"
+                        )
+                    carry = window[-512:]
+                    chunk = source.read(1 << 20)
     except (KeyError, OSError, zipfile.BadZipFile) as error:
         fail(f"cannot inspect APEX payload {info.filename}: {error}")
     if prefix[EXT4_MAGIC_OFFSET : EXT4_MAGIC_OFFSET + len(EXT4_MAGIC)] == EXT4_MAGIC:
@@ -1925,10 +2055,17 @@ def check_boot_policy(
             ),
             read_small(archive, infos[f"SYSTEM_EXT/bin/{script.service}.sh"]),
         )
+    check_safe_mode(archive, infos)
     check_apps_command(
         read_small(archive, infos[APPS_WRAPPER]),
         read_small(archive, infos[APPS_JAR]),
         set(infos),
+    )
+    check_media_command(
+        read_small(archive, infos[MEDIA_WRAPPER]),
+        read_small(archive, infos[MEDIA_JAR]),
+        set(infos),
+        read_small(archive, infos[SYSTEM_EXT_FILESYSTEM_CONFIG], PLATFORM_POLICY_LIMIT).decode("utf-8", errors="strict"),
     )
     check_icons_app(
         archive,
@@ -2392,11 +2529,12 @@ def resource_string_pool(table: bytes, offset: int) -> list[str]:
     return strings
 
 
-def resource_entries(table: bytes, type_name: str, *, configurations: bool = False):
+def resource_entries(table: bytes, type_name: str, *, configurations: bool = False, identifiers: bool = False):
     """The (name, position, flags) of every entry of one resource type in a compiled resource
     table, in each of its configurations. The position is that of the ResTable_entry, or of the
     compact entry whose key sits where a full entry keeps its size. With `configurations`, a
-    fourth item says whether the entry is in the default configuration (no qualifier set)."""
+    fourth item says whether the entry is in the default configuration (no qualifier set). With
+    `identifiers`, each item is (resource id, position, flags, default) instead."""
     position = struct.unpack_from("<H", table, 2)[0]
     chunk, _, size = struct.unpack_from("<HHI", table, position)
     if chunk != 0x0001:
@@ -2421,21 +2559,27 @@ def resource_entries(table: bytes, type_name: str, *, configurations: bool = Fal
                     # The ResTable_config at +20 starts with its own size; the default one sets nothing after it.
                     config_size = struct.unpack_from("<I", table, inner + 20)[0]
                     default = not any(table[inner + 24:inner + 20 + config_size])
+                    indexes = range(count)
                     if kind & 0x01:  # sparse: (index, offset / 4) pairs of 16 bits
-                        offsets = [4 * pair[1] for pair in struct.iter_unpack("<HH", table[inner + inner_header:inner + inner_header + 4 * count])]
+                        pairs = list(struct.iter_unpack("<HH", table[inner + inner_header:inner + inner_header + 4 * count]))
+                        indexes = [pair[0] for pair in pairs]
+                        offsets = [4 * pair[1] for pair in pairs]
                     elif kind & 0x02:  # 16-bit offsets in units of 4 bytes
                         offsets = [0xFFFFFFFF if value == 0xFFFF else 4 * value
                                    for value in struct.unpack_from(f"<{count}H", table, inner + inner_header)]
                     else:
                         offsets = struct.unpack_from(f"<{count}I", table, inner + inner_header)
-                    for entry_offset in offsets:
+                    for index, entry_offset in zip(indexes, offsets):
                         if entry_offset == 0xFFFFFFFF:
                             continue
                         entry = inner + entries_start + entry_offset
                         key, flags = struct.unpack_from("<HH", table, entry)
                         if not flags & 0x08:  # a full entry: size, flags, then a 32-bit key
                             key = struct.unpack_from("<I", table, entry + 4)[0]
-                        if configurations:
+                        if identifiers:
+                            package = struct.unpack_from("<I", table, position + 8)[0]
+                            yield package << 24 | table[inner + 8] << 16 | index, entry, flags, default
+                        elif configurations:
                             yield keys[key], entry, flags, default
                         else:
                             yield keys[key], entry, flags
@@ -2516,6 +2660,23 @@ def resource_integer_arrays(table: bytes) -> dict[str, list[list[int]]]:
         else:
             arrays.setdefault(name, []).append(items)
     return arrays
+def resource_file(table: bytes, reference: int, type_name: str) -> str | None:
+    """The package member a resource of this type and id names, when its one definition is the default."""
+    found = [(entry, flags, default) for identifier, entry, flags, default
+             in resource_entries(table, type_name, identifiers=True) if identifier == reference]
+    if len(found) != 1 or not found[0][2]:
+        return None
+    entry, flags, _ = found[0]
+    if flags & 0x08:  # compact: the value type is the flags' high byte, the data follows
+        data_type, data = flags >> 8, struct.unpack_from("<I", table, entry + 4)[0]
+    elif flags & 0x01:
+        return None
+    else:
+        size = struct.unpack_from("<H", table, entry)[0]
+        _, _, data_type, data = struct.unpack_from("<HBBI", table, entry + size)
+    if data_type != AXML_STRING_TYPE:
+        return None
+    return resource_string_pool(table, struct.unpack_from("<H", table, 2)[0])[data]
 
 
 def manifest_element_attributes(manifest: bytes, element_name: str) -> dict[str, str | int | bool | None] | None:
@@ -2839,6 +3000,7 @@ HOME_PIN_BYTES = "config_pinnerHomePinBytes"
 # The framework attributes android:targetSdkVersion and android:debuggable, and the types a
 # compiled manifest gives them: a number (TYPE_INT_DEC and TYPE_INT_HEX) and a literal
 # boolean (TYPE_INT_BOOLEAN, all ones for true).
+ATTR_TARGET_SDK_VERSION = 0x01010270
 ATTR_DEBUGGABLE = 0x0101000F
 ATTR_NAME = 0x01010003
 AXML_STRING_POOL = 0x0001
@@ -2952,6 +3114,15 @@ def manifest_requested_permissions(manifest: bytes) -> set[str]:
                             requested.add(f"@resource 0x{data:08x}")
         offset += size
     return requested
+
+
+def manifest_target_sdk(manifest: bytes) -> int | None:
+    """The targetSdkVersion of a compiled manifest, or None when it has none or it is not a number."""
+    value = manifest_attribute(manifest, ATTR_TARGET_SDK_VERSION)
+    if value is None:
+        return None
+    data_type, data = value
+    return data if data_type in AXML_INTEGER_TYPES else None
 
 
 def manifest_debuggable(manifest: bytes) -> bool:
@@ -3121,6 +3292,11 @@ SERVICES_JAR_MARKERS = (
         "the SystemConfig topic that reads the compass feature for a host with a magnetometer",
     ),
     (b"kernarium_compass", "the directory that SystemConfig topic reads"),
+    (
+        b"ro.boot.kernarium.bluetooth",
+        "the SystemConfig topic that reads the Bluetooth features for a host that offers Bluetooth",
+    ),
+    (b"kernarium_bluetooth", "the directory that SystemConfig topic reads"),
     (
         b"kernarium: no reminder for a camera that the hardware toggle blocks",
         "the SensorPrivacyService topic that withholds the reminder of a camera under the hardware toggle",
@@ -3674,6 +3850,31 @@ def init_commands(text: str) -> list[list[str]]:
     return commands
 
 
+def check_safe_mode(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The one init file that sets ro.sys.safemode does so once, for the host's argument, and no other init
+    file sets it (build.prop is checked with every property file)."""
+    payload = read_small(archive, infos[SAFE_MODE_RC]).decode("utf-8", errors="strict")
+    lines = [
+        " ".join(line.split())
+        for line in payload.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if lines != SAFE_MODE_LINES:
+        fail(
+            f"{SAFE_MODE_RC} is not the one action {SAFE_MODE_LINES[0]!r} with the one command "
+            f"{SAFE_MODE_LINES[1]!r}: {lines}"
+        )
+    for name in sorted(infos):
+        if name == SAFE_MODE_RC or infos[name].is_dir() or not name.endswith(".rc"):
+            continue
+        for command in init_commands(read_small(archive, infos[name]).decode("utf-8", errors="replace")):
+            if len(command) >= 2 and command[0] == "setprop" and command[1] == SAFE_MODE_PROPERTY:
+                fail(
+                    f"{name} sets {SAFE_MODE_PROPERTY}: only {SAFE_MODE_RC} does, for the host's one-shot "
+                    "safe-mode argument"
+                )
+
+
 def check_motion_properties_in_init(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The launch alone states what the host feeds and what its screens are: no init script of the image
     sets the properties the sensors' list, the compass feature and the display's cutout follow (build.prop
@@ -3684,10 +3885,10 @@ def check_motion_properties_in_init(archive: zipfile.ZipFile, infos: dict[str, z
             continue
         for command in init_commands(read_small(archive, infos[name]).decode("utf-8", errors="replace")):
             if len(command) >= 2 and command[0] == "setprop" and command[1] in (
-                    MOTION_ORIENTATION_PROPERTY, MOTION_COMPASS_PROPERTY):
+                    MOTION_ORIENTATION_PROPERTY, MOTION_COMPASS_PROPERTY, BLUETOOTH_PROPERTY):
                 fail(
                     f"{name} sets {command[1]}: the launch alone states whether the host feeds the "
-                    "device-orientation sensor and has a magnetometer"
+                    "device-orientation sensor, has a magnetometer and offers Bluetooth"
                 )
             if len(command) >= 2 and command[0] == "setprop" and command[1] == DISPLAY_CUTOUT_PROPERTY:
                 fail(f"{name} sets {command[1]}: the launch alone states the shape of the host's screens")
@@ -3960,7 +4161,349 @@ def check_thermal_hal(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo
     check_default_display_config(archive, infos)
 
 
-# The host's cameras (overlay/camera; route p0030). The camera device gives the guest V4L2
+# Bluetooth (overlay/bluetooth) is offered only to a host that says so at boot
+# (androidboot.kernarium.bluetooth=1, ro.boot.kernarium.bluetooth in the guest): then init starts the
+# Bluetooth HAL, a platform rc sets the stack to Low Energy GATT alone, and SystemConfig (the p0007
+# topic) reads the permission directory below, which holds the two features that make system_server
+# start the Bluetooth service and which nothing else reads. Nothing else may declare either feature
+# or take it away, since either would give a host without Bluetooth an adapter or a host with it
+# none; the HAL's fragment declares IBluetoothHci/default on every boot (an AIDL service that is not
+# declared cannot register) and no other Bluetooth HAL is declared. The launch alone sets the property.
+BLUETOOTH_HAL_NAME = "android.hardware.bluetooth"
+BLUETOOTH_SERVICE = "android.hardware.bluetooth-service.andarium"
+BLUETOOTH_BINARY = f"VENDOR/bin/hw/{BLUETOOTH_SERVICE}"
+BLUETOOTH_FRAGMENT = f"VENDOR/etc/vintf/manifest/{BLUETOOTH_SERVICE}.xml"
+BLUETOOTH_INTERFACE = "android.hardware.bluetooth.IBluetoothHci/default"
+BLUETOOTH_PROPERTY = "ro.boot.kernarium.bluetooth"
+BLUETOOTH_FEATURES = ("android.hardware.bluetooth", "android.hardware.bluetooth_le")
+BLUETOOTH_PERMISSION_DIRECTORY = "VENDOR/etc/permissions/kernarium_bluetooth"
+BLUETOOTH_FEATURE_FILES = {
+    f"{BLUETOOTH_PERMISSION_DIRECTORY}/{feature}.xml": feature for feature in BLUETOOTH_FEATURES
+}
+# The Settings pages that need Bluetooth are disabled in the application's manifest and enabled for a
+# host that offers it by a component override in the same directory (SystemConfig applies it to the
+# packages as they are scanned, so no component state is written and none outlives a boot).
+BLUETOOTH_SETTINGS_FILE = f"{BLUETOOTH_PERMISSION_DIRECTORY}/kernarium_bluetooth_settings.xml"
+BLUETOOTH_SETTINGS_PACKAGE = "com.android.settings"
+BLUETOOTH_SETTINGS_COMPONENTS = frozenset(
+    {
+        "com.android.settings.Settings$ConnectedDeviceDashboardActivity",
+        "com.android.settings.Settings$AdvancedConnectedDeviceActivity",
+        "com.android.settings.Settings$BluetoothDashboardActivity",
+        "com.android.settings.Settings$BluetoothDeviceDetailActivity",
+        "com.android.settings.Settings$PreviouslyConnectedDeviceActivity",
+        "com.android.settings.bluetooth.BluetoothSettings",
+        "com.android.settings.Settings$BluetoothSettingsActivity",
+    }
+)
+# An attribute of an XML start tag; a quoted value may hold a '>'. The patterns below read raw bytes, so
+# they match the attributes of a tag in any order.
+XML_ATTRIBUTE = rb"""\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*')"""
+# A <component> of one of those pages, in the raw bytes of an XML file (a window of an APEX payload, a file that
+# does not parse), spelt in full or, as SystemConfig also reads it, relative to the package (".Settings$X").
+# A file that parses is read by its elements: overrides_bluetooth_settings.
+BLUETOOTH_COMPONENT_OVERRIDE = re.compile(
+    rb"<component(?:" + XML_ATTRIBUTE + rb")*?\s+class\s*=\s*[\"'](?:"
+    + b"|".join(
+        re.escape(spelling.encode())
+        for name in sorted(BLUETOOTH_SETTINGS_COMPONENTS)
+        for spelling in (name, name[len(BLUETOOTH_SETTINGS_PACKAGE) :])
+    )
+    + rb")[\"']"
+)
+BLUETOOTH_STACK_RC = "SYSTEM_EXT/etc/init/kernarium_bluetooth.rc"
+BLUETOOTH_BOOT_TRIGGER = ["on", "boot", "&&", f"property:{BLUETOOTH_PROPERTY}=1"]
+BLUETOOTH_STACK_TRIGGER = ["on", "early-init", "&&", f"property:{BLUETOOTH_PROPERTY}=1"]
+# What the platform rc sets, for a host that offers Bluetooth, and nothing else: GATT on, every other
+# profile of the inherited product off, and no vendor commands on the host's controller.
+BLUETOOTH_PROFILES_OFF = (
+    "a2dp.source", "asha.central", "avrcp.target", "bap.broadcast.assist", "bap.unicast.client",
+    "bas.client", "ccp.server", "csip.set_coordinator", "hap.client", "hfp.ag", "hid.device",
+    "hid.host", "map.server", "mcp.server", "opp", "pan.nap", "pan.panu", "pbap.server",
+    "vcp.controller",
+)
+BLUETOOTH_STACK_PROPERTIES = (
+    {"bluetooth.profile.gatt.enabled": "true"}
+    | {f"bluetooth.profile.{profile}.enabled": "false" for profile in BLUETOOTH_PROFILES_OFF}
+    | {"bluetooth.core.le.vendor_capabilities.enabled": "false", "bluetooth.ble.vnd.included": "false"}
+)
+# The options of the service block, and no others (init's order is free, a repeated one is a second option).
+BLUETOOTH_SERVICE_OPTIONS = (
+    ("class", "hal"),
+    ("disabled",),
+    ("group", "bluetooth"),
+    ("interface", "aidl", BLUETOOTH_INTERFACE),
+    ("user", "bluetooth"),
+)
+# A declaration of either Bluetooth feature, in the raw bytes of an XML file, whatever the order of its attributes.
+BLUETOOTH_FEATURE_DECLARATION = re.compile(
+    rb"<(?:unavailable-)?feature(?:" + XML_ATTRIBUTE + rb")*?\s+name\s*=\s*[\"']android\.hardware\.bluetooth(?:_le)?[\"']"
+)
+BLUETOOTH_MODE = 0o755
+BLUETOOTH_FILE_CONTEXT = re.compile(
+    re.escape(rb"/(vendor|system/vendor)/bin/hw/android\.hardware\.bluetooth-service\.andarium")
+    + rb"\s+u:object_r:hal_bluetooth_default_exec:s0"
+)
+
+
+FILESYSTEM_CONFIG_NAME = re.compile(r"META/(\w+_)?filesystem_config\.txt")
+# A listing shorter than this is a fixture's, not an image's: it says nothing of a file it lacks.
+FILESYSTEM_CONFIG_COMPLETE = 100
+
+
+def filesystem_config(
+    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
+) -> tuple[dict[str, tuple[int, int, int]], int]:
+    """{path: (uid, gid, mode)} over every META/*filesystem_config.txt (the init_boot one is the ramdisk's;
+    the first record of a path wins), and the number of records read."""
+    records: dict[str, tuple[int, int, int]] = {}
+    count = 0
+    for name in sorted(infos):
+        if not FILESYSTEM_CONFIG_NAME.fullmatch(name) or "init_boot" in name or infos[name].is_dir():
+            continue
+        for line in read_small(archive, infos[name], 32 << 20).decode("utf-8", errors="replace").splitlines():
+            words = line.split()
+            if len(words) < 4 or words[0].startswith("#"):
+                continue
+            try:
+                record = (int(words[1]), int(words[2]), int(words[3], 8))
+            except ValueError:
+                continue
+            count += 1
+            records.setdefault(words[0], record)
+    return records, count
+
+
+def overrides_bluetooth_settings(raw: bytes) -> bool:
+    """True when an XML file overrides the enabled state of a Settings page that needs Bluetooth: a
+    <component-override> of the Settings package that has a <component> of one of them. A comment, another
+    component of the package and an override of another package do not count. A file that does not parse is
+    read as raw bytes, since SystemConfig applies what it has read before an error."""
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return BLUETOOTH_COMPONENT_OVERRIDE.search(raw) is not None
+    # SystemConfig expands a class name that starts with a dot against the override's package.
+    return any(
+        (BLUETOOTH_SETTINGS_PACKAGE + name if name.startswith(".") else name) in BLUETOOTH_SETTINGS_COMPONENTS
+        for override in root.iter("component-override")
+        if override.get("package") == BLUETOOTH_SETTINGS_PACKAGE
+        for component in override.iter("component")
+        for name in [component.get("class") or ""]
+    )
+
+
+def check_bluetooth(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    # The HAL: one fragment, and no other Bluetooth HAL in any manifest (the Cuttlefish HAL's APEX
+    # and the audio HAL's module are not installed).
+    for name, info in infos.items():
+        path = PurePosixPath(name)
+        if (
+            info.is_dir()
+            or path.suffix != ".xml"
+            or path.parts[0] not in TARGET_PARTITIONS
+            or path.parts[1:3] != ("etc", "vintf")
+            or not (path.name.startswith("manifest") or "manifest" in path.parts)
+            or name == BLUETOOTH_FRAGMENT
+        ):
+            continue
+        try:
+            root = ET.fromstring(read_small(archive, info))
+        except ET.ParseError as error:
+            fail(f"cannot parse VINTF manifest {name}: {error}")
+        for declared, _, _ in declared_hals(root):
+            if declared is not None and declared.startswith(BLUETOOTH_HAL_NAME):
+                fail(f"{name} declares {declared}: only {BLUETOOTH_FRAGMENT} declares a Bluetooth HAL")
+    try:
+        fragment = ET.fromstring(read_small(archive, infos[BLUETOOTH_FRAGMENT]))
+    except ET.ParseError as error:
+        fail(f"cannot parse {BLUETOOTH_FRAGMENT}: {error}")
+    hals = declared_hals(fragment)
+    if (
+        len(hals) != 1
+        or hals[0][0] != BLUETOOTH_HAL_NAME
+        or hals[0][1] not in (None, "1")
+        or hals[0][2] != ["IBluetoothHci/default"]
+        or any(hal.get("format") != "aidl" for hal in fragment.iter("hal"))
+    ):
+        fail(f"{BLUETOOTH_FRAGMENT} must declare exactly the AIDL IBluetoothHci/default at version 1: {hals}")
+
+    # The service starts only under the launch's property, for no one else.
+    script = read_small(archive, infos[f"VENDOR/etc/init/{BLUETOOTH_SERVICE}.rc"]).decode("utf-8", errors="strict")
+    lines = [line.strip() for line in script.splitlines() if line.strip() and not line.strip().startswith("#")]
+    service = [line for line in lines if line.startswith("service ")]
+    if len(service) != 1 or not re.fullmatch(
+        rf"service \S+ /vendor/bin/hw/{re.escape(BLUETOOTH_SERVICE)}", service[0]
+    ):
+        fail("the Bluetooth init script must define one service that runs the Andarium Bluetooth HAL")
+    for required in (f"interface aidl {BLUETOOTH_INTERFACE}", "class hal", "user bluetooth", "group bluetooth",
+                     "disabled"):
+        if required not in lines:
+            fail(f"the Bluetooth service must carry '{required}': it starts for a host that offers Bluetooth alone")
+    if "oneshot" in lines or "critical" in lines:
+        fail("the Bluetooth service is neither oneshot nor critical: init restarts it when it exits")
+    service_name = service[0].split()[1]
+    commands = init_commands(script)
+    # The service block is these options and no others: a second class, a seclabel, capabilities or another
+    # user would give the HAL more than the policy and the design allow it.
+    first = next(index for index, command in enumerate(commands) if command[:1] == ["service"])
+    last = next(
+        (index for index in range(first + 1, len(commands)) if commands[index][:1] in (["service"], ["on"], ["import"])),
+        len(commands),
+    )
+    if sorted(tuple(command) for command in commands[first + 1 : last]) != sorted(BLUETOOTH_SERVICE_OPTIONS):
+        fail(
+            f"the Bluetooth service must have exactly the options {[' '.join(option) for option in BLUETOOTH_SERVICE_OPTIONS]}: "
+            f"{[' '.join(command) for command in commands[first + 1 : last]]}"
+        )
+    triggers = [index for index, command in enumerate(commands) if command[:1] == ["on"]]
+    if len(triggers) != 1 or commands[triggers[0]] != BLUETOOTH_BOOT_TRIGGER:
+        fail(f"the Bluetooth init script has no trigger but '{' '.join(BLUETOOTH_BOOT_TRIGGER)}'")
+    if commands[triggers[0] + 1 :] != [["enable", service_name], ["start", service_name]]:
+        fail(f"'{' '.join(BLUETOOTH_BOOT_TRIGGER)}' must enable and start {service_name}, and do nothing else")
+    if not BLUETOOTH_FILE_CONTEXT.search(read_small(archive, infos["VENDOR/etc/selinux/vendor_file_contexts"])):
+        fail("vendor_file_contexts does not give the Bluetooth HAL its hal_bluetooth_default_exec label")
+
+    # The binary is a program: an AArch64 ELF with content, runnable by its mode in the image's own
+    # filesystem configuration (a listing that is too short to be the image's says nothing of it).
+    binary = infos[BLUETOOTH_BINARY]
+    prefix = None if binary.is_dir() or binary.file_size == 0 else read_elf_prefix(archive, binary)
+    if prefix is None:
+        fail(f"{BLUETOOTH_BINARY} is empty or not an ELF file: the HAL would not start")
+    elf_type, machine = struct.unpack_from("<HH", prefix, 16)
+    if elf_type != ET_DYN or machine != android_image.EM_AARCH64:
+        fail(f"{BLUETOOTH_BINARY} is not an AArch64 executable (ET_DYN)")
+    records, listed = filesystem_config(archive, infos)
+    record = records.get(f"vendor/bin/hw/{BLUETOOTH_SERVICE}")
+    if record is None and listed >= FILESYSTEM_CONFIG_COMPLETE:
+        fail(f"the filesystem configuration ({listed} records) has no record of {BLUETOOTH_BINARY}")
+    if record is not None and record[2] != BLUETOOTH_MODE:
+        fail(f"{BLUETOOTH_BINARY} has mode {record[2]:04o} in the filesystem configuration, not {BLUETOOTH_MODE:04o}")
+
+    # No other init file starts, enables or defines the service, or sets what the stack's own platform rc
+    # sets: such a command would start the HAL, or turn a profile on, for a host that did not offer Bluetooth
+    # (or after the early-init action did its work).
+    hal_rc = f"VENDOR/etc/init/{BLUETOOTH_SERVICE}.rc"
+    interface_trigger = ("ctl.start", "ctl.restart", "ctl.interface_start")
+    for name in sorted(infos):
+        if name in (hal_rc, BLUETOOTH_STACK_RC) or infos[name].is_dir() or not name.endswith(".rc"):
+            continue
+        for command in init_commands(read_small(archive, infos[name]).decode("utf-8", errors="replace")):
+            if command[:1] in (["start"], ["enable"], ["restart"]) and service_name in command[1:2]:
+                fail(f"{name} runs '{' '.join(command)}': only the Bluetooth HAL's own boot action starts it")
+            if command[:1] == ["service"] and (
+                command[1:2] == [service_name] or f"/vendor/bin/hw/{BLUETOOTH_SERVICE}" in command[2:3]
+            ):
+                fail(f"{name} defines the Bluetooth HAL's service again: {' '.join(command)}")
+            if command[:1] == ["setprop"] and len(command) >= 3 and (
+                (command[1] in interface_trigger and (service_name in command[2] or BLUETOOTH_INTERFACE in command[2]))
+                or command[1] in BLUETOOTH_STACK_PROPERTIES
+                or command[1].startswith("bluetooth.profile.")
+            ):
+                fail(f"{name} sets {command[1]}: the stack's profiles are set by {BLUETOOTH_STACK_RC} alone")
+
+    # The stack's profile set: a platform rc (init sets any property from it), under the same property.
+    text = read_small(archive, infos[BLUETOOTH_STACK_RC]).decode("utf-8", errors="strict")
+    commands = init_commands(text)
+    if not commands or commands[0] != BLUETOOTH_STACK_TRIGGER:
+        fail(f"{BLUETOOTH_STACK_RC} must be one '{' '.join(BLUETOOTH_STACK_TRIGGER)}' action")
+    properties: dict[str, str] = {}
+    for command in commands[1:]:
+        if len(command) != 3 or command[0] != "setprop" or command[1] in properties:
+            fail(f"{BLUETOOTH_STACK_RC} has a command that is not one setprop of a property once: {command}")
+        properties[command[1]] = command[2]
+    if properties != BLUETOOTH_STACK_PROPERTIES:
+        fail(
+            f"{BLUETOOTH_STACK_RC} must set exactly GATT on, every other profile off and no vendor "
+            f"commands (differs: {sorted(set(properties.items()) ^ set(BLUETOOTH_STACK_PROPERTIES.items()))})"
+        )
+
+    # The features: one directory, two files, each declaring its feature alone.
+    for feature_file, feature in BLUETOOTH_FEATURE_FILES.items():
+        try:
+            root = ET.fromstring(read_small(archive, infos[feature_file]))
+        except ET.ParseError as error:
+            fail(f"cannot parse {feature_file}: {error}")
+        children = list(root)
+        if (
+            root.tag != "permissions"
+            or len(children) != 1
+            or children[0].tag != "feature"
+            or children[0].attrib != {"name": feature}
+            or any(element.tag.rsplit("}", 1)[-1] == "unavailable-feature" for element in root.iter())
+        ):
+            fail(f"{feature_file} is not one <feature name=\"{feature}\"/> in <permissions>")
+    # The Settings pages: one override of the Settings package that enables exactly the pages that need
+    # Bluetooth, read for a host that offers it alone.
+    try:
+        settings_root = ET.fromstring(read_small(archive, infos[BLUETOOTH_SETTINGS_FILE]))
+    except ET.ParseError as error:
+        fail(f"cannot parse {BLUETOOTH_SETTINGS_FILE}: {error}")
+    overrides = list(settings_root)
+    listed = (
+        [(component.attrib, len(component)) for component in overrides[0]]
+        if len(overrides) == 1 and overrides[0].tag == "component-override"
+        else []
+    )
+    if (
+        settings_root.tag != "permissions"
+        or len(overrides) != 1
+        or overrides[0].tag != "component-override"
+        or overrides[0].attrib != {"package": BLUETOOTH_SETTINGS_PACKAGE}
+        or any(component.tag != "component" for component in overrides[0])
+        or any(attrib.keys() != {"class", "enabled"} or attrib["enabled"] != "true" or children
+               for attrib, children in listed)
+        or len(listed) != len(BLUETOOTH_SETTINGS_COMPONENTS)
+        or {attrib["class"] for attrib, _ in listed} != BLUETOOTH_SETTINGS_COMPONENTS
+    ):
+        fail(
+            f"{BLUETOOTH_SETTINGS_FILE} must be one <component-override package=\"{BLUETOOTH_SETTINGS_PACKAGE}\"> "
+            f"in <permissions> that enables exactly {sorted(BLUETOOTH_SETTINGS_COMPONENTS)}"
+        )
+    allowed_in_directory = set(BLUETOOTH_FEATURE_FILES) | {BLUETOOTH_SETTINGS_FILE}
+    for name in sorted(infos):
+        if name.startswith(f"{BLUETOOTH_PERMISSION_DIRECTORY}/") and name not in allowed_in_directory:
+            fail(
+                f"{name} is in {BLUETOOTH_PERMISSION_DIRECTORY}, which holds the two Bluetooth features "
+                "and the Settings component override alone"
+            )
+        # Another file that overrides the Settings package would enable or disable those pages for every
+        # launch: SystemConfig applies a component override from every directory it reads, whatever the flags.
+        other_path = PurePosixPath(name)
+        if (
+            name != BLUETOOTH_SETTINGS_FILE
+            and not infos[name].is_dir()
+            and other_path.suffix == ".xml"
+            and ("permissions" in other_path.parts or "sysconfig" in other_path.parts)
+            and overrides_bluetooth_settings(read_small(archive, infos[name]))
+        ):
+            fail(
+                f"{name} overrides a Settings page that needs Bluetooth: only "
+                f"{BLUETOOTH_SETTINGS_FILE} does, for a host that offers Bluetooth"
+            )
+        # SystemConfig reads etc/sysconfig of every partition with the flags that allow features: a
+        # declaration or an unavailable-feature there would be read for every launch.
+        path = PurePosixPath(name)
+        if infos[name].is_dir() or path.suffix != ".xml" or "sysconfig" not in path.parts:
+            continue
+        raw = read_small(archive, infos[name])
+        try:
+            other = ET.fromstring(raw)
+        except ET.ParseError as error:
+            # SystemConfig applies a feature as soon as its element is read and only logs a later error: a file
+            # that does not parse may still declare one.
+            if BLUETOOTH_FEATURE_DECLARATION.search(raw):
+                fail(f"the sysconfig file {name} does not parse ({error}) and declares a Bluetooth feature")
+            continue
+        if any(
+            element.tag.rsplit("}", 1)[-1] in ("feature", "unavailable-feature")
+            and element.attrib.get("name") in BLUETOOTH_FEATURES
+            for element in other.iter()
+        ):
+            fail(f"a Bluetooth feature is declared or taken away in the sysconfig file {name}")
+
+
+# The host's cameras (overlay/camera; routes p0030 and p0031). The camera device gives the guest V4L2
 # nodes, and the emulated camera HAL of hardware/google/camera takes the cameras from them: the lazy
 # provider is started by the init file of a layout that has cameras whenever cameraserver starts (a
 # restart finds no provider otherwise: cameraserver lists only a provider that has registered), runs
@@ -4290,6 +4833,27 @@ GAMEPAD_VSOCK_RULE = re.compile(
 GAMEPAD_VSOCK_PERMISSIONS = frozenset({"create", "bind", "listen", "accept", "read", "write", "shutdown"})
 
 
+EDGES_PACKAGE = "android.kernarium.edges"
+EDGES_POWER_SAVE_FILE = "SYSTEM_EXT/etc/sysconfig/power-save-android.kernarium.edges.xml"
+
+
+def check_edges_power_save(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    """The display edges helper is exempt from battery saver, and from nothing else: its sysconfig file holds the one
+    allow-in-power-save entry of its package. SystemConfig reads the partition's sysconfig directory with every flag."""
+    info = infos.get(EDGES_POWER_SAVE_FILE)
+    if info is None or info.is_dir():
+        fail(f"{EDGES_POWER_SAVE_FILE} is missing: battery saver would hold the display edges helper's jobs")
+    try:
+        root = ET.fromstring(read_small(archive, info))
+    except ET.ParseError as error:
+        fail(f"cannot parse {EDGES_POWER_SAVE_FILE}: {error}")
+    if root.tag != "config":
+        fail(f"{EDGES_POWER_SAVE_FILE} has the root element <{root.tag}>, not <config>")
+    entries = [(element.tag, dict(element.attrib)) for element in root]
+    if entries != [("allow-in-power-save", {"package": EDGES_PACKAGE})]:
+        fail(f'{EDGES_POWER_SAVE_FILE} is not one <allow-in-power-save package="{EDGES_PACKAGE}"/>: {entries}')
+
+
 def check_gamepad_relay(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
     """The init script runs the relay at boot as the user and group that may open /dev/uhid."""
     name, executable = GAMEPAD_SERVICE
@@ -4421,6 +4985,14 @@ def check_hardware_features(
         except ET.ParseError as error:
             fail(f"cannot parse hardware permission XML {name}: {error}")
         for element in root.iter():
+            if (
+                element.tag.rsplit("}", 1)[-1] == "unavailable-feature"
+                and element.attrib.get("name") in BLUETOOTH_FEATURES
+            ):
+                fail(
+                    f"{name} takes the Bluetooth feature {element.attrib.get('name')} away: it would "
+                    "cancel the declaration that a host which offers Bluetooth reads"
+                )
             if element.tag.rsplit("}", 1)[-1] != "feature":
                 continue
             feature = element.attrib.get("name")
@@ -4434,6 +5006,12 @@ def check_hardware_features(
                 fail(
                     f"a camera feature is declared outside the camera layouts in {name}: {feature}; "
                     "the host's cameras decide it, through the permission directory of the layout"
+                )
+            if feature in BLUETOOTH_FEATURES and BLUETOOTH_FEATURE_FILES.get(name) != feature:
+                fail(
+                    f"the Bluetooth feature {feature} is declared outside {BLUETOOTH_PERMISSION_DIRECTORY} "
+                    f"in {name}: only a host that offers Bluetooth has an adapter, and SystemConfig reads "
+                    "that directory for such a host alone"
                 )
             if feature == COMPASS_FEATURE and name != COMPASS_FEATURE_FILE:
                 fail(
@@ -4511,19 +5089,19 @@ def check_app_dexpreopt(seen: set[str]) -> None:
 
 # The compiler filter of each preoptimized application (overlay/lineage_andarium.mk), as its odex records it:
 # the oat header's key-value store holds the key compiler-filter and its value, each ending in a NUL, near the
-# start of the file. The applications that run heavy code of their own compile speed, and so do the ones whose odex
-# the release's AOT artifact rewrites (tools/aot/libraries.txt names them), the platform's own speed applications
+# start of the file. The applications that run heavy code of their own compile speed, and so do iDroid's home screen,
+# the ones whose odex the release's AOT artifact rewrites (tools/aot/libraries.txt names them), the platform's own speed applications
 # and its applications that run in the system server (PRODUCT_DEXPREOPT_SPEED_APPS and PRODUCT_SYSTEM_SERVER_APPS
 # of the inherited products). Every other application of the system and system_ext partitions and of the APEXes compiles verify; one on
 # the product partition compiles verify or speed, as an overlay of the product compiles its preloads speed (iDroid's
 # does). The system server's jars compile speed.
-SPEED_APPS = frozenset({"GmsCore", "MicrogCompanion", "MediaProvider"})
+SPEED_APPS = frozenset({"GmsCore", "MicrogCompanion", "MediaProvider", "IDroidLauncher"})
 PLATFORM_SPEED_APPS = frozenset({
     "CarSystemUI", "FusedLocation", "InputDevices", "KeyChain", "Launcher3QuickStep", "SettingsProvider",
     "SystemUI", "TelecomShim", "WallpaperBackup",
 })
 AOT_LIBRARIES = Path(__file__).resolve().parents[3] / "tools/aot/libraries.txt"
-AOT_APP_ODEX = re.compile(r"^partial /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$", re.MULTILINE)
+AOT_APP_ODEX = re.compile(r"^library /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$", re.MULTILINE)
 ODEX_FILTER_KEY = b"compiler-filter\x00"
 ODEX_HEADER_LIMIT = 64 << 10
 APP_ODEX = re.compile(r"(SYSTEM|SYSTEM_EXT|PRODUCT|VENDOR|ODM)/(?:priv-)?app/([^/]+)/oat/arm64/\2\.odex")
@@ -4659,6 +5237,7 @@ def check_kernel_policy(
     kernel_config: Path,
     kernel_release_file: Path,
     build_variant: str,
+    speech_profile: bool,
 ) -> None:
     packaged_config = read_small(archive, infos["META/kernel_configs.txt"])
     if packaged_config != kernel_config.read_bytes():
@@ -4688,6 +5267,16 @@ def check_kernel_policy(
     if not kernel_release or packaged_release != kernel_release:
         fail("packaged kernel release differs from the UML build")
 
+    check_selinux_policy(archive, infos, build_variant, speech_profile)
+
+
+def check_selinux_policy(
+    archive: zipfile.ZipFile,
+    infos: dict[str, zipfile.ZipInfo],
+    build_variant: str,
+    speech_profile: bool,
+) -> None:
+    """Check built policy and contexts, and check vendor and ODM init triggers when supplied."""
     vendor_policy = read_small(
         archive, infos["VENDOR/etc/selinux/vendor_sepolicy.cil"]
     )
@@ -4777,11 +5366,22 @@ def check_kernel_policy(
     check_venus_option_policy(contexts, (platform_policy, vendor_policy, system_ext_policy))
     check_audio_ring_policy(contexts, (platform_policy, vendor_policy, system_ext_policy))
     check_dexopt_filter_policy(contexts, (platform_policy, vendor_policy, system_ext_policy))
+    app_policies = (platform_policy, vendor_policy, system_ext_policy) + tuple(
+        read_small(archive, infos[name]) for name in APP_POLICY_CIL if name in infos
+    )
+    seapp_files = [
+        (name, read_small(archive, infos[name], PLATFORM_POLICY_LIMIT).decode("utf-8", errors="strict"))
+        for name in SEAPP_CONTEXT_FILES
+        if name in infos
+    ]
     check_vsock_policy(
         contexts,
-        (platform_policy, vendor_policy, system_ext_policy)
-        + tuple(read_small(archive, infos[name]) for name in APP_POLICY_CIL if name in infos),
+        app_policies,
+        read_small(archive, infos["SYSTEM_EXT/etc/selinux/system_ext_file_contexts"]),
+        build_variant,
+        speech_profile,
     )
+    check_speech_policy(app_policies, seapp_files, check_speech_app(archive, infos, speech_profile), speech_profile)
 
 
 def media_codec_limit(codec: ET.Element, name: str) -> ET.Element:
@@ -5275,6 +5875,36 @@ def check_apps_command(wrapper: bytes, jar: bytes, packaged: set[str]) -> None:
     check_shell_java_tool(wrapper, jar, packaged, APPS_COMMAND, APPS_JAR, APPS_CLASS, APPS_WRAPPER_REQUIRED)
 
 
+def filesystem_config_modes(config: str, path: str) -> list[int]:
+    """The modes that a target-files filesystem config gives {path} (as installed, with no leading slash): one for each of
+    its lines `path uid gid mode [capabilities=...]` that names it."""
+    modes = []
+    for line in config.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and fields[0] == path:
+            try:
+                modes.append(int(fields[3], 8))
+            except ValueError:
+                fail(f"{SYSTEM_EXT_FILESYSTEM_CONFIG} gives {path} the mode {fields[3]}, which is not octal")
+    return modes
+
+
+def check_media_command(wrapper: bytes, jar: bytes, packaged: set[str], config: str) -> None:
+    """The media reader's wrapper and jar (see check_shell_java_tool), and the wrapper's mode in the image: the adb
+    shell user is neither the owner nor in the group of a file in system_ext, so it can start the command only if
+    everyone may read and run it, and the image takes that mode from the partition's filesystem config ({config},
+    its text), where the build gives an installed command 755 whatever the staged file's mode is."""
+    check_shell_java_tool(wrapper, jar, packaged, MEDIA_COMMAND, MEDIA_JAR, MEDIA_CLASS, MEDIA_WRAPPER_REQUIRED)
+    modes = filesystem_config_modes(config, MEDIA_FILESYSTEM_PATH)
+    if not modes:
+        fail(f"{SYSTEM_EXT_FILESYSTEM_CONFIG} has no line for {MEDIA_FILESYSTEM_PATH}: the adb shell user could not run it")
+    for mode in modes:
+        permissions = stat.S_IMODE(mode)
+        if permissions & 0o005 != 0o005:
+            fail(f"/system_ext/bin/{MEDIA_COMMAND} is mode {permissions:o} in {SYSTEM_EXT_FILESYSTEM_CONFIG}: "
+                 "the adb shell user could not run it")
+
+
 def check_shell_java_tool(
     wrapper: bytes,
     jar: bytes,
@@ -5342,12 +5972,6 @@ ICONS_ABSENT_ATTRIBUTES = {
 }
 
 
-def manifest_elements(manifest: bytes) -> list[tuple[str, dict[str, str | int | bool | None]]]:
-    """Every element of a compiled manifest in document order, with its attributes by name, typed as
-    manifest_element_attributes gives them."""
-    return [(name, attributes) for _, name, attributes in manifest_tree(manifest)]
-
-
 def manifest_tree(manifest: bytes) -> list[tuple[int, str, dict[str, str | int | bool | None]]]:
     """Every element of a compiled manifest in document order, as manifest_elements gives them, each
     after its depth (the root element's is 0)."""
@@ -5393,6 +6017,149 @@ def manifest_tree(manifest: bytes) -> list[tuple[int, str, dict[str, str | int |
             depth += 1
         offset += size
     return elements
+
+
+def manifest_nodes(manifest: bytes, *, nested: bool = False):
+    """Compiled manifest elements in document order with their paths and typed attributes."""
+    if len(manifest) < 8 or struct.unpack_from("<HH", manifest, 0)[0] != 0x0003:
+        raise ValueError("not a compiled XML file")
+    strings: list[str] = []
+    path: list[str] = []
+    offset = struct.unpack_from("<H", manifest, 2)[0]
+    while offset + 8 <= len(manifest):
+        kind, header, size = struct.unpack_from("<HHI", manifest, offset)
+        if size < 8 or offset + size > len(manifest):
+            raise ValueError("truncated compiled XML chunk")
+        if kind == AXML_STRING_POOL:
+            strings = axml_strings(manifest, offset)
+        elif kind == AXML_START_ELEMENT:
+            body = offset + header
+            element = struct.unpack_from("<I", manifest, body + 4)[0]
+            if element >= len(strings):
+                raise ValueError("an element name outside the string pool")
+            attribute_start, attribute_size, count = struct.unpack_from("<HHH", manifest, body + 8)
+            attributes: dict[str, str | int | bool | None] = {}
+            for index in range(count):
+                position = body + attribute_start + index * attribute_size
+                name, _, _, data_type, data = struct.unpack_from("<IIHxBI", manifest, position + 4)
+                if name >= len(strings):
+                    raise ValueError("an attribute name outside the string pool")
+                if data_type == AXML_STRING_TYPE:
+                    if data >= len(strings):
+                        raise ValueError("an attribute value outside the string pool")
+                    attributes[strings[name]] = strings[data]
+                elif data_type in AXML_INTEGER_TYPES or (nested and data_type == 0x01):
+                    attributes[strings[name]] = data
+                elif data_type == AXML_BOOLEAN_TYPE:
+                    attributes[strings[name]] = data != 0
+                else:
+                    attributes[strings[name]] = None
+            if nested:
+                path.append(strings[element])
+            yield tuple(path) if nested else (strings[element],), attributes
+        elif nested and kind == AXML_END_ELEMENT:
+            element = struct.unpack_from("<I", manifest, offset + header + 4)[0]
+            if not path or strings[element] != path.pop():
+                raise ValueError("mismatched compiled XML end element")
+        offset += size
+    if path:
+        raise ValueError("unclosed compiled XML element")
+
+
+def manifest_elements(manifest: bytes) -> list[tuple[str, dict[str, str | int | bool | None]]]:
+    """Every element of a compiled manifest in document order, with its attributes by name."""
+    return [(path[-1], attributes) for path, attributes in manifest_nodes(manifest)]
+
+
+def check_speech_app(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo], speech_profile: bool) -> int:
+    try:
+        package = read_small(archive, infos[SPEECH_APK], 4 << 20)
+        with zipfile.ZipFile(io.BytesIO(package)) as apk:
+            compiled = apk.read("AndroidManifest.xml")
+            nodes = list(manifest_nodes(compiled, nested=True))
+            target_sdk = manifest_target_sdk(compiled)
+    except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as problem:
+        fail(f"{SPEECH_APK} has no readable manifest: {problem}")
+
+    def required(path: str) -> dict[str, str | int | bool | None]:
+        matches = [attributes for node, attributes in nodes if node == tuple(path.split("/"))]
+        if len(matches) != 1:
+            fail(f"{SPEECH_APK}: expected one {path} element")
+        return matches[0]
+
+    manifest = required("manifest")
+    application = required("manifest/application")
+    service = required("manifest/application/service")
+    intent = "manifest/application/service/intent-filter"
+    metadata = required("manifest/application/service/meta-data")
+    query_target = required("manifest/queries/package")
+    query_action = required("manifest/queries/intent/action")
+    if manifest.get("package") != SPEECH_PACKAGE or "sharedUserId" in manifest:
+        fail(f"{SPEECH_APK}: expected package {SPEECH_PACKAGE} with its own UID")
+    if application.get("allowBackup") is not False or application.get("directBootAware") is not True:
+        fail(f"{SPEECH_APK}: expected Direct Boot with backups disabled")
+    if application.get("label") != "iOS voices":
+        fail(f"{SPEECH_APK}: expected the iOS voices application label")
+    if any(attributes.get("enabled", True) is not True for attributes in (application, service)):
+        fail(f"{SPEECH_APK}: expected the speech service to be enabled")
+    if (manifest_component_class(SPEECH_PACKAGE, service.get("name")) != f"{SPEECH_PACKAGE}.SpeechService"
+            or service.get("exported") is not True or service.get("directBootAware") is not True):
+        fail(f"{SPEECH_APK}: expected the exported Direct Boot speech service")
+    for attributes in (application, service):
+        for key in ("permission", "process", "isolatedProcess", "externalService", "useAppZygote",
+                    "backupAgent", "testOnly", "persistent"):
+            if key in attributes:
+                fail(f"{SPEECH_APK}: unexpected {key} attribute")
+    if (required(intent).get("priority") != 0xFFFFFFFF
+            or required(f"{intent}/action").get("name") != "android.intent.action.TTS_SERVICE"
+            or required(f"{intent}/category").get("name") != "android.intent.category.DEFAULT"
+            or metadata.get("name") != "android.speech.tts" or type(metadata.get("resource")) is not int
+            or not metadata["resource"]):
+        fail(f"{SPEECH_APK}: expected the speech-engine intent filter and metadata")
+    if (query_target.get("name") != "com.reecedunn.espeak"
+            or query_action.get("name") != "android.intent.action.TTS_SERVICE"):
+        fail(f"{SPEECH_APK}: expected the eSpeak NG package and TTS visibility queries")
+    page_path = ("manifest", "application", "activity")
+    for path, _ in nodes:
+        if (path[-1] in (*PERMISSION_REQUEST_ELEMENTS, "permission", "activity-alias", "receiver", "provider")
+                or path[-1] == "activity" and not (speech_profile and path == page_path)):
+            fail(f"{SPEECH_APK}: unexpected {path[-1]} element")
+    if speech_profile:
+        check_speech_page(package, nodes, required("manifest/application/activity"), metadata["resource"])
+    certificates = []
+    for line in read_small(archive, infos[APKCERTS]).decode("utf-8", errors="strict").splitlines():
+        fields = dict(re.findall(r'(\w+)="([^"]*)"', line))
+        if fields.get("name") == "KernariumSpeech.apk":
+            certificates.append(fields)
+    if (len(certificates) != 1 or certificates[0].get("partition") != "system_ext"
+            or PurePosixPath(certificates[0].get("certificate", "")).name != "platform.x509.pem"):
+        fail(f"{SPEECH_APK}: expected the system_ext platform certificate")
+    if target_sdk is None or target_sdk < 1:
+        fail(f"{SPEECH_APK}: expected an integer target SDK for seapp lookup")
+    return target_sdk
+
+
+def check_speech_page(package: bytes, nodes: list, page: dict, metadata_resource: int) -> None:
+    """The engine's read-only description page, and the speech-engine metadata that names it."""
+    if (manifest_component_class(SPEECH_PACKAGE, page.get("name")) != SPEECH_PAGE or page.get("exported") is not True
+            or page.get("directBootAware") is not True or page.get("enabled", True) is not True):
+        fail(f"{SPEECH_APK}: expected the exported Direct Boot page {SPEECH_PAGE}")
+    # A label of its own would replace the application label as the title.
+    for key in ("permission", "process", "label"):
+        if key in page:
+            fail(f"{SPEECH_APK}: unexpected {key} attribute on the engine page")
+    for path, _ in nodes:
+        if len(path) > 3 and path[:3] == ("manifest", "application", "activity"):
+            fail(f"{SPEECH_APK}: unexpected {path[-1]} element in the engine page")
+    try:
+        with zipfile.ZipFile(io.BytesIO(package)) as apk:
+            member = resource_file(apk.read("resources.arsc"), metadata_resource, "xml")
+            elements = list(manifest_nodes(apk.read(member), nested=True)) if member else []
+    except (KeyError, OSError, ValueError, struct.error, IndexError, zipfile.BadZipFile) as problem:
+        fail(f"{SPEECH_APK} has no readable speech-engine metadata: {problem}")
+    # TtsEngines passes the name to Intent.setClassName, so it is the full class name.
+    if [(path, attributes.get("settingsActivity")) for path, attributes in elements] != [(("tts-engine",), SPEECH_PAGE)]:
+        fail(f"{SPEECH_APK}: expected the speech-engine metadata to name {SPEECH_PAGE} as its settingsActivity")
 
 
 def seapp_entry_names(entry: dict[str, str], name: str) -> bool:
@@ -5732,6 +6499,15 @@ def property_label(name: str, contexts: list[str]) -> str | None:
     return best[1] if best else None
 
 
+def property_entry_is_exact(name: str, contexts: list[str]) -> bool:
+    """Whether the property contexts have an entry for exactly this name that is marked exact: without the marker
+    the entry is a prefix and labels every longer name too."""
+    return any(
+        fields[:1] == [name] and property_match_is_exact(fields)
+        for fields in (line.split() for line in contexts if not line.lstrip().startswith("#"))
+    )
+
+
 @functools.lru_cache(maxsize=16)
 def cil_attribute_sets(
     policy: bytes, exact: bool = False
@@ -5789,6 +6565,45 @@ def cil_rules(
 def cil_type_name(raw: bytes) -> str:
     """A type name of a CIL rule, platform version suffix removed."""
     return CIL_PLATFORM_VERSION_SUFFIX.sub("", raw.decode())
+
+
+@functools.lru_cache(maxsize=16)
+def cil_statements(policy: bytes) -> tuple[tuple[tuple[str, ...], list[object]], ...]:
+    """The statements of a policy that CIL_STATEMENTS names, in order, each with the keywords of the
+    forms that enclose it. The forms themselves are read, so neither the column a statement starts
+    in nor its spacing or lines matter."""
+    stack: list[list[object]] = [[]]
+    for token in CIL_TOKEN.findall(policy.decode(errors="replace")):
+        if token == "(":
+            stack.append([])
+        elif token == ")":
+            if len(stack) == 1:
+                fail("a policy has an unbalanced CIL form")
+            form = stack.pop()
+            stack[-1].append(form)
+        elif token[0] != ";":
+            stack[-1].append(token)
+    if len(stack) != 1:
+        fail("a policy has an unbalanced CIL form")
+    found: list[tuple[tuple[str, ...], list[object]]] = []
+
+    def walk(forms: list[object], enclosing: tuple[str, ...]) -> None:
+        for form in forms:
+            if not isinstance(form, list):
+                continue
+            head = form[0] if form and isinstance(form[0], str) else ""
+            if head in CIL_STATEMENTS:
+                found.append((enclosing, form))
+            else:
+                walk(form, (*enclosing, head) if head else enclosing)
+
+    walk(stack[0], ())
+    return tuple(found)
+
+
+def cil_text(form: object) -> str:
+    """A CIL form on one line with single spaces."""
+    return form if isinstance(form, str) else f"({' '.join(cil_text(item) for item in form)})"
 
 
 def cil_set_contains(members: object, names: set[str]) -> bool:
@@ -5850,13 +6665,88 @@ def cil_allows_file_read(policies: tuple[bytes, ...], domain: str, label: str) -
     )
 
 
+# The relays the host reaches over vsock beside the reviewed daemons, each in a domain of its own: the clipboard's
+# stream relay (kernarium_stream_relay, started by kernarium_clipboard.rc for a host that offers the clipboard),
+# and the speech relay with the speech profile. What keeps an adb shell or an installed application from reaching
+# the host through them is that none of them can make a vsock socket or listen on one, or reach a relay's sockets.
+CLIP_RELAY = "kernarium_stream_relay"
+CLIP_SERVICE = "kernarium_clipboard"
+CLIP_BINARY = "/system_ext/bin/kernarium_stream_relay"
+CLIP_SOCKET = "/dev/socket/kernarium_clipboard"
+CLIP_SOCKET_TYPE = "kernarium_clipboard_socket"
+CLIP_INIT_RC = "SYSTEM_EXT/etc/init/kernarium_clipboard.rc"
+CLIP_BOOT_PROP = "ro.boot.kernarium.clipboard"
+CLIP_VSOCK_REQUIRED = frozenset({"create", "bind", "listen", "accept", "read", "write", "shutdown", "getopt"})
+CLIP_VSOCK_ALLOWED = CLIP_VSOCK_REQUIRED | {"getattr", "setopt"}
+# The platform's aiseal_use(system_server) grant in system/sepolicy/private/system_server.te.
+CLIP_AISEAL_PLATFORM_VSOCK_GRANT = (b"system_server", b"aisealhostservice", frozenset({"read", "write", "getattr", "getopt"}))
+# Inherited character-device grants from system/sepolicy/private/domain.te.
+CLIP_PLATFORM_DOMAIN_DEVICES = {
+    **dict.fromkeys(
+        ("owntty_device", "null_device", "zero_device", "ptmx_device", "random_device"),
+        frozenset({"ioctl", "read", "write", "getattr", "lock", "append", "map", "open", "watch", "watch_reads"}),
+    ),
+    **dict.fromkeys(
+        ("ashmem_device", "ashmem_libcutils_device"),
+        frozenset({"ioctl", "read", "write", "getattr", "lock", "append", "map"}),
+    ),
+    "pmsg_device": frozenset({"write", "lock", "append", "map", "open"}),
+}
+# The vsock relays (the clipboard's and the speech relay) are plain daemons: they hold no right in these
+# classes, whatever attribute or set expression grants it, and the platform grants none of them to every domain.
+SMS_DAEMON_NO_GRANT_CLASSES = frozenset({
+    "capability", "capability2", "blk_file", "tcp_socket", "udp_socket", "rawip_socket", "packet_socket",
+    "netlink_socket", "netlink_route_socket", "hwservice_manager", "vndservice_manager",
+})
+# What the platform grants every domain in the binder family and a relay therefore holds in effect (the rules
+# over the attribute domain with its few exclusions): a binder call permission to system_server and the lookup of
+# binder_stats_consumer_service. A relay's rights in these classes are these and no more (and on the binder device
+# nodes, SMS_BINDER_DEVICES): it never opens a binder device, and without the call permission to the service
+# manager, which no domain-wide rule gives, it can obtain no handle to call. A platform update that adds a grant
+# fails the image build here until someone has looked at it.
+SMS_PLATFORM_DOMAIN_GRANTS: dict[str, dict[str, frozenset[str]]] = {
+    "binder": {"system_server": frozenset({"call"})},
+    "service_manager": {"binder_stats_consumer_service": frozenset({"find"})},
+}
+# What the platform grants every domain on the binder device nodes, which a relay holds in effect
+# (the rules over the attribute domain), and the vendor binder device, which is no one's but the vendor's. A platform
+# update that adds a right fails the image build here until someone has looked at it.
+SMS_BINDER_DEVICE_RIGHTS = frozenset({
+    "append", "getattr", "ioctl", "lock", "map", "open", "read", "watch", "watch_reads", "write",
+})
+SMS_BINDER_DEVICES: dict[str, frozenset[str]] = {
+    "binder_device": SMS_BINDER_DEVICE_RIGHTS,
+    "hwbinder_device": SMS_BINDER_DEVICE_RIGHTS,
+    "vndbinder_device": frozenset(),
+}
+# A debuggable build's platform policy lets every domain call and transfer through binder to the root shell (su): a
+# relay holds exactly that pair on it there, and none in a user build.
+SMS_DEBUGGABLE_SU_BINDER_RIGHTS = frozenset({"call", "transfer"})
+# A relay is not the framework's client and owns no file: what it may not hold of its own, whatever the
+# platform's grants through the attributes it carries.
+SMS_HOLDER_FORBIDDEN_CLASSES = frozenset({
+    "binder", "service_manager", "hwservice_manager", "vndservice_manager", "capability", "capability2", "dir",
+    "lnk_file", "blk_file", "chr_file", "fifo_file", "tcp_socket", "udp_socket", "rawip_socket", "packet_socket",
+    "netlink_socket", "netlink_route_socket",
+})
+# The one grant on a relay's sockets that is not the relay's: the platform's own rule
+# (allow dumpstate domain (vsock_socket (getattr))), the vsock instance of its getattr rule for every socket
+# class. getattr is the permission to stat a socket and to read its local and peer address from a descriptor
+# already held: no read, write, connect, bind, listen or accept, and no data. Only that rule is accepted, as the
+# policy writes it, and only from the platform's policy.
+SMS_PLATFORM_VSOCK_GRANT = (b"dumpstate", b"domain", frozenset({"getattr"}))
+# The ordinary application domains: what an application domain of the image holds beyond its reviewed list is
+# only what every one of them holds.
+SMS_ORDINARY_APP_DOMAINS = frozenset({"untrusted_app", "platform_app", "priv_app", "system_app"})
+CIL_TYPE_TRANSITION_RULE = re.compile(rb"^\(typetransition (\S+) (\S+) process (\S+)\)$", re.MULTILINE)
 # The types the platform's policy lets create, bind or listen on a vsock socket, platform version suffixes
 # removed (adbd and its compatibility type adbd_<version> are one). A platform update that adds a
 # listener fails the image build here until someone has looked at it.
 VSOCK_SOCKET_TYPES = frozenset({
     "adbd", "adbd_tradeinmode", "aisealhostservice", "aisealhostservice_virtualizationmanager", "compos_fd_server",
     "compos_verify_virtualizationmanager", "composd_virtualizationmanager", "early_virtmgr_vendor",
-    "hal_camera_default", "hal_graphics_composer_default", "hal_light_cuttlefish", "hal_sensors_default",
+    "hal_bluetooth_default", "hal_camera_default", "hal_graphics_composer_default", "hal_light_cuttlefish",
+    "hal_sensors_default",
     "hal_thermal_default", "hal_vibrator_default", "kernarium_gamepad", "libcuttlefish_rild",
     "platform_app_all_virtualizationmanager", "priv_app_all_virtualizationmanager", "shell_virtualizationmanager",
     "socket_vsock_proxy", "storageproxyd_system", "tombstone_transmit", "traced",
@@ -5864,8 +6754,8 @@ VSOCK_SOCKET_TYPES = frozenset({
     "virtualizationmanager_vendor", "virtualizationservice", "virtualizationservice_virtualizationmanager",
     "vmlauncher_app",
 })
-# The fork's own, each listening for the host alone: the fingerprint sensor (5561), iDroid's host services
-# application (5562) and the AAC codec store (5563).
+# The fork's own, each listening for the host alone: the fingerprint sensor (5565), iDroid's host services
+# application (5567) and the AAC codec store (5563).
 VSOCK_SOCKET_TYPES |= {"hal_fingerprint_default", "idroid_host_app", "mediacodec"}
 # SurfaceFlinger listens for the host that draws parts of the display, for captures (5566).
 VSOCK_SOCKET_TYPES |= {"surfaceflinger"}
@@ -5883,6 +6773,7 @@ SEAPP_CONTEXT_FILES = (
     "SYSTEM_EXT/etc/selinux/system_ext_seapp_contexts",
     "PRODUCT/etc/selinux/product_seapp_contexts",
     "VENDOR/etc/selinux/vendor_seapp_contexts",
+    "ODM/etc/selinux/odm_seapp_contexts",
 )
 
 
@@ -5955,6 +6846,30 @@ class CilSets:
                          if sum(member in operand for operand in operands) == 1)
 
 
+class EffectiveCilSets(CilSets):
+    """The sets as the policies state them together: a versioned name that a statement defines is a name of
+    its own, one that no statement defines stands for its current name, as the compatibility mapping gives
+    it, and an attribute of |attributes| that no statement fills holds nothing."""
+
+    def __init__(self, policies: tuple[bytes, ...], attributes: frozenset[str]) -> None:
+        super().__init__(policies, exact=True)
+        self.attributes = attributes
+
+    def current(self, name: str) -> str:
+        return name if name in self.definitions else CIL_PLATFORM_VERSION_SUFFIX.sub("", name)
+
+    @functools.cached_property
+    def universe(self) -> frozenset[str]:
+        named = {self.current(name) for name in super().universe}
+        return frozenset(named - self.definitions.keys() - self.attributes)
+
+    def members(self, name: str) -> frozenset[str]:
+        name = self.current(name)
+        if name in self.attributes and name not in self.definitions:
+            return frozenset()
+        return super().members(name)
+
+
 def parse_seapp_contexts(text: str) -> list[dict[str, str]]:
     """The entries of seapp_contexts files, in the order they stand: key=value fields."""
     entries = []
@@ -5968,14 +6883,299 @@ def parse_seapp_contexts(text: str) -> list[dict[str, str]]:
     return entries
 
 
-def check_vsock_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None:
-    """Of the types that may create, bind or listen on a vsock socket exactly the reviewed ones may, whatever
-    attribute grants it, and exactly the reviewed ones listen; no adb shell or ordinary application domain makes
-    one; and the shell cannot move adbd's own listener. Every grant counts, through attributes and set
-    expressions."""
+def check_init_only_transition(domain: str, policies: tuple[bytes, ...],
+                               rules_of: Callable[[str], list[SmsRule]]) -> None:
+    transitions = {
+        (cil_type_name(match[1]), cil_type_name(match[2]))
+        for policy in policies for match in CIL_TYPE_TRANSITION_RULE.finditer(policy)
+        if cil_type_name(match[3]) == domain
+    }
+    if transitions != {("init", f"{domain}_exec")}:
+        fail(f"{domain} is entered by {sorted(transitions)}, not only by init through {domain}_exec")
+    for rule in rules_of("process"):
+        if (rule.targets is not None and domain in rule.targets and "transition" in rule.permissions
+                and rule.sources - {"init"}):
+            fail(f"{sorted(rule.sources - {'init'})} may transition into {domain}: only init does")
+
+
+class SmsRule(NamedTuple):
+    """An allow rule as the text-message check reads it: the types its source and target stand for (a target of
+    None is the rule's own domain), its permissions, the source and target as the policy writes them, and
+    which partition policy contains it."""
+
+    sources: frozenset[str]
+    targets: frozenset[str] | None
+    permissions: frozenset[str]
+    source: bytes
+    target: bytes
+    policy_index: int
+
+    @property
+    def from_platform(self) -> bool:
+        return self.policy_index == 0
+
+    @property
+    def from_vendor(self) -> bool:
+        return self.policy_index == 1
+
+
+def speech_seapp_rank(entry: dict[str, str], platform: bool, target_sdk: int) -> tuple[int, ...] | None:
+    """Android seapp precedence for the ordinary, privileged speech app (android_seapp.c)."""
+    if any(entry.get(key, "false") != "false" for key in
+           ("issystemserver", "isephemeralapp", "fromrunas", "isisolatedcomputeapp", "issdksandboxaudit",
+            "issdksandboxnext")):
+        return None
+    if entry.get("seinfo", "platform") != "platform" or entry.get("isprivapp", "true") != "true":
+        return None
+
+    def rank(value: str | None, wanted: str) -> tuple[int, int] | None:
+        if value is None:
+            return (0, 0)
+        if value.endswith("*") and wanted.startswith(value[:-1]):
+            return (1, len(value))
+        return (2, 0) if value == wanted else None
+
+    user = rank(entry.get("user"), "_app")
+    name = rank(entry.get("name"), SPEECH_PACKAGE)
+    minimum = int(entry.get("mintargetsdkversion", "0"))
+    if user is None or name is None or minimum > target_sdk:
+        return None
+    return ("isephemeralapp" in entry, *user, "seinfo" in entry, *name, "isprivapp" in entry,
+            minimum, platform)
+
+
+# The service lookups the speech domain is granted and the ones it is refused quietly. The PROFILE
+# sets belong to the speech profile (ro.kernarium.speech=1), whose engine has the host voices and the
+# settings page: a build with the profile has them, and a build without it must not.
+SPEECH_ALLOWED_SERVICES = frozenset({
+    "activity_service", "package_service", "texttospeech_service", "audio_service",
+    "audioserver_service"})
+SPEECH_PROFILE_SERVICES = frozenset({
+    "accessibility_service", "activity_task_service", "uimode_service"})
+SPEECH_SILENCED_SERVICES = frozenset({
+    "gpu_service", "netstats_service", "content_capture_service", "mediametrics_service",
+    "app_function_service"})
+SPEECH_PROFILE_SILENCED_SERVICES = frozenset({
+    "autofill_service", "protolog_configuration_service", "sensitive_content_protection_service",
+    "voiceinteraction_service"})
+# The labels the domain's own new objects get, as the builder emits them for an application domain:
+# (target, class, object name, new type).
+SPEECH_TYPE_TRANSITIONS = frozenset({
+    ("tmpfs", "file", None, "appdomain_tmpfs"),
+    ("kernarium_speech", "anon_inode", '"[wrapfd]"', "kernarium_speech_wrapfd"),
+    ("kernarium_speech", "anon_inode", '"[io_uring]"', "kernarium_speech_block_io_uring"),
+    ("kernarium_speech", "anon_inode", '"[userfaultfd]"', "kernarium_speech_userfaultfd"),
+})
+
+
+def check_speech_policy(policies: tuple[bytes, ...], seapp_files: list[tuple[str, str]], target_sdk: int,
+                        speech_profile: bool) -> None:
+    """The packaged speech engine runs as a single named application without a vsock grant."""
+    domain = "kernarium_speech"
+    expected = {"user": "_app", "seinfo": "platform", "isprivapp": "true", "name": SPEECH_PACKAGE,
+                "domain": domain, "type": "app_data_file", "levelfrom": "all"}
+    defaults = {"issystemserver": "false", "fromrunas": "false", "isisolatedcomputeapp": "false",
+                "issdksandboxaudit": "false", "issdksandboxnext": "false", "mintargetsdkversion": "0"}
+    entries = [
+        (path.split("/", 1)[0] in ("SYSTEM", "SYSTEM_EXT", "PRODUCT"),
+         {key.lower(): value if key.lower() in ("domain", "type", "level") else value.lower()
+          for key, value in entry.items()})
+        for path, text in seapp_files for entry in parse_seapp_contexts(text)
+    ]
+    declared = [
+        {key: value for key, value in entry.items() if defaults.get(key) != value}
+        for _, entry in entries
+        if entry.get("domain") == domain
+    ]
+    if declared != [expected]:
+        fail(f"seapp_contexts must select {domain} for {SPEECH_PACKAGE} exactly")
+    applicable = [(rank, entry) for platform, entry in entries
+                  if (rank := speech_seapp_rank(entry, platform, target_sdk)) is not None]
+    # libselinux picks the first matching entry with the requested output field.
+    for fields in (("domain", "levelfrom", "level"), ("type", "levelfrom", "level")):
+        matches = [(rank, entry) for rank, entry in applicable if fields[0] in entry]
+        highest = max(rank for rank, _ in matches)
+        if any(entry.get(field) != expected.get(field)
+               for rank, entry in matches if rank == highest for field in fields):
+            fail(f"seapp_contexts precedence changes the speech app's {fields[0]} mapping")
+    statements = [cil_statements(policy) for policy in policies]
+    attribute_sets = tuple(
+        "".join(f"{cil_text(form)}\n" for _, form in found if form[0] == "typeattributeset").encode()
+        for found in statements)
+    attributes = frozenset(name.decode() for policy in policies for name in CIL_TYPE_ATTRIBUTE.findall(policy))
+    sets, effective = CilSets(attribute_sets), EffectiveCilSets(attribute_sets, attributes)
+    for attribute in ("appdomain", "coredomain"):
+        if domain not in effective.members(attribute):
+            fail(f"{domain} is not in {attribute}")
+    for attribute in ("mlstrustedsubject", "unconstrained_vsock_violators"):
+        if domain in sets.members(attribute) | effective.members(attribute):
+            fail(f"{domain} is in {attribute}")
+    check_speech_rules(statements, sets, effective, EffectiveCilSets(attribute_sets[:1], attributes),
+                       speech_profile)
+
+
+class SpeechNamedRule(NamedTuple):
+    kind: str
+    target: str
+    object_class: str
+    permissions: frozenset[str]
+    # "profile" (a build with the speech profile has it and no other may); "relay" (accepted with
+    # the speech profile only); "inherited" (what app_domain, or a compiler spelling an attribute
+    # rule out per domain, gives every application domain; accepted where it stands)
+    presence: str
+
+
+# The speech domain's own rules other than service_manager lookups, each on the literal target here.
+SPEECH_NAMED_RULES = (
+    SpeechNamedRule("allow", "kernarium_speech_userfaultfd", "anon_inode",
+                    frozenset({"ioctl", "read", "create"}), "inherited"),
+    SpeechNamedRule("allow", "appdomain_tmpfs", "file",
+                    frozenset({"read", "write", "getattr", "map", "execute"}), "inherited"),
+    SpeechNamedRule("allow", "appdomain", "memfd_file",
+                    frozenset({"read", "write", "getattr", "map", "execute"}), "inherited"),
+    SpeechNamedRule("allow", SPEECH_SOCKET_TYPE, "sock_file", frozenset({"write"}), "relay"),
+    SpeechNamedRule("allow", SPEECH_RELAY, "unix_stream_socket", frozenset({"connectto"}), "relay"),
+    SpeechNamedRule("dontaudit", "graphics_device", "chr_file", frozenset({"getattr"}), "profile"),
+)
+
+
+def check_speech_rules(statements: list[tuple[tuple[tuple[str, ...], list[object]], ...]], sets: CilSets,
+                       effective: EffectiveCilSets, platform: EffectiveCilSets, speech_profile: bool) -> None:
+    """The speech domain's own rules are the reviewed ones. |statements| are those of the policies,
+    the platform's first, |sets| and |effective| hold the sets of all of them, without version suffixes
+    and as they take effect, and |platform| holds those of the platform policy alone.
+
+    A rule is the domain's own when its source reaches the domain in effect, whether it names the
+    domain, an attribute that holds it or a set a compiler generates for several sources or a negation,
+    unless the domain inherits it with other domains: a platform rule on a set that keeps, in effect,
+    a member the platform policy gives it besides the domain, or a rule of another partition on
+    domain, appdomain or coredomain by that very name. Pinned: the kind, literal target, class and
+    permissions of each of the domain's own rules, its type transitions, that no such rule is
+    conditional, and that the rules a build requires name the domain itself. Not pinned: what an
+    inherited rule grants, and which shared attributes the domain joins. Two grants are refused
+    through any source, inherited ones too: a vsock_socket allow other than the platform's to every
+    ordinary application, and a find of a silenced service."""
+    domain = "kernarium_speech"
+    services, silenced = SPEECH_ALLOWED_SERVICES, SPEECH_SILENCED_SERVICES
+    if speech_profile:
+        services |= SPEECH_PROFILE_SERVICES
+        silenced |= SPEECH_PROFILE_SILENCED_SERVICES
+    refused = SPEECH_SILENCED_SERVICES | SPEECH_PROFILE_SILENCED_SERVICES
+    reviewed = {(rule.kind, rule.target, rule.object_class): rule for rule in SPEECH_NAMED_RULES
+                if speech_profile or rule.presence == "inherited"}
+    named = set()  # (kind, target, class) of the unconditional rules that name the domain
+    for index, policy in enumerate(statements):
+        for enclosing, form in policy:
+            kind = form[0]
+            if kind == "typeattributeset":
+                continue
+            if kind in ("typealiasactual", "typepermissive"):
+                if domain in form[1:]:
+                    fail(f"policy has a {kind} statement for {domain}")
+                continue
+            if len(form) < 4 or not isinstance(form[1], str):
+                fail(f"policy has a {kind} rule whose source is not a name: {cil_text(form)[:120]}")
+            source, target = form[1], form[2]
+            reached = effective.members(source)
+            if domain not in reached:
+                continue
+            # The class and permissions of an access rule written as one: (class (permission ...)).
+            object_class, permissions = None, frozenset()
+            listed = form[3] if len(form) == 4 and kind in ("allow", "dontaudit", "auditallow") else None
+            if (isinstance(target, str) and isinstance(listed, list) and len(listed) == 2
+                    and isinstance(listed[0], str) and isinstance(listed[1], list)
+                    and all(isinstance(item, str) for item in listed[1])):
+                object_class, permissions = listed[0], frozenset(listed[1])
+            if kind == "allow" and object_class == "vsock_socket":
+                if index == 0 and reached >= SMS_ORDINARY_APP_DOMAINS | {domain}:
+                    continue  # A platform grant inherited by the ordinary app domains.
+                fail(f"{domain} has a dedicated vsock_socket allow rule: {cil_text(form)[:120]}")
+            if (kind == "allow" and object_class == "service_manager" and "find" in permissions
+                    and (sets.members(CIL_PLATFORM_VERSION_SUFFIX.sub("", target))
+                         | effective.members(target)) & refused):
+                fail(f"policy grants {domain} an optional service_manager find: {cil_text(form)[:120]}")
+            if source != domain and (source in platform.definitions
+                                     and reached & (platform.members(source) - {domain})
+                                     if index == 0 else source in ("domain", "appdomain", "coredomain")):
+                continue  # Inherited with other domains.
+            if enclosing:
+                fail(f"policy has a conditional {kind} rule for {domain} inside {' '.join(enclosing)}: "
+                     f"{cil_text(form)[:120]}")
+            if kind == "typetransition":
+                transition = (target, form[3], form[4] if len(form) == 6 else None, form[-1])
+                if len(form) not in (5, 6) or transition not in SPEECH_TYPE_TRANSITIONS:
+                    fail(f"policy has an unreviewed typetransition rule for {domain}: {cil_text(form)[:120]}")
+                continue
+            if object_class is None or kind == "auditallow":
+                fail(f"policy has an unreviewed {kind} rule for {domain}: {cil_text(form)[:120]}")
+            label = CIL_PLATFORM_VERSION_SUFFIX.sub("", target)
+            if object_class == "service_manager":
+                wanted = services if kind == "allow" else silenced
+                single = target in wanted and effective.members(target) == {target}
+                if kind == "dontaudit" and not (single and permissions == {"find"}):
+                    fail(f"policy has an unreviewed service_manager dontaudit for {domain} on {label}: "
+                         f"{cil_text(form)[:120]}")
+                if kind == "allow" and "find" in permissions and not single:
+                    fail(f"policy grants {domain} an unreviewed service_manager find on {label}: "
+                         f"{cil_text(form)[:120]}")
+                accepted = permissions == {"find"}
+            else:
+                rule = reviewed.get((kind, target, object_class))
+                accepted = rule is not None and permissions == rule.permissions
+            if not accepted:
+                fail(f"policy has an unreviewed {kind} {object_class} rule for {domain} on {label} "
+                     f"with permissions {sorted(permissions)}: {cil_text(form)[:120]}")
+            if source == domain:
+                named.add((kind, target, object_class))
+    for label in sorted(services):
+        if ("allow", label, "service_manager") not in named:
+            fail(f"policy does not allow {domain} {label} service_manager find by named type")
+    for label in sorted(silenced):
+        if ("dontaudit", label, "service_manager") not in named:
+            fail(f"policy does not silence {domain} {label} service_manager find by named type")
+    for key, rule in reviewed.items():
+        if rule.presence == "profile" and key not in named:
+            fail(f"policy does not {'silence' if rule.kind == 'dontaudit' else 'allow'} {domain} "
+                 f"{rule.target} {rule.object_class} {' '.join(sorted(rule.permissions))} by named type")
+
+
+def check_vsock_policy(contexts: list[str], policies: tuple[bytes, ...], file_contexts: bytes,
+                       build_variant: str, speech_profile: bool) -> None:
+    """Of the types that may create, bind or listen on a vsock socket exactly the reviewed ones and the relays
+    of the image's profile (the clipboard's, and the speech relay with the speech profile) may, whatever
+    attribute grants it, and exactly those listen; no adb shell or ordinary application domain makes one; the
+    shell cannot move adbd's own listener; and the clipboard and speech relays hold what their own checks
+    review. Every grant counts, through attributes and set expressions. The policies start with platform and
+    vendor, in that order."""
     sets = CilSets(policies)
-    if not sets.members("appdomain"):
-        fail("the policy lists no type for appdomain: the check could not tell who runs applications")
+    if not sets.members("appdomain") or not sets.members("coredomain"):
+        fail("the policy lists no type for appdomain or coredomain: the check could not tell who runs applications")
+
+    def rules_of(object_class: str) -> list[SmsRule]:
+        """The allow rules of a class, in the order of the policies, the platform's first."""
+        wanted = object_class.encode()
+        return [
+            SmsRule(
+                sets.members(cil_type_name(source)),
+                None if target == b"self" else sets.members(cil_type_name(target)),
+                frozenset(permission.decode() for permission in permissions),
+                source,
+                target,
+                index,
+            )
+            for index, policy in enumerate(policies)
+            for source, target, rule_class, permissions in cil_rules(policy, CIL_ALLOW_RULE)
+            if rule_class == wanted
+        ]
+
+    profile_relays = {CLIP_RELAY}
+    if speech_profile:
+        profile_relays.add(SPEECH_RELAY)
+    elif (any(re.search(rb"(?<![a-zA-Z0-9_])kernarium_speech_(?:relay(?:_exec)?|socket)(?![a-zA-Z0-9_])", policy)
+              for policy in policies)
+          or file_context_label(file_contexts, SPEECH_RELAY_BINARY) == f"u:object_r:{SPEECH_RELAY}_exec:s0"
+          or file_context_label(file_contexts, SPEECH_SOCKET) == f"u:object_r:{SPEECH_SOCKET_TYPE}:s0"):
+        fail("speech relay policy is present without the speech relay profile")
 
     def holders(wanted: set[str]) -> set[str]:
         found: set[str] = set()
@@ -5988,14 +7188,14 @@ def check_vsock_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None
         return found
 
     creators = holders({"create", "bind", "listen"})
-    if creators != VSOCK_SOCKET_TYPES:
+    reviewed = VSOCK_SOCKET_TYPES | profile_relays
+    if creators != reviewed:
         fail(
             "the types that may create, bind or listen on a vsock socket are not the reviewed ones "
-            f"(unreviewed: {sorted(creators - VSOCK_SOCKET_TYPES)}; "
-            f"reviewed and missing: {sorted(VSOCK_SOCKET_TYPES - creators)})"
+            f"(unreviewed: {sorted(creators - reviewed)}; reviewed and missing: {sorted(reviewed - creators)})"
         )
     listeners = holders({"listen"})
-    reviewed_listeners = VSOCK_SOCKET_TYPES - VSOCK_TYPES_WITHOUT_LISTEN
+    reviewed_listeners = (VSOCK_SOCKET_TYPES - VSOCK_TYPES_WITHOUT_LISTEN) | profile_relays
     if listeners != reviewed_listeners:
         fail(
             "the types that may listen on a vsock socket are not the reviewed ones "
@@ -6020,6 +7220,261 @@ def check_vsock_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None
              "that moves adbd's own listener")
     if setters & ((set(sets.members("appdomain")) | {"shell"}) - {"system_app"}):
         fail(f"an adb shell or an application may set {ADB_LISTEN_ADDRS_PROPERTY}")
+
+    check_clipboard_policy(contexts, policies, sets, rules_of, file_contexts, build_variant)
+    if speech_profile:
+        check_speech_relay_policy(policies, sets, rules_of, file_contexts, build_variant)
+
+
+def check_clipboard_policy(contexts: list[str], policies: tuple[bytes, ...], sets: CilSets,
+                           rules_of: Callable[[str], list[SmsRule]], file_contexts: bytes,
+                           build_variant: str) -> None:
+    """SP11. Check effective socket grants, including grants through attributes."""
+    for path, label in ((CLIP_BINARY, CLIP_RELAY + "_exec"), (CLIP_SOCKET, CLIP_SOCKET_TYPE)):
+        if file_context_label(file_contexts, path) != f"u:object_r:{label}:s0":
+            fail(f"clipboard file contexts must label {path} as {label}")
+    if (CLIP_RELAY not in sets.members("coredomain")
+            or CLIP_RELAY not in sets.members("unconstrained_vsock_violators")
+            or CLIP_RELAY in sets.members("appdomain")):
+        fail("clipboard relay must be a plain core domain with direct vsock access")
+    if property_label(CLIP_BOOT_PROP, contexts) != "bootloader_prop":
+        fail("clipboard boot property lacks its platform-readable label")
+    for key in (f"ctl.{CLIP_SERVICE}", *(f"ctl.{action}${CLIP_SERVICE}" for action in
+                  ("start", "stop", "restart", "oneshot_on", "oneshot_off"))):
+        label = "ctl_kernarium_clipboard_prop"
+        if property_label(key, contexts) != label or not property_entry_is_exact(key, contexts):
+            fail(f"clipboard service control lacks its exact label for {key}")
+        for rule in rules_of("property_service"):
+            if rule.targets and label in rule.targets and "set" in rule.permissions and rule.sources - {"init"}:
+                fail(f"only init may control the clipboard relay through {key}")
+
+    required = set()
+    for rule in rules_of("vsock_socket"):
+        targets = rule.targets
+        if "system_server" in rule.sources and not (
+                rule.from_platform and rule.sources == {"system_server"}
+                and ((targets == {"priv_app_all_virtualizationmanager"}
+                      and rule.permissions <= {"getopt", "read", "write"})
+                     or (targets == {"aisealhostservice"}
+                         and (rule.source, rule.target, rule.permissions) == CLIP_AISEAL_PLATFORM_VSOCK_GRANT))):
+            fail("system_server holds an unexpected vsock right")
+        if CLIP_RELAY in rule.sources:
+            if (targets is not None and targets != {CLIP_RELAY}) or rule.permissions - CLIP_VSOCK_ALLOWED:
+                fail("clipboard relay holds unexpected vsock rights")
+            required.update(rule.permissions)
+        if targets and CLIP_RELAY in targets and rule.sources - {CLIP_RELAY} and not (
+                rule.from_platform and (rule.source, rule.target, rule.permissions) == SMS_PLATFORM_VSOCK_GRANT):
+            fail("another domain holds rights on the clipboard relay's vsock socket")
+    if CLIP_VSOCK_REQUIRED - required:
+        fail("clipboard relay lacks required vsock rights")
+    for object_class in ("sock_file", "unix_stream_socket"):
+        target, permissions = (CLIP_SOCKET_TYPE, {"write", "append"}) if object_class == "sock_file" else (
+            CLIP_RELAY, {"connectto"})
+        sources = set().union(*(rule.sources for rule in rules_of(object_class)
+                                if rule.targets and target in rule.targets and rule.permissions & permissions))
+        if sources != {"system_server"}:
+            fail(f"clipboard relay {object_class} client must be only system_server: {sorted(sources)}")
+
+    check_relay_grants(CLIP_RELAY, "clipboard", rules_of, build_variant)
+
+
+def check_relay_grants(relay: str, description: str, rules_of: Callable[[str], list[SmsRule]],
+                       build_variant: str) -> None:
+    # Check the relay's framework, network and file grants, including inherited rights.
+    forbidden = SMS_HOLDER_FORBIDDEN_CLASSES | {"file"}
+    for object_class in forbidden:
+        for rule in rules_of(object_class):
+            if relay not in rule.sources:
+                continue
+            if object_class == "file" and rule.targets == {relay + "_exec"}:
+                continue  # init_daemon_domain's entry point
+            if (object_class == "file" and rule.from_vendor and rule.source == b"domain"
+                    and rule.target == b"vendor_camera_config" and rule.targets == {"vendor_camera_config"}
+                    and rule.permissions == {"read", "getattr", "map", "open"}):
+                continue  # Cuttlefish's domain-wide camera property read
+            if not rule.from_platform or object_class in SMS_DAEMON_NO_GRANT_CLASSES:
+                fail(f"{description} relay holds a forbidden {object_class} grant")
+            reviewed = SMS_PLATFORM_DOMAIN_GRANTS.get(object_class)
+            if object_class == "binder" and build_variant != "user":
+                reviewed = {**(reviewed or {}), "su": SMS_DEBUGGABLE_SU_BINDER_RIGHTS}
+            if object_class == "chr_file":
+                device = rule.target.decode()
+                if (rule.source == b"domain" and rule.targets == {device}
+                        and rule.permissions == CLIP_PLATFORM_DOMAIN_DEVICES.get(device)):
+                    continue
+                reviewed = SMS_BINDER_DEVICES
+            if reviewed is not None and (rule.targets is None or any(
+                    rule.permissions - reviewed.get(target, frozenset()) for target in rule.targets)):
+                fail(f"{description} relay holds an unreviewed {object_class} grant")
+
+
+def cil_class_permissions(platform: bytes, object_class: bytes) -> set[bytes]:
+    """Expand the class and the common permission set named by classcommon."""
+    name = re.escape(object_class)
+    declared = re.search(rb"^\(class " + name + rb" \(([^)]*)\)\)$", platform, re.MULTILINE)
+    if declared is None:
+        fail(f"platform policy does not declare the {object_class.decode()} class")
+    permissions = set(declared[1].split())
+    shared = re.search(rb"^\(classcommon " + name + rb" (\w+)\)$", platform, re.MULTILINE)
+    if shared is not None:
+        definition = re.search(rb"^\(common " + re.escape(shared[1]) + rb" \(([^)]*)\)\)$",
+                               platform, re.MULTILINE)
+        if definition is None:
+            fail(f"platform policy does not declare common permissions for {object_class.decode()}")
+        permissions.update(definition[1].split())
+    if not permissions:
+        fail(f"platform policy has no permissions for the {object_class.decode()} class")
+    return permissions
+
+
+def check_speech_relay_policy(policies: tuple[bytes, ...], sets: CilSets,
+                              rules_of: Callable[[str], list[SmsRule]], file_contexts: bytes,
+                              build_variant: str) -> None:
+    engine = "kernarium_speech"
+    for path, label in ((SPEECH_RELAY_BINARY, SPEECH_RELAY + "_exec"), (SPEECH_SOCKET, SPEECH_SOCKET_TYPE)):
+        if file_context_label(file_contexts, path) != f"u:object_r:{label}:s0":
+            fail(f"speech relay file contexts must label {path} as {label}")
+    check_init_only_transition(SPEECH_RELAY, policies, rules_of)
+    for rule in rules_of("process"):
+        if rule.targets and SPEECH_RELAY in rule.targets and "dyntransition" in rule.permissions:
+            fail(f"{sorted(rule.sources)} may transition into {SPEECH_RELAY} without exec")
+    if (SPEECH_RELAY not in sets.members("coredomain")
+            or SPEECH_RELAY not in sets.members("mlstrustedsubject")
+            or SPEECH_RELAY not in sets.members("unconstrained_vsock_violators")
+            or SPEECH_RELAY in sets.members("appdomain")):
+        fail("speech relay must be a plain MLS-trusted core domain with direct vsock access")
+    for name, attributes in (
+        (SPEECH_RELAY + "_exec", ("exec_type", "system_file_type", "file_type")),
+        (SPEECH_SOCKET_TYPE, ("coredomain_socket", "file_type", "mlstrustedobject")),
+    ):
+        if any(name not in sets.members(attribute) for attribute in attributes):
+            fail(f"speech relay is missing required attributes for {name}")
+    permissions = set()
+    allowed = {"create", "bind", "listen", "accept", "read", "write"}
+    for rule in rules_of("vsock_socket"):
+        if SPEECH_RELAY in rule.sources:
+            if (rule.targets is not None and rule.targets != {SPEECH_RELAY}) or rule.permissions - allowed:
+                fail("speech relay holds unexpected vsock rights")
+            permissions.update(rule.permissions)
+        if rule.targets and SPEECH_RELAY in rule.targets and rule.sources - {SPEECH_RELAY} and not (
+                rule.from_platform and (rule.source, rule.target, rule.permissions) == SMS_PLATFORM_VSOCK_GRANT):
+            fail("another domain holds rights on the speech relay's vsock socket")
+    if permissions != allowed:
+        fail("speech relay lacks required vsock rights")
+
+    unix_permissions = set()
+    unix_allowed = {"listen", "accept", "read", "write", "getattr", "getopt"}
+    for rule in rules_of("unix_stream_socket"):
+        if rule.source != SPEECH_RELAY.encode():
+            continue
+        if (rule.targets is not None and rule.targets != {SPEECH_RELAY}) or rule.permissions - unix_allowed:
+            fail("speech relay holds unexpected dedicated UNIX stream rights")
+        unix_permissions.update(rule.permissions)
+    if unix_permissions != unix_allowed:
+        fail("speech relay lacks required UNIX stream rights")
+
+    for target, object_class, watched, required in (
+        (SPEECH_SOCKET_TYPE, "sock_file", {"write", "append"}, "write"),
+        (SPEECH_RELAY, "unix_stream_socket", {"connectto"}, "connectto"),
+    ):
+        clients = set()
+        usable = False
+        for rule in rules_of(object_class):
+            if rule.targets and target in rule.targets and rule.permissions & watched:
+                clients.update(rule.sources)
+                usable |= engine in rule.sources and required in rule.permissions
+        if clients != {engine}:
+            fail(f"speech relay {object_class} client must be only {engine}: {sorted(clients)}")
+        if not usable:
+            fail(f"speech engine lacks {required} on the speech relay {object_class}")
+
+    neverallows = [
+        (sets.members(cil_type_name(source)), sets.members(cil_type_name(target)), object_class, permissions)
+        for policy in policies
+        for source, target, object_class, permissions in cil_rules(policy, CIL_NEVERALLOW_RULE)
+        if target in (SPEECH_SOCKET_TYPE.encode(), SPEECH_RELAY.encode())
+    ]
+    for sources, target, object_class, required in (
+        (sets.members("domain") - {engine}, SPEECH_SOCKET_TYPE, b"sock_file", {b"write", b"append"}),
+        (sets.members("domain") - {engine, SPEECH_RELAY}, SPEECH_RELAY, b"unix_stream_socket", {b"connectto"}),
+        (sets.members("appdomain") | {"shell", "system_server"}, SPEECH_RELAY, b"vsock_socket",
+         cil_class_permissions(policies[0], b"vsock_socket")),
+    ):
+        # A source set can compile to separate rules. Check each source-permission
+        # pair so a permission denied to one domain cannot stand in for another.
+        uncovered = {(source, permission) for source in sources for permission in required}
+        for left, right, kind, denied in neverallows:
+            if target in right and object_class == kind:
+                permissions = required if denied == (b"all",) else required.intersection(denied)
+                uncovered.difference_update(
+                    (source, permission) for source in sources & left for permission in permissions
+                )
+        if uncovered:
+            fail(f"speech relay lacks the {object_class.decode()} neverallow")
+    check_relay_grants(SPEECH_RELAY, "speech", rules_of, build_variant)
+
+
+def check_speech_relay_init(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo],
+                            speech_profile: bool) -> None:
+    engine = "kernarium_speech"
+    expected = [
+        ["service", engine, SPEECH_RELAY_BINARY, "5564", engine, "KSPH", "1", "24", "16384",
+         f"--peer-type={engine}", "--peer-app", "--peer-user-zero", "--hold-host"],
+        ["class", "main"],
+        ["user", "nobody"],
+        ["group", "nobody"],
+        ["socket", engine, "stream", "0666", "system", "system", f"u:r:{SPEECH_RELAY}:s0"],
+    ]
+    for name, info in infos.items():
+        if "/etc/init/" not in name or not name.endswith(".rc"):
+            continue
+        commands = init_commands(read_small(archive, info).decode("utf-8", errors="strict"))
+        if name == SPEECH_INIT_ENTRY and speech_profile:
+            if commands != expected:
+                fail("speech relay init service differs from the reviewed profile")
+        elif any(SPEECH_RELAY_BINARY in fields
+                 or fields[:2] == ["service", engine]
+                 or (fields[0] in {"start", "exec_start", "restart", "enable"} and fields[1:] == [engine])
+                 or (len(fields) == 3 and fields[0] == "setprop"
+                     and fields[1] in {"ctl.start", "ctl.restart"} and fields[2] == engine)
+                 for fields in commands):
+            fail(f"{name} declares a second speech relay")
+
+
+def check_clipboard_init(payload: str) -> None:
+    """Section 3.6. Pin the listener profile, its socket and its only startup action."""
+    lines = [" ".join(line.split("#", 1)[0].split()) for line in payload.splitlines()]
+    lines = [line for line in lines if line]
+    expected = [
+        f"service {CLIP_SERVICE} {CLIP_BINARY} 5562 {CLIP_SERVICE} - 1 44 393264",
+        "class main",
+        "user nobody",
+        "group nobody",
+        "disabled",
+        f"socket {CLIP_SERVICE} stream 0660 system system u:r:{CLIP_RELAY}:s0",
+        f"on property:{CLIP_BOOT_PROP}=1",
+        f"start {CLIP_SERVICE}",
+    ]
+    if lines != expected:
+        fail("clipboard relay init service or boot trigger differs from the reviewed block")
+
+
+def check_clipboard_service_files(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
+    for name, info in infos.items():
+        if "/etc/init/" not in name or not name.endswith(".rc"):
+            continue
+        payload = read_small(archive, info).decode("utf-8", errors="strict")
+        if name == CLIP_INIT_RC:
+            check_clipboard_init(payload)
+            continue
+        for fields in init_commands(payload):
+            direct = fields[0] in {"start", "exec_start", "restart", "enable"} and fields[1:] == [CLIP_SERVICE]
+            control = (len(fields) == 3 and fields[0] == "setprop"
+                       and fields[1] in {"ctl.start", "ctl.restart", "ctl.interface_start"}
+                       and fields[2] == CLIP_SERVICE)
+            if CLIP_BINARY in fields or direct or control:
+                fail(f"{name} starts a second clipboard relay or bypasses its boot trigger")
+
 
 
 def check_adbd_launch_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None:
@@ -6437,19 +7892,38 @@ ADB_SECURE_PROPERTY = "ro.adb.secure"
 INCREMENTAL_PROPERTY = "ro.incremental.enable"
 
 
-def parse_properties(payload: str) -> dict[str, str]:
-    properties: dict[str, str] = {}
+def property_assignments(payload: str) -> list[tuple[str, str]]:
+    """Every assignment of a property file, as init reads one: blanks around a line, a key and a value
+    are dropped, a line that starts with # is a comment, and a line without = is nothing."""
+    assignments: list[tuple[str, str]] = []
     for line in payload.splitlines():
+        line = line.strip()
         key, separator, value = line.partition("=")
-        if separator and not key.startswith("#"):
-            properties[key] = value.strip()
-    return properties
+        if separator and not line.startswith("#"):
+            assignments.append((key.strip(), value.strip()))
+    return assignments
+
+
+def parse_properties(payload: str) -> dict[str, str]:
+    """The properties of a file by name, the last assignment of a name winning."""
+    return dict(property_assignments(payload))
 
 
 def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None:
     if info.file_size > 1 << 20:
         fail(f"property file is unexpectedly large: {info.filename}")
     payload = archive.read(info).decode("utf-8", errors="strict")
+    # Every assignment counts, not only the one that wins: a file that ends with the pinned value
+    # still defines the property another way above it, and which definition a loader keeps depends on
+    # the order of the files.
+    for key, value in property_assignments(payload):
+        if key in COMPILER_PROPERTIES and value != ABI.vendor_properties.get(key, ""):
+            fail(
+                f"{info.filename} sets {key}={value!r}, not "
+                f"{ABI.vendor_properties.get(key, '')!r}: the compiler's variant and features are "
+                "the vendor partition's alone, and another property file would override or "
+                "contradict it"
+            )
     for key, value in parse_properties(payload).items():
         if key.startswith("ro.virtual_ab."):
             fail(f"Virtual A/B property is forbidden in {info.filename}: {key}")
@@ -6462,12 +7936,24 @@ def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None
                 fail(f"unexpected ABI in {info.filename}: {key}={value!r}, not {expected!r}")
         if key == "ro.zygote" and value != ABI.vendor_properties["ro.zygote"]:
             fail(f"unexpected zygote in {info.filename}: {value}")
+        # Only a track that asks for the deep buffer reaches it: the property would also send
+        # flagless media to it (including a game's music), and with it the game's latency.
+        if key.strip() == AUDIO_DEEP_BUFFER_MEDIA:
+            fail(
+                f"{AUDIO_DEEP_BUFFER_MEDIA} is set in {info.filename}: media would no longer "
+                "keep the primary output unless it asks for the deep buffer"
+            )
         if key == OVERLAY_THEME_PROPERTY and (
             info.filename != NAVIGATION_DEFAULT_FILE or value != NAVIGATION_GESTURAL_OVERLAY
         ):
             fail(
                 f"{info.filename} sets {key}={value}: only {NAVIGATION_DEFAULT_FILE} names a default "
                 f"overlay, and only {NAVIGATION_GESTURAL_OVERLAY}, the gesture navigation default"
+            )
+        if key == SAFE_MODE_PROPERTY:
+            fail(
+                f"{info.filename} sets {key}={value}: only the host's one-shot safe-mode argument sets it, "
+                "and an image that set it always would start in Android's safe mode at every boot"
             )
         if key == MOTION_ORIENTATION_PROPERTY:
             fail(
@@ -6481,6 +7967,23 @@ def check_property_file(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> None
             )
         if key == DISPLAY_CUTOUT_PROPERTY:
             fail(f"{info.filename} sets {key}: the launch alone states the shape of the host's screens")
+        if key == BLUETOOTH_PROPERTY:
+            fail(
+                f"{info.filename} sets {key}={value}: the launch alone states whether the host offers "
+                "Bluetooth; a property file that set it would start the HAL and declare the features at "
+                "every boot"
+            )
+        if (
+            key.startswith("bluetooth.profile.")
+            and key.endswith(".enabled")
+            and key not in BLUETOOTH_STACK_PROPERTIES
+            and value.lower() not in FALSE_PROPERTY_VALUES
+        ):
+            fail(
+                f"{info.filename} enables {key}: the stack's profile set is GATT alone, and "
+                f"{BLUETOOTH_STACK_RC} turns off only the profiles it names, so another enabled profile "
+                "would run for a host that offers Bluetooth"
+            )
         if key == "persist.sys.usb.config":
             fail(
                 f"{info.filename} sets {key}={value}: USB debugging is off on a fresh data "
@@ -6561,41 +8064,188 @@ def check_abi_properties(
 
 
 def check_secondary_zygote(archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]) -> None:
-    """No product starts the secondary zygote at boot. init.rc never starts it;
-    with 32-bit applications the product's definition of it is disabled, a
-    oneshot and restarts nothing, and the system server starts it on demand.
-    The 64-bit-only product has neither the definition nor the property."""
-    init_rc = read_small(archive, infos[INIT_RC]).decode("utf-8", errors="strict")
-    for line in init_rc.splitlines():
+    """No product starts the 32-bit secondary zygote at boot. init.rc starts it only for zygote32_64,
+    whose secondary zygote is the 64-bit one; with 32-bit applications the multilib script defines it
+    disabled and starts it on each request of the system server."""
+    init_actions_by_trigger: list[tuple[str, list[str]]] = []
+    for line in read_small(archive, infos[INIT_RC]).decode("utf-8", errors="strict").splitlines():
         words = line.split("#", 1)[0].split()
-        if words[:1] in (["start"], ["restart"]) and "zygote_secondary" in words[1:]:
-            fail(f"{INIT_RC} starts the secondary zygote: {line.strip()}")
-    system_ext = parse_properties(
-        read_small(archive, infos["SYSTEM_EXT/etc/build.prop"]).decode("utf-8", errors="strict")
-    )
-    key, value = SECONDARY_ZYGOTE_ON_DEMAND
+        if not words:
+            continue
+        if words[0] in ("on", "service", "import"):
+            init_actions_by_trigger.append((" ".join(words), []))
+        elif init_actions_by_trigger:
+            init_actions_by_trigger[-1][1].append(" ".join(words))
+    for header, commands in init_actions_by_trigger:
+        for command in commands:
+            words = command.split()
+            if words[:1] in (["start"], ["restart"]) and "zygote_secondary" in words[1:] \
+                    and header != SECONDARY_ZYGOTE_INIT_RC_TRIGGER:
+                fail(f"{INIT_RC} starts the secondary zygote under '{header}': {command}")
     if not ABI.thirty_two_bit:
-        if key in system_ext:
-            fail(f"SYSTEM_EXT/etc/build.prop sets {key} on the 64-bit-only product")
         return
-    if system_ext.get(key) != value:
-        fail(f"SYSTEM_EXT/etc/build.prop lacks {key}={value}: the system server would not start "
-             f"the secondary zygote on demand")
-    text = read_small(archive, infos[SECONDARY_ZYGOTE_RC]).decode("utf-8", errors="strict")
-    lines = [line.split("#", 1)[0].strip() for line in text.splitlines()]
-    lines = [line for line in lines if line]
-    if lines[:1] != [SECONDARY_ZYGOTE_SERVICE]:
-        fail(f"{SECONDARY_ZYGOTE_RC} does not define the secondary zygote as the multilib script does: "
-             f"{lines[:1]}")
-    options = lines[1:]
-    for option in SECONDARY_ZYGOTE_OPTIONS:
-        if option not in options:
-            fail(f"{SECONDARY_ZYGOTE_RC} lacks '{option}': the secondary zygote would start at boot, "
-                 "start again by itself or not replace the multilib script's definition")
-    for option in options:
-        if option.split()[0] in ("service", "on", "import", "onrestart", "critical"):
-            fail(f"{SECONDARY_ZYGOTE_RC} holds '{option}': the definition starts nothing, restarts "
-                 "nothing and stops nothing else")
+    sections: list[tuple[str, list[str]]] = []
+    for line in read_small(archive, infos[MULTILIB_ZYGOTE_RC]).decode("utf-8", errors="strict").splitlines():
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        if words[0] in ("on", "service", "import"):
+            sections.append((" ".join(words), []))
+        elif sections:
+            sections[-1][1].append(" ".join(words))
+    services = [options for header, options in sections
+                if header.startswith(SECONDARY_ZYGOTE_SERVICE_PREFIX.rstrip())]
+    if len(services) != 1:
+        fail(f"{MULTILIB_ZYGOTE_RC} defines the secondary zygote {len(services)} times")
+    if "disabled" not in services[0]:
+        fail(f"{MULTILIB_ZYGOTE_RC} does not define the secondary zygote disabled: class main would start "
+             "it at boot")
+    for header, commands in sections:
+        if not header.startswith("on ") or header == SECONDARY_ZYGOTE_REQUEST_TRIGGER:
+            continue
+        for command in commands:
+            words = command.split()
+            if words[:1] in (["start"], ["restart"]) and "zygote_secondary" in words[1:]:
+                fail(f"{MULTILIB_ZYGOTE_RC} starts the secondary zygote under '{header}': {command}")
+    requests = [commands for header, commands in sections if header == SECONDARY_ZYGOTE_REQUEST_TRIGGER]
+    if not any("start zygote_secondary" in commands for commands in requests):
+        fail(f"{MULTILIB_ZYGOTE_RC} has no '{SECONDARY_ZYGOTE_REQUEST_TRIGGER}' action that starts the "
+             "secondary zygote: the system server's request would start nothing")
+
+
+def oat_header_features(name: str, payload: bytes) -> tuple[int, int]:
+    """The instruction set and the feature bitmap that the OAT header of an ART file records.
+
+    dex2oat writes the features it compiled for into the header (the key-value store of these
+    images keeps an empty command line). The header is where the ELF's oatdata symbol points."""
+    elf = android_image.elf_format(name, payload, error)
+    table = struct.unpack_from(elf.program_offset_format, payload, elf.section_offset_at)[0]
+    entry_size, count = struct.unpack_from("<HH", payload, elf.section_entry_at)
+    if (
+        not table
+        or not count
+        or entry_size < struct.calcsize(elf.section_header_format)
+        or table + entry_size * count > len(payload)
+    ):
+        fail(f"{name} has no readable section headers, so its OAT header cannot be found")
+    sections = [
+        struct.unpack_from(elf.section_header_format, payload, table + index * entry_size)
+        for index in range(count)
+    ]
+    symbol_size = struct.calcsize(elf.symbol_format)
+    for _, kind, _, _, offset, size, link, _, _, entry in sections:
+        if kind != android_image.SHT_DYNSYM:
+            continue
+        if link >= count or entry != symbol_size or size % symbol_size or offset + size > len(payload):
+            fail(f"{name} has a malformed dynamic symbol table")
+        _, _, _, _, string_offset, string_size, _, _, _, _ = sections[link]
+        if string_offset + string_size > len(payload):
+            fail(f"{name} has a dynamic string table outside the file")
+        strings = payload[string_offset : string_offset + string_size]
+        for position in range(offset, offset + size, symbol_size):
+            fields = struct.unpack_from(elf.symbol_format, payload, position)
+            if elf.elf_class == android_image.ELFCLASS32:
+                symbol, value, _, _, _, section = fields
+            else:
+                symbol, _, _, section, value, _ = fields
+            end = strings.find(b"\0", symbol)
+            if section == android_image.SHN_UNDEF or end < 0 or strings[symbol:end] != b"oatdata":
+                continue
+            for segment in android_image.program_headers(payload):
+                if (
+                    segment.kind == android_image.PT_LOAD
+                    and segment.address <= value < segment.address + segment.file_size
+                ):
+                    header = segment.offset + value - segment.address
+                    if header + OAT_HEADER_SIZE > min(segment.offset + segment.file_size, len(payload)):
+                        fail(f"{name}: the OAT header does not lie inside the file-backed part of its segment")
+                    if payload[header : header + 4] != OAT_MAGIC:
+                        fail(f"{name}: the oatdata symbol does not point at an OAT header")
+                    version = payload[header + OAT_VERSION_OFFSET : header + OAT_VERSION_OFFSET + 4]
+                    if version != OAT_VERSION:
+                        fail(
+                            f"{name}: the OAT version is {version!r}, not {OAT_VERSION!r}: the "
+                            "layout of the header the verifier reads is that version's"
+                        )
+                    return struct.unpack_from("<II", payload, header + OAT_INSTRUCTION_SET_OFFSET)
+    fail(f"{name} has no oatdata symbol: it is not an ART compiled file")
+
+
+def atomic_instruction_counts(name: str, payload: bytes) -> tuple[int, int]:
+    """The LSE atomic instructions and the load/store-exclusives among the instruction words of the
+    executable segments of an AArch64 ELF.
+
+    Compiled C++ takes its atomics from the target: with LSE the compiler emits compare-and-swap and
+    the atomic read-modify-write instructions, without it a load-exclusive and store-exclusive pair.
+    The masks are the encodings of CAS and CASP, of LD<op> (o3 = 0) and of SWP (o3 = 1, opc = 0), and
+    of LDXR, LDAXR, STXR, STLXR and the pair forms (CASP is tested first: its top bits are the
+    exclusive pair's). The rest of the atomic memory operation class is not LSE: LDAPR (FEAT_LRCPC)
+    and the 64-byte loads and stores (FEAT_LS64) have o3 = 1 and another opc, and load-acquire and
+    store-release are neither."""
+    elf = android_image.elf_format(name, payload, error)
+    android_image.check_aarch64_elf_header(name, payload, error)
+    program_offset, entry_size, entry_count = android_image.program_table(elf, payload)
+    atomics = exclusives = 0
+    for index in range(entry_count):
+        kind, flags, offset, _, _, file_size, _, _ = struct.unpack_from(
+            elf.program_header_format, payload, program_offset + index * entry_size
+        )
+        if kind != android_image.PT_LOAD or not flags & PF_EXECUTE:
+            continue
+        if offset + file_size > len(payload):
+            fail(f"{name} has an executable segment outside the file")
+        words = array.array("I")
+        words.frombytes(payload[offset : offset + file_size - file_size % 4])
+        if sys.byteorder != "little":
+            words.byteswap()
+        for word in words:
+            if word & 0xBFA07C00 == 0x08207C00:
+                atomics += 1  # CASP, which shares the exclusive pair's top bits
+            elif word & 0x3F800000 == 0x08000000:
+                exclusives += 1
+            elif (
+                word & 0x3F208C00 == 0x38200000  # LD<op>
+                or word & 0x3F20FC00 == 0x38208000  # SWP
+                or word & 0x3FA07C00 == 0x08A07C00  # CAS
+            ):
+                atomics += 1
+    return atomics, exclusives
+
+
+def check_compiler_targets(
+    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
+) -> None:
+    """The vendor properties describe the compiler of the code the image packages.
+
+    The vendor partition and the system partition come from one build only when the code says so: a
+    current vendor partition beside an older boot image or native libraries would carry properties
+    that no code agrees with."""
+    features = ABI.vendor_properties["dalvik.vm.isa.arm64.features"].split(",")
+    arm64_bitmap = OAT_ARM64_VARIANT_FEATURES
+    for feature in features:
+        arm64_bitmap |= OAT_ARM64_FEATURE_BITS[feature]
+    boot_images = [(BOOT_OAT_ARM64, OAT_INSTRUCTION_SET_ARM64, arm64_bitmap, "dalvik.vm.isa.arm64.features")]
+    if ABI.thirty_two_bit:
+        boot_images.append(
+            (BOOT_OAT_ARM, OAT_INSTRUCTION_SET_THUMB2, OAT_ARM_DEFAULT_FEATURES, "dalvik.vm.isa.arm.features"))
+    for entry, instruction_set, bitmap, property_name in boot_images:
+        recorded = oat_header_features(entry, read_small(archive, infos[entry], BOOT_OAT_LIMIT))
+        if recorded != (instruction_set, bitmap):
+            fail(
+                f"{entry} was compiled for instruction set {recorded[0]} with the feature bitmap "
+                f"{recorded[1]:#x}, not {instruction_set} with {bitmap:#x}: the vendor property "
+                f"{property_name}={ABI.vendor_properties[property_name]} describes another "
+                "build's compiler"
+            )
+    atomics, exclusives = atomic_instruction_counts(
+        NATIVE_TARGET_LIBRARY, read_small(archive, infos[NATIVE_TARGET_LIBRARY], NATIVE_LIBRARY_LIMIT)
+    )
+    if atomics <= exclusives:
+        fail(
+            f"{NATIVE_TARGET_LIBRARY} has {atomics} LSE atomic instructions and {exclusives} "
+            "load/store-exclusives: the native code was not compiled for ARMv8.2-A, which the "
+            "image's compiler properties describe"
+        )
 
 
 def check_erofs_policy(
@@ -6886,6 +8536,13 @@ AUDIO_RING_PROPERTIES = {
     "ro.hardware.audio.tinyalsa.period_size_multiplier": "4",
 }
 AUDIO_HAL_DOMAIN = "hal_audio_default"
+# The mixer outputs of the primary audio policy, in order: name -> flags.
+AUDIO_OUTPUT_PORTS = {
+    "primary output": "AUDIO_OUTPUT_FLAG_PRIMARY",
+    "deep_buffer": "AUDIO_OUTPUT_FLAG_DEEP_BUFFER",
+}
+AUDIO_DEEP_BUFFER_MEDIA = "audio.deep_buffer.media"
+XINCLUDE_NAMESPACE = "http://www.w3.org/2001/XInclude"
 
 
 def check_dexopt_filter_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None:
@@ -6933,6 +8590,15 @@ def check_audio_policy(
     except ET.ParseError as error:
         fail(f"cannot parse UML audio policy: {error}")
 
+    # The checks below read the primary policy as written. The overlay's file uses no XInclude,
+    # and one would put a module the checks never see (a board's primary-only module chosen
+    # over the two-output one left in its fallback, or the reverse) behind the ports they count.
+    if any(
+        element.tag.startswith("{" + XINCLUDE_NAMESPACE + "}") for element in primary_root.iter()
+    ):
+        fail("UML primary audio policy contains an XInclude: the verifier does not resolve "
+             "includes, so the module the framework loads would go unchecked")
+
     includes = {
         element.attrib["href"]
         for element in main_root.iter()
@@ -6958,17 +8624,42 @@ def check_audio_policy(
     profiles = elements("profile")
     device_ports = elements("devicePort")
     routes = elements("route")
+    # The outputs are exactly these two: the primary output (a fast mixer, the path of games and
+    # voice) and a deep-buffer output that only a track asking for a deep buffer reaches. The
+    # primary audio HAL declares the same two ports (route p0005): a policy port without one
+    # cannot be opened, and a third output has no substream of the Virtio sound device to use.
+    outputs = {
+        port.attrib.get("name"): port.attrib.get("flags")
+        for port in mix_ports
+        if port.attrib.get("role") == "source"
+    }
+    if outputs != AUDIO_OUTPUT_PORTS or [
+        port.attrib.get("name") for port in mix_ports if port.attrib.get("role") == "source"
+    ] != list(AUDIO_OUTPUT_PORTS):
+        fail("UML primary audio policy must declare exactly the two outputs "
+             f"{AUDIO_OUTPUT_PORTS}: {outputs}")
     if [port.attrib for port in mix_ports] != [
         {
             "name": "primary output",
             "role": "source",
             "flags": "AUDIO_OUTPUT_FLAG_PRIMARY",
         },
+        {
+            "name": "deep_buffer",
+            "role": "source",
+            "flags": "AUDIO_OUTPUT_FLAG_DEEP_BUFFER",
+        },
         {"name": "primary input", "role": "sink"},
     ]:
-        fail("UML primary audio policy must expose one ordinary mixer output "
-             "and one ordinary mixer input")
+        fail("UML primary audio policy must expose its primary and deep-buffer mixer "
+             "outputs and one ordinary mixer input")
     if [profile.attrib for profile in profiles] != [
+        {
+            "name": "",
+            "format": "AUDIO_FORMAT_PCM_16_BIT",
+            "samplingRates": "48000",
+            "channelMasks": "AUDIO_CHANNEL_OUT_STEREO",
+        },
         {
             "name": "",
             "format": "AUDIO_FORMAT_PCM_16_BIT",
@@ -6998,12 +8689,23 @@ def check_audio_policy(
         },
     ]:
         fail("UML primary audio policy must expose only its speaker and built-in microphone")
-    if [route.attrib for route in routes] != [
-        {"type": "mix", "sink": "Speaker", "sources": "primary output"},
-        {"type": "mix", "sink": "primary input", "sources": "Built-In Mic"},
+    # A route's sources are the names in a comma-separated list, each looked up by tag name
+    # (Serializer.cpp's RouteTraits deserializer, which adds the route to every one): their
+    # order is no part of the route, a repeated name and one led by a space are.
+    if [
+        (
+            {name: value for name, value in route.attrib.items() if name != "sources"},
+            collections.Counter(
+                source for source in route.attrib.get("sources", "").split(",") if source
+            ),
+        )
+        for route in routes
+    ] != [
+        ({"type": "mix", "sink": "Speaker"}, collections.Counter(AUDIO_OUTPUT_PORTS.keys())),
+        ({"type": "mix", "sink": "primary input"}, collections.Counter(["Built-In Mic"])),
     ]:
-        fail("UML primary audio routes do not connect the mixer to the speaker "
-             "and the built-in microphone to the input mixer")
+        fail("UML primary audio routes do not connect the primary and deep-buffer mixers to "
+             "the speaker and the built-in microphone to the input mixer")
     if [item.text for item in elements("item")] != ["Speaker", "Built-In Mic"]:
         fail("UML primary audio policy must attach only its speaker and built-in microphone")
     if set(re.findall(rb"AUDIO_DEVICE_IN_[A-Z0-9_]+", primary_payload)) != {
@@ -7041,7 +8743,7 @@ def check_audio_policy(
         # APEXes from their files without dm-verity or a loop device (route p0046).
         "apexd.config.erofs_file_backed_mount": "true",
         # Only preinstalled APEXes: one mount namespace and one round of APEX mounts
-        # (routes p0045 and p0046).
+        # (routes p0037 and p0046).
         "apexd.config.preinstalled_only": "true",
     }
     for property_name, expected in expected_properties.items():
@@ -7292,7 +8994,7 @@ def main() -> None:
                 if path.suffix == ".apex":
                     check_apex_payload_filesystem(archive, info)
                     apex_count += 1
-            if path.name in {"build.prop", "default.prop"}:
+            if path.name in {"build.prop", "default.prop", "prop.default"}:
                 check_property_file(archive, info)
             if path.parts[0] not in TARGET_PARTITIONS:
                 continue
@@ -7326,10 +9028,15 @@ def main() -> None:
         check_boot_wallpaper_wait(archive, infos)
         check_input_device_configuration(archive, infos)
         check_home_pin(archive, infos)
+        speech_profile = speech_version(archive) is not None
         check_application_manifests(archive, infos, build_variant)
         check_thermal_hal(archive, infos)
+        check_bluetooth(archive, infos)
         check_camera(archive, infos)
         check_gamepad_relay(archive, infos)
+        check_edges_power_save(archive, infos)
+        check_clipboard_service_files(archive, infos)
+        check_speech_relay_init(archive, infos, speech_profile)
         check_cas_hal(archive, infos)
         check_audio_hal(archive, infos)
         check_adbd_launch_properties(archive, infos)
@@ -7354,12 +9061,13 @@ def main() -> None:
         check_audio_policy(archive, infos)
         check_sound_library(archive, infos)
         check_abi_properties(archive, infos)
+        check_compiler_targets(archive, infos)
         check_video_encoders(archive, infos)
         check_audio_codecs(archive, infos)
         check_mesa_gles_stack(archive, infos)
         check_boot_policy(archive, infos, build_variant)
         check_kernel_policy(
-            archive, infos, kernel_config, kernel_release_file, build_variant
+            archive, infos, kernel_config, kernel_release_file, build_variant, speech_profile
         )
         check_ota_certificates(archive, infos, build_variant, args.signed)
         if sha256_member(archive, infos["BOOT/kernel"]) != sha256_path(args.kernel_elf):

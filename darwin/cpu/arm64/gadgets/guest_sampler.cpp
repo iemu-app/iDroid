@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "guest_sampler.hpp"
 
+#if UML_AOT
 #include "cpu/arm64/aot/aot_runtime.hpp"
+#endif
 #include "platform/host_wait.hpp"
 
 #include <cxxabi.h>
@@ -395,9 +397,11 @@ public:
 		start_unix_{std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::system_clock::now().time_since_epoch())}
 	{
+#if UML_AOT
 		const auto blob = aot::blob_range();
 		blob_begin_ = reinterpret_cast<std::uintptr_t>(blob.begin);
 		blob_end_ = reinterpret_cast<std::uintptr_t>(blob.end);
+#endif
 		targets_.reserve(256);
 		/* Host signals are the guest's interrupts and must never be
 		 * delivered to this thread; it inherits the blocked mask. */

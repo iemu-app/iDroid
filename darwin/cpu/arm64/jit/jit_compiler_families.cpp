@@ -58,6 +58,21 @@ bool JitCompilerFamilies::no_gprs_bound() const noexcept {
   });
 }
 
+void JitCompilerFamilies::begin_scratch_gpr_window() noexcept {
+  gpr_cache_enabled_ = true;
+  gpr_host_first_ = scratch_window_first;
+  window_saved_limit_ = gpr_host_limit_;
+  gpr_host_limit_ = scratch_window_size;
+}
+
+void JitCompilerFamilies::end_scratch_gpr_window() {
+  flush_gprs(dirty_gpr_mask());
+  gpr_slots_ = {};
+  gpr_cache_enabled_ = false;
+  gpr_host_first_ = 0;
+  gpr_host_limit_ = window_saved_limit_;
+}
+
 void JitCompilerFamilies::emit(std::uint32_t instruction) {
   static_cast<Arm64Emitter *>(family_emitter_)->emit(instruction);
 }
@@ -195,7 +210,7 @@ JitCompilerFamilies::allocate_gpr_slot(unsigned guest,
     /* A ZA slice index names W12-W15, so a streaming translation keeps
      * x12 free for the guest index. */
     if (slot.guest != unbound_guest ||
-        (streaming_translation() && resident_gpr_hosts[index] == 12U))
+        (streaming_translation() && gpr_host(index) == 12U))
       continue;
     slot.guest = guest;
     slot.stack_pointer = stack_pointer;
@@ -216,11 +231,11 @@ JitCompilerFamilies::read_native_gpr(unsigned guest, bool stack_pointer,
   if (slot) {
     auto &binding = gpr_slots_[*slot];
     if (!binding.loaded) {
-      emitter.load_x(resident_gpr_hosts[*slot], 15,
+      emitter.load_x(gpr_host(*slot), 15,
                      register_offset(guest, stack_pointer));
       binding.loaded = true;
     }
-    return {resident_gpr_hosts[*slot], true};
+    return {gpr_host(*slot), true};
   }
   emitter.load_x(fallback, 15, register_offset(guest, stack_pointer));
   return {fallback, false};
@@ -238,11 +253,11 @@ JitCompilerFamilies::write_native_gpr(unsigned guest, bool stack_pointer,
   if (slot) {
     auto &binding = gpr_slots_[*slot];
     if (reads_old && !binding.loaded)
-      emitter.load_x(resident_gpr_hosts[*slot], 15,
+      emitter.load_x(gpr_host(*slot), 15,
                      register_offset(guest, stack_pointer));
     binding.loaded = true;
     binding.dirty = true;
-    return {resident_gpr_hosts[*slot], true};
+    return {gpr_host(*slot), true};
   }
   if (reads_old)
     emitter.load_x(fallback, 15, register_offset(guest, stack_pointer));
@@ -272,7 +287,7 @@ std::optional<unsigned> JitCompilerFamilies::constrained_vector_source(
     std::uint32_t instruction) const noexcept {
   const auto &host = host_capabilities();
 
-  if (!floating_or_vector_primary_class(instruction))
+  if (!detail::floating_or_vector_primary_class(instruction))
     return std::nullopt;
 
   const auto half_long =
@@ -571,12 +586,12 @@ void JitCompilerFamilies::load_gpr(unsigned host, unsigned guest,
   const auto slot = find_gpr_slot(guest, stack_pointer);
   if (slot) {
     if (!gpr_slots_[*slot].loaded) {
-      emitter.load_x(resident_gpr_hosts[*slot], 15,
+      emitter.load_x(gpr_host(*slot), 15,
                      register_offset(guest, stack_pointer));
       gpr_slots_[*slot].loaded = true;
     }
-    if (resident_gpr_hosts[*slot] != host)
-      emitter.move_x(host, resident_gpr_hosts[*slot]);
+    if (gpr_host(*slot) != host)
+      emitter.move_x(host, gpr_host(*slot));
     return;
   }
   emitter.load_x(host, 15, register_offset(guest, stack_pointer));
@@ -589,8 +604,8 @@ void JitCompilerFamilies::store_gpr(unsigned host, unsigned guest,
   auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
   const auto slot = find_gpr_slot(guest, stack_pointer);
   if (slot) {
-    if (resident_gpr_hosts[*slot] != host)
-      emitter.move_x(resident_gpr_hosts[*slot], host);
+    if (gpr_host(*slot) != host)
+      emitter.move_x(gpr_host(*slot), host);
     gpr_slots_[*slot].loaded = true;
     gpr_slots_[*slot].dirty = true;
     return;
@@ -619,6 +634,18 @@ std::uint32_t JitCompilerFamilies::dirty_vector_mask() const noexcept {
 
 void JitCompilerFamilies::flush_gprs(std::uint16_t mask) {
   auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
+  if (bulk_gpr_flush_ && resident_across_links_ && mask == 0x7fffU) {
+    bool whole = true;
+    for (std::size_t index = 0; index < 15U; ++index)
+      whole = whole && gpr_slots_[index].guest == index &&
+              !gpr_slots_[index].stack_pointer;
+    if (whole) {
+      if (!bulk_flush_label_)
+        bulk_flush_label_ = emitter.make_label();
+      emitter.branch_link(*bulk_flush_label_);
+      return;
+    }
+  }
   for (std::size_t index = 0; index < gpr_slots_.size(); ++index) {
     const auto &slot = gpr_slots_[index];
     if ((mask & (1U << index)) == 0U || slot.guest == unbound_guest)
@@ -628,20 +655,22 @@ void JitCompilerFamilies::flush_gprs(std::uint16_t mask) {
       const auto &next = gpr_slots_[index + 1U];
       if ((mask & (2U << index)) != 0U && next.guest == slot.guest + 1U &&
           !slot.stack_pointer && !next.stack_pointer) {
-        emitter.store_pair_x(resident_gpr_hosts[index],
-                             resident_gpr_hosts[index + 1U], 15,
+        emitter.store_pair_x(gpr_host(index),
+                             gpr_host(index + 1U), 15,
                              register_offset(slot.guest, false));
         ++index;
         continue;
       }
     }
-    emitter.store_x(resident_gpr_hosts[index], 15,
+    emitter.store_x(gpr_host(index), 15,
                     register_offset(slot.guest, slot.stack_pointer));
   }
 }
 
 void JitCompilerFamilies::flush_vectors(std::uint32_t mask) {
   auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
+  if (vector_flush_prelude_ != nullptr)
+    vector_flush_prelude_(vector_flush_context_, mask);
   for (std::size_t index = 0; index < vector_slots_.size(); ++index) {
     const auto &slot = vector_slots_[index];
     if ((mask & (1U << index)) == 0U || slot.guest == unbound_guest)
@@ -834,15 +863,18 @@ void JitCompilerFamilies::emit_linked_exit(std::uint64_t target,
     /* No resolver deliberately selects fully unlinked code. A configured
      * resolver returning null means its stable table refused this target,
      * currently because that table reached capacity. The fallback remains
-     * correct executor-private code, but it is observably degraded and must
-     * not become the canonical shared translation for these guest bytes.
+     * correct executor-private code, but it is observably degraded.
      */
+    if (link_exit_counts_ != nullptr)
+      ++link_exit_counts_->direct_without_record;
     direct_link_refusals_ += link_resolver_ != nullptr;
     store_pc(target);
     emitter.return_constant(Event::continued, count);
     return;
   }
 
+  if (link_exit_counts_ != nullptr)
+    ++link_exit_counts_->direct_with_record;
   const auto fallback = emitter.make_label();
   const unsigned record = link_pointer_;
   const unsigned scratch = link_scratch_;
@@ -857,15 +889,24 @@ void JitCompilerFamilies::emit_linked_exit(std::uint64_t target,
    * data never contributes to the indexed native branch target.
    */
   emitter.subtract_immediate(20, 20, static_cast<unsigned>(count));
-  emitter.load_pair_x(16, 9, record, 0);
-  emitter.load_w(scratch, record, offsetof(JitBlockLink, allowed_selectors));
-  emitter.logical_shift_right_variable(scratch, scratch, 21);
-  emitter.test_zero(fallback, scratch, 0, false);
-  emitter.load_x(scratch, record, offsetof(JitBlockLink, internal_entry));
-  emitter.compare_zero(fallback, scratch, true, false);
+  /* The record's count and entry are adjacent: one pair load takes both. A
+   * record has selectors only with an entry (activate_link), so the selector
+   * test also covers an entry that is null. x16 holds the selectors. */
+  emitter.load_pair_x(9, scratch, record,
+                      offsetof(JitBlockLink, instruction_count));
+  emitter.load_w(16, record, offsetof(JitBlockLink, allowed_selectors));
+  emitter.logical_shift_right_variable(16, 16, 21);
+  emitter.test_zero(fallback, 16, 0, false);
 
   emitter.compare_register(20, 9);
   emitter.branch_condition(fallback, 3); // LO
+  if (count_link_transitions_) {
+    if (link_exit_counts_ != nullptr)
+      link_exit_counts_->traffic_words += 3;
+    emitter.load_x(9, 19, offsetof(JitChainState, link_transitions));
+    emitter.add_immediate(9, 9, 1);
+    emitter.store_x(9, 19, offsetof(JitChainState, link_transitions));
+  }
 
   /*
    * x15/x14 still hold CpuState/TLB, and the outer frame owns all chain
@@ -879,13 +920,15 @@ void JitCompilerFamilies::emit_linked_exit(std::uint64_t target,
 
   emitter.bind(fallback);
   emitter.add_immediate(20, 20, static_cast<unsigned>(count));
+  if (link_exit_counts_ != nullptr)
+    link_exit_counts_->first_fallbacks += !emitter.has_epilogue();
   store_pc(target);
   emitter.return_constant(Event::continued, count);
 }
 
 void JitCompilerFamilies::emit_indirect_linked_exit(
     unsigned target_host, bool writes_link, std::uint64_t source_pc,
-    std::size_t count, bool target_table) {
+    std::size_t count, IndirectTargetTable table) {
   auto &emitter = *static_cast<Arm64Emitter *>(family_emitter_);
   /*
    * Preserve the architectural target before BLR can replace a resident X30
@@ -918,15 +961,20 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
           : static_cast<const JitIndirectLink *>(
                 indirect_link_resolver_(indirect_link_context_, source_key));
   if (site == nullptr) {
+    if (link_exit_counts_ != nullptr)
+      ++link_exit_counts_->indirect_without_record;
     indirect_link_refusals_ += indirect_link_resolver_ != nullptr;
     emitter.store_x(8, 15, offsetof(CpuState, pc));
     emitter.return_constant(Event::continued, count);
     return;
   }
 
+  if (link_exit_counts_ != nullptr)
+    ++link_exit_counts_->indirect_with_record;
   const auto matched = emitter.make_label();
   const auto miss = emitter.make_label();
   const auto fallback = emitter.make_label();
+  const auto lookup = emitter.make_label();
   const auto undo_and_return_to_cpp = emitter.make_label();
   /* The site is in x13 (x11 where the registers stay in the host), the
    * matched record in x12 (x10). */
@@ -951,7 +999,7 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
   load_entry(offsetof(JitIndirectLink, entries) +
              sizeof(JitIndirectLinkEntry));
   emitter.compare_register(8, 9);
-  if (target_table) {
+  if (table == IndirectTargetTable::aarch32) {
     emitter.branch_condition(matched, 0); // EQ
     /* Neither cell holds the target: its entry in the executor's table, if
      * it was trained in this context, names the record x12. x13 stays the
@@ -966,6 +1014,10 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
     emitter.load_pair_x(16, record, record, 0);
     emitter.compare_register(9, 16);
     emitter.branch_condition(miss, 1); // NE
+  } else if (table == IndirectTargetTable::a64) {
+    /* A cell hit falls into the matched code below, as it does without a
+     * table; a miss of both cells takes the lookup placed after it. */
+    emitter.branch_condition(lookup, 1); // NE
   } else {
     emitter.branch_condition(miss, 1); // NE
   }
@@ -975,21 +1027,59 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
    * x12 is a stable host record selected by a guest-target equality test.
    * Only its host-published internal entry can reach BR below.
    */
-  emitter.load_pair_x(16, 9, record, 0);
-  emitter.load_w(site_register, record,
-                 offsetof(JitBlockLink, allowed_selectors));
-  emitter.logical_shift_right_variable(site_register, site_register, 21);
-  emitter.test_zero(fallback, site_register, 0, false);
-  emitter.load_x(site_register, record, offsetof(JitBlockLink, internal_entry));
-  emitter.compare_zero(fallback, site_register, true, false);
+  emitter.load_pair_x(9, site_register, record,
+                      offsetof(JitBlockLink, instruction_count));
+  emitter.load_w(16, record, offsetof(JitBlockLink, allowed_selectors));
+  emitter.logical_shift_right_variable(16, 16, 21);
+  emitter.test_zero(fallback, 16, 0, false);
 
   emitter.compare_register(20, 9);
   emitter.branch_condition(fallback, 3); // LO
+  if (count_link_transitions_) {
+    if (link_exit_counts_ != nullptr)
+      link_exit_counts_->traffic_words += 3;
+    emitter.load_x(9, 19, offsetof(JitChainState, link_transitions));
+    emitter.add_immediate(9, 9, 1);
+    emitter.store_x(9, 19, offsetof(JitChainState, link_transitions));
+  }
 
   /* The successor's entry takes its PC, the target, in pc_base_host. */
   if (position_independent())
     emitter.move_x(pc_base_host, 8);
   emitter.branch_register(site_register);
+
+  if (table == IndirectTargetTable::a64) {
+    emitter.bind(lookup);
+    /* Neither cell holds the target. Only a word-aligned address below 2^48
+     * can name a table entry (the key below ORs its marker into the target,
+     * so any other target would alias one that can); the rest go to the
+     * executor, which faults them as before. */
+    emitter.emit(0xf250'451fU); // tst x8, #0xffff000000000003
+    emitter.branch_condition(miss, 1); // NE
+    // eor x12, x8, x8, lsr #14: the index of jit_a64_target_index().
+    emitter.emit(0xca40'0000U | (14U << 10) | (8U << 16) | (8U << 5) | record);
+    emitter.ubfm(record, record, 2, 1U + jit_indirect_target_bits);
+    if (const auto salt = jit_a64_target_salt(source_key); salt != 0U) {
+      emitter.load_constant(16, salt);
+      emitter.emit(0xca00'0000U | (16U << 16) | (record << 5) | record);
+    }
+    emitter.load_x(16, 19, offsetof(JitChainState, indirect_targets));
+    emitter.add_shifted(record, 16, record, 4);
+    /* x9: jit_a64_target_key() of the target, with bit 62 (and bit 61 in a
+     * top-byte-ignore translation) ORed into x8. */
+    emitter.emit(top_byte_ignore_ ? 0xb243'0509U : 0xb242'0109U);
+    emitter.load_pair_x(16, record, record, 0);
+    emitter.compare_register(9, 16);
+    emitter.branch_condition(miss, 1); // NE
+    /* The entry's record names the translation the target had when it was
+     * trained, in whatever context that was. It is the target's here only
+     * if the record was activated in this chain's epoch. */
+    emitter.load_x(9, record, offsetof(JitBlockLink, activation_epoch));
+    emitter.load_x(16, 19, offsetof(JitChainState, indirect_target_tag));
+    emitter.compare_register(9, 16);
+    emitter.branch_condition(miss, 1); // NE
+    emitter.branch(matched);
+  }
 
   emitter.bind(miss);
   emitter.store_x(8, 15, offsetof(CpuState, pc));
@@ -999,9 +1089,9 @@ void JitCompilerFamilies::emit_indirect_linked_exit(
   emitter.branch(undo_and_return_to_cpp);
 
   emitter.bind(fallback);
-  /* x8 still holds the target PC; the matched record's key in x16 equals it
-   * only in mode 0, and a top-byte-ignore translation's key has a state bit
-   * beside the PC. */
+  /* x8 still holds the target PC, which is what is stored: a record's key
+   * is not the PC in every mode (a top-byte-ignore translation's key has a
+   * state bit beside it), and x16 holds the selectors here, not a key. */
   emitter.store_x(8, 15, offsetof(CpuState, pc));
   emitter.bind(undo_and_return_to_cpp);
   emitter.add_immediate(20, 20, static_cast<unsigned>(count));

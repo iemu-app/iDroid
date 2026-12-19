@@ -54,9 +54,23 @@ removed, and a build that leaves one is refused.
 EOF
 }
 
+# The features of ART's compiler: dex2oat for the boot image and the preopted
+# code, the on-device compiler and the runtime's JIT. The virtual CPU runs LSE
+# atomics and the dot product natively. Every CPU variant of ART that has LSE
+# also has half-precision arithmetic, which the engines run natively only when
+# the host has it and the AOT rewriter steps out on, so the board names the
+# list (BOARD_DEX2OAT_TARGET_INSTRUCTION_SET_FEATURES, which the build/make
+# topic of route p0002 reads) and keeps variant cortex-a53. It reaches the
+# generated dexpreopt config and the vendor property
+# dalvik.vm.isa.arm64.features, which the compiler and the JIT read at run
+# time. A variable given to m would be an environment variable, which the make
+# files override, so the build is checked, not told.
+ART_FEATURES=lse,dotprod
+
 verify_dexpreopt_config()
 {
-	python3 -B - "$1" "$OUTER_ROOT/tools/aot/libraries.txt" <<'PY'
+	python3 -B - "$1" "$ART_FEATURES" "$THIRTY_TWO_BIT_APPS" \
+		"$OUTER_ROOT/tools/aot/libraries.txt" <<'PY'
 import json
 import re
 import sys
@@ -134,8 +148,9 @@ if profile_only != expected_only:
     )
 # Every application whose odex the AOT artifact rewrites compiles speed.
 rewritten = re.findall(
-    r"^partial /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$",
-    Path(sys.argv[2]).read_text(encoding="utf-8"), re.MULTILINE)
+    r"^library /[a-z_]+/(?:priv-)?app/([^/]+)/oat/arm64/\1\.odex$",
+    Path(sys.argv[4]).read_text(encoding="utf-8"),
+    re.MULTILINE)
 speed = set(config.get("SpeedApps") or []) | set(config.get("SystemServerApps") or [])
 missing = sorted(set(rewritten) - speed)
 if not rewritten or missing:
@@ -143,6 +158,20 @@ if not rewritten or missing:
         "the applications whose odex tools/aot/libraries.txt names are not all "
         f"speed applications: {missing or 'the list names none'}"
     )
+# What dex2oat is told for each instruction set: the 64-bit compiler targets
+# the explicit feature list, and the 32-bit one, in a product with 32-bit
+# applications, is unchanged.
+variants = {"arm64": "cortex-a53"}
+features = {"arm64": sys.argv[2]}
+if sys.argv[3] == "true":
+    variants["arm"] = "cortex-a53"
+    features["arm"] = "default"
+for key, value in (("CpuVariant", variants), ("InstructionSetFeatures", features)):
+    if config.get(key) != value:
+        raise SystemExit(
+            f"generated dexpreopt config has {key}={config.get(key)!r}, "
+            f"expected {value!r}"
+        )
 print(f"verified generated dexpreopt policy: {config_path}")
 PY
 }
@@ -279,12 +308,25 @@ lunch "${LINEAGE24_PRODUCT}-${LINEAGE24_RELEASE_CONFIG}-${LINEAGE24_BUILD_VARIAN
 [[ "$(get_build_var TARGET_BUILD_VARIANT)" == "$LINEAGE24_BUILD_VARIANT" ]] ||
 	fail "lunch selected the wrong build variant"
 [[ "$(get_build_var TARGET_ARCH)" == arm64 ]] || fail "product is not arm64"
+# The 64-bit native code targets ARMv8.2-A with the dot product (LSE atomics)
+# and keeps the Cortex-A53 CPU variant: a variant that has LSE for ART also
+# has the half-precision arithmetic, and the native flags follow the variant.
+# The target also admits the LOR (LDLAR, STLLR) and DPB (DC CVAP) encodings,
+# which the guest does not implement or advertise; compilers do not emit them
+# on their own. ART's own features are ART_FEATURES, checked in the dexpreopt
+# config below.
+[[ "$(get_build_var TARGET_ARCH_VARIANT)" == armv8-2a-dotprod ]] ||
+	fail "architecture variant is not armv8-2a-dotprod"
+[[ "$(get_build_var TARGET_CPU_VARIANT)" == cortex-a53 ]] ||
+	fail "CPU variant is not cortex-a53"
 if [[ "$THIRTY_TWO_BIT_APPS" == true ]]; then
 	# 32-bit applications: the arm second architecture is ARMv8-A AArch32, the
-	# softfp armeabi-v7a ABI with its armeabi fallback, for a Cortex-A53, and
-	# native daemons and HALs stay 64-bit (BoardConfig.mk). The Cuttlefish topic
-	# (route p0001) inherits the multilib core, zygote64_32, whose secondary
-	# zygote the product starts on demand (lineage_andarium.mk).
+	# softfp armeabi-v7a ABI with its armeabi fallback, for a Cortex-A53. Both
+	# use the same arm runtime, and IGNORE_PREFER32_ON_DEVICE keeps native
+	# daemons and HALs 64-bit (BoardConfig.mk). The Cuttlefish topic (route
+	# p0001) inherits the multilib core, zygote64_32, whose secondary zygote
+	# the system server starts the first time a package needs it (routes p0037
+	# and p0007).
 	[[ "$(get_build_var UML_ANDROID_MULTILIB)" == true ]] ||
 		fail "the configuration chooses 32-bit applications, but UML_ANDROID_MULTILIB is not true"
 	[[ "$(get_build_var TARGET_2ND_ARCH)" == arm ]] || fail "product has no arm secondary architecture"
@@ -302,8 +344,6 @@ if [[ "$THIRTY_TWO_BIT_APPS" == true ]]; then
 		fail "ZYGOTE_FORCE_64 would leave no 32-bit ABI"
 	[[ "$(get_build_var IGNORE_PREFER32_ON_DEVICE)" == true ]] ||
 		fail "native daemons must stay 64-bit (IGNORE_PREFER32_ON_DEVICE)"
-	[[ " $(get_build_var PRODUCT_SYSTEM_EXT_PROPERTIES) " == *" ro.zygote.secondary_on_demand=true "* ]] ||
-		fail "the system server must start the secondary zygote on demand: ro.zygote.secondary_on_demand=true"
 else
 	# The product is 64-bit only: no second architecture and no 32-bit
 	# applications or zygote.
@@ -485,11 +525,10 @@ done
 	fail "TRUSTY_SYSTEM_VM must be disabled for the UML guest"
 PRODUCT_PACKAGES=" $(get_build_var PRODUCT_PACKAGES) "
 if [[ "$THIRTY_TWO_BIT_APPS" == true ]]; then
-	[[ "$PRODUCT_PACKAGES" == *" init.kernarium_zygote_secondary.rc "* ]] ||
-		fail "the definition that keeps the secondary zygote from starting at boot is absent"
-else
-	[[ "$PRODUCT_PACKAGES" != *" init.kernarium_zygote_secondary.rc "* ]] ||
-		fail "a 64-bit-only product has no secondary zygote to define"
+	# With 32-bit applications the zygotes are zygote64_32's, whose secondary
+	# zygote route p0037 leaves for the system server to start.
+	[[ "$PRODUCT_PACKAGES" == *" init.zygote64_32.rc "* ]] ||
+		fail "the zygote64_32 definition is absent from a product with 32-bit applications"
 fi
 [[ "$PRODUCT_PACKAGES" == *" android.hardware.sensors-service.multihal "* ]] ||
 	fail "the Android motion sensor service is absent"
@@ -501,6 +540,12 @@ fi
 	fail "the Andarium GNSS service is absent"
 [[ "$PRODUCT_PACKAGES" == *" android.hardware.thermal-service.andarium "* ]] ||
 	fail "the Andarium thermal service is absent"
+[[ "$PRODUCT_PACKAGES" == *" android.hardware.bluetooth-service.andarium "* ]] ||
+	fail "the Andarium Bluetooth service is absent"
+[[ "$PRODUCT_PACKAGES" == *" kernarium_bluetooth.rc "* ]] ||
+	fail "the init file that sets the stack to Low Energy GATT alone for a host that offers Bluetooth is absent"
+[[ "$PRODUCT_PACKAGES" == *" kernarium_bluetooth_settings.xml "* ]] ||
+	fail "the component overrides that enable the Settings pages of a host that offers Bluetooth are absent"
 [[ "$(get_build_var ODM_MANIFEST_SKUS)" == haptics ]] ||
 	fail "ODM_MANIFEST_SKUS must be exactly haptics: the vibrator HAL exists only in that SKU's manifest"
 for package in \
@@ -582,10 +627,14 @@ fi
 	fail "the script that applies the host's time zone is absent"
 [[ "$PRODUCT_PACKAGES" == *" kernarium_keyboard_default_script "* ]] ||
 	fail "the script that moves an older guest to the on-screen keyboard default is absent"
+[[ "$PRODUCT_PACKAGES" == *" kernarium_safe_mode.rc "* ]] ||
+	fail "the init file that turns the host's safe-mode argument into Android's safe mode is absent"
 [[ "$PRODUCT_PACKAGES" == *" kernarium_apps "* ]] ||
 	fail "the shell command that lists the launcher applications with their icons and starts one is absent"
 [[ "$PRODUCT_PACKAGES" == *" KernariumIcons "* ]] ||
 	fail "the application that draws the launcher applications' icons for that command is absent"
+[[ "$PRODUCT_PACKAGES" == *" kernarium_media "* ]] ||
+	fail "the shell command that reads Android's media session for the host is absent"
 [[ "$PRODUCT_PACKAGES" == *" TelephonyProvider "* ]] ||
 	fail "the provider that answers applications' SMS and carrier queries is absent"
 [[ "$PRODUCT_PACKAGES" == *" SecureElement "* ]] ||
@@ -867,13 +916,17 @@ for seed in json.load(open(sys.argv[1], encoding="utf-8"))["seeds"]:
 ' "$SEED_SOURCES") || fail "the seed sources are unreadable: $SEED_SOURCES"
 	[[ -z "$SEED_MODULE_LIST" ]] || mapfile -t SEED_MODULES <<<"$SEED_MODULE_LIST"
 fi
+# An analysis alone shows, before anything compiles, that the build took the
+# ART features from the board: the generated dexpreopt config names them.
+DEXPREOPT_CONFIG="$OUT_DIR_ABSOLUTE/soong/dexpreopt-${LINEAGE24_PRODUCT}.config"
+m -j"$JOBS" nothing
+verify_dexpreopt_config "$DEXPREOPT_CONFIG"
 m -j"$JOBS" target-files-package check_target_files_vintf \
 	sign_target_files_apks otatools "${SEED_MODULES[@]}"
 rm -rf -- "$FIRST_BOOT_OAT.new"
 python3 -B "$FIRST_BOOT_TOOL" build --aosp-source "$AOSP_SOURCE" --out-dir "$OUT_DIR" \
-	--product "$(basename -- "$PRODUCT_OUT")" --output "$AOSP_SOURCE/$FIRST_BOOT_OAT.new" \
-	--dexpreopt-config "$OUT_DIR_ABSOLUTE/soong/dexpreopt-${LINEAGE24_PRODUCT}.config" \
-	--previous "$AOSP_SOURCE/$FIRST_BOOT_OAT" --jobs "$JOBS"
+	--product "$(basename -- "$PRODUCT_OUT")" --dexpreopt-config "$DEXPREOPT_CONFIG" \
+	--output "$AOSP_SOURCE/$FIRST_BOOT_OAT.new" --previous "$AOSP_SOURCE/$FIRST_BOOT_OAT" --jobs "$JOBS"
 if [[ -d "$FIRST_BOOT_OAT" ]] && diff -r -q -- "$FIRST_BOOT_OAT" "$FIRST_BOOT_OAT.new" >/dev/null; then
 	rm -rf -- "$FIRST_BOOT_OAT.new"
 else
@@ -885,7 +938,6 @@ fi
 if [[ -n "$BUILD_NUMBER_VALUE" ]]; then
 	verify_build_number_properties "$OUT_DIR_ABSOLUTE" "$PRODUCT_OUT_ABSOLUTE" "$BUILD_NUMBER_VALUE"
 fi
-DEXPREOPT_CONFIG="$OUT_DIR_ABSOLUTE/soong/dexpreopt-${LINEAGE24_PRODUCT}.config"
 verify_dexpreopt_config "$DEXPREOPT_CONFIG"
 TARGET_FILES="$PRODUCT_OUT/obj/PACKAGING/target_files_intermediates/${LINEAGE24_PRODUCT}-target_files.zip"
 [[ -f "$TARGET_FILES" ]] || fail "target-files archive is missing: $TARGET_FILES"

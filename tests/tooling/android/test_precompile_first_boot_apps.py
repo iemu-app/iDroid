@@ -164,16 +164,40 @@ def check_makefile(tool, scratch: Path) -> None:
         fail(f"only system files join the artifact path allowed list: {allowed}")
 
 
+# The CPU variant and features of the product's one ISA: what the checked dexpreopt config tells dex2oat,
+# and so the flags of every invocation this product's modules record.
+ISA_TARGETS = {"arm64": ("cortex-a53", "lse,dotprod")}
+CONFIG_NAME = "out/soong/dexpreopt-andarium.config"
+
+
+def write_config(aosp: Path, targets: dict[str, tuple[str, str]] | None = None) -> Path:
+    """The generated dexpreopt config, with the CpuVariant and InstructionSetFeatures tables of Soong's
+    and its filters: Plain is a speed application, Settings an application of the system server's, and
+    every other one takes the default filter."""
+    targets = targets or ISA_TARGETS
+    config = aosp / CONFIG_NAME
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({
+        "DisablePreopt": False,
+        "CpuVariant": {isa: variant for isa, (variant, _) in targets.items()},
+        "InstructionSetFeatures": {isa: features for isa, (_, features) in targets.items()},
+        "SpeedApps": ["Plain", "SystemUI"], "SystemServerApps": ["Settings"],
+        "DefaultCompilerFilter": "verify", "PreoptFlags": ["--no-inline-from=x.jar"],
+    }), encoding="utf-8")
+    return config
+
+
 def build_fixture(root: Path) -> Path:
     aosp = root / "aosp"
+    write_config(aosp)
     bin_dir = aosp / "out/host/linux-x86/bin"
     write_executable(bin_dir / "aapt2", FAKE_AAPT2)
     write_executable(bin_dir / "debugfs", "#!/bin/sh\nexit 1\n")
     write_executable(bin_dir / "fsck.erofs", "#!/bin/sh\nexit 1\n")
     write_executable(bin_dir / "dex2oatd64", FAKE_DEX2OAT)
     # What the product records: an application and a library invocation for
-    # its one ISA.
-    for isa, variant, features in (("arm64", "cortex-a53", "default"),):
+    # its one ISA, with the flags the checked config tells dex2oat.
+    for isa, (variant, features) in ISA_TARGETS.items():
         for module, name, dex, location in (
                 ("App", "package.invocation", "App.apk", "/system/app/App/App.apk"),
                 ("Lib", "javalib.invocation", "Lib.jar", "/system/framework/Lib.jar")):
@@ -223,12 +247,6 @@ def build_fixture(root: Path) -> Path:
     for jar in ("libreq", "libopt"):
         (product / "system/framework").mkdir(parents=True, exist_ok=True)
         (product / f"system/framework/{jar}.jar").write_text("jar")
-    # Soong's generated dexpreopt configuration: Plain is a speed application, Settings an
-    # application of the system server's, every other one takes the default filter.
-    (aosp / "out/soong").mkdir(parents=True, exist_ok=True)
-    (aosp / "out/soong/dexpreopt-fixture.config").write_text(json.dumps({
-        "SpeedApps": ["Plain", "SystemUI"], "SystemServerApps": ["Settings"],
-        "DefaultCompilerFilter": "verify", "PreoptFlags": ["--no-inline-from=x.jar"]}))
     return aosp
 
 
@@ -273,7 +291,7 @@ def check_build_and_verify(tool, scratch: Path) -> None:
     aosp = build_fixture(scratch)
     log = scratch / "dex2oat.log"
     os.environ["FIXTURE_LOG"] = str(log)
-    config = aosp / "out/soong/dexpreopt-fixture.config"
+    config = aosp / CONFIG_NAME
     common = ["--aosp-source", str(aosp), "--out-dir", "out", "--dexpreopt-config", str(config)]
 
     recorded = aosp / "out/soong/.intermediates/x/dexpreopt"
@@ -324,6 +342,80 @@ def check_build_and_verify(tool, scratch: Path) -> None:
             fail(f"a dexpreopt configuration that cannot decide the filters must be refused ({needle}): {message}")
     config.write_text(config_text)
 
+    # An invocation whose ISA flags are not the checked config's is a leftover of another build, whatever
+    # its place in the sort order: an earlier-sorting application invocation and a library with other
+    # flags are passed over.
+    old_features, stale_features = "--instruction-set-features=lse,dotprod", "--instruction-set-features=default"
+
+    def leftover(module: str, name: str, source: str) -> None:
+        path = recorded / module / "oat/arm64" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        assert old_features in source
+        path.write_text(source.replace(old_features, stale_features).replace("/Lib/", f"/{module}/").replace(
+            "/App/", f"/{module}/").replace("--no-inline-from=core-oj.jar", "--no-inline-from=stale.jar"))
+
+    # "AStale" sorts before "App".
+    leftover("AStale", "package.invocation", arm64_text)
+    leftover("Other", "javalib.invocation", (recorded / "Lib/oat/arm64/javalib.invocation").read_text())
+    stale_run = scratch / "stale"
+    run_tool(tool, "build", *common, "--product", "andarium", "--output", str(stale_run))
+    stale_runs = invocations(log)
+    if not stale_runs:
+        fail("the build with leftover invocations compiled nothing")
+    for (location, isa), text in stale_runs.items():
+        variant, features = ISA_TARGETS[isa]
+        if [a for a in text if a.startswith("--instruction-set")] != [
+                f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
+                f"--instruction-set-features={features}"] or "--no-inline-from=core-oj.jar" not in text:
+            fail(f"{location} ({isa}) was compiled from an invocation that is not the checked config's: {text}")
+    log.unlink()
+    shutil.rmtree(stale_run)
+    shutil.rmtree(recorded / "AStale")
+    shutil.rmtree(recorded / "Other")
+
+    # An invocation counts when each ISA flag stands in it once, with the config's value. A template that
+    # names the features twice (the config's list, then a later one that takes a feature away) is
+    # a leftover too: an earlier-sorting one is passed over, and as the only one it refuses the build.
+    repeated = arm64_text.replace("/App/", "/AStale/").rstrip("\n") + "\n--instruction-set-features=-lse\n"
+    twice = recorded / "AStale/oat/arm64/package.invocation"
+    twice.parent.mkdir(parents=True)
+    twice.write_text(repeated.replace("--no-inline-from=core-oj.jar", "--no-inline-from=stale.jar"))
+    twice_run = scratch / "twice"
+    run_tool(tool, "build", *common, "--product", "andarium", "--output", str(twice_run))
+    for (location, isa), text in invocations(log).items():
+        features = [a for a in text if a.startswith("--instruction-set-features=")]
+        if features != [f"--instruction-set-features={ISA_TARGETS[isa][1]}"] or "--no-inline-from=stale.jar" in text:
+            fail(f"{location} ({isa}) was compiled from a template that repeats a flag: {features}")
+    log.unlink()
+    shutil.rmtree(twice_run)
+    shutil.rmtree(recorded / "AStale")
+    arm64_application.write_text(arm64_text.rstrip("\n") + "\n--instruction-set-features=-lse\n")
+    message = refuse()
+    arm64_application.write_text(arm64_text)
+    if "no recorded arm64 application dex2oat invocation with the checked config's flags" not in message \
+            or "'--instruction-set-features=-lse'" not in message:
+        fail(f"a template that repeats an ISA flag must refuse and show both of its flags: {message}")
+
+    # The flags that the config tells and no recorded invocation carries refuse the build, and the message
+    # names both.
+    write_config(aosp, {"arm64": ("cortex-a53", "default")})
+    message = refuse()
+    write_config(aosp)
+    if "no recorded arm64 application dex2oat invocation with the checked config's flags " \
+            "['--instruction-set=arm64', '--instruction-set-variant=cortex-a53', " \
+            "'--instruction-set-features=default']" not in message:
+        fail(f"a config that no recorded invocation matches must refuse and name the flags: {message}")
+    if "other flags recorded" not in message:
+        fail(f"the refusal must show the flags that were recorded: {message}")
+    for broken, wanted in (("{", "cannot read the dexpreopt config"),
+                           ('{"CpuVariant": {"arm64": "cortex-a53"}}',
+                            "has no InstructionSetFeatures for arm64")):
+        config.write_text(broken)
+        message = refuse()
+        if wanted not in message:
+            fail(f"an unreadable or incomplete config must refuse: {message}")
+    write_config(aosp)
+
     first = scratch / "first"
     run_tool(tool, "build", *common, "--product", "andarium", "--output", str(first), "--jobs", "2")
     manifest = json.loads((first / "manifest.json").read_text())
@@ -360,10 +452,11 @@ def check_build_and_verify(tool, scratch: Path) -> None:
         for kept in ("--boot-image", "--instruction-set", "--instruction-set-variant"):
             if kept not in flags:
                 fail(f"{kept} is Soong's flag and must be kept")
-        # The ISA flags and the boot image location are Soong's.
+        # The ISA flags are the ones Soong recorded, and the boot image location is Soong's.
+        variant, features = ISA_TARGETS[isa]
         isa_flags = [a for a in invocation if a.startswith("--instruction-set")]
-        if isa_flags != [f"--instruction-set={isa}", "--instruction-set-variant=cortex-a53",
-                         "--instruction-set-features=default"] or \
+        if isa_flags != [f"--instruction-set={isa}", f"--instruction-set-variant={variant}",
+                         f"--instruction-set-features={features}"] or \
                 "--boot-image=/system/framework/boot.art" not in invocation:
             fail(f"{location} ({isa}) did not keep Soong's ISA flags: {invocation}")
         for token, wanted in (("--compiler-filter", filters[location]), ("--compilation-reason", "prebuilt"),

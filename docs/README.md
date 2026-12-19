@@ -13,6 +13,7 @@ investigation date.
 | Platform hardware video encoder: discovery, cache, sessions, recovery | [`../darwin/platform/README.md`](../darwin/platform/README.md) |
 | Platform camera interface: discovery, sessions, controls, stills, the synthetic camera | [`../darwin/platform/README.md`](../darwin/platform/README.md) |
 | Virtio camera device: live and blocked sessions, frames, stills, metadata, calibration | [`../darwin/device/camera/README.md`](../darwin/device/camera/README.md) |
+| Virtio GPU device: what it answers while the request gate is held | [`../darwin/device/gpu/README.md`](../darwin/device/gpu/README.md) |
 | Virtio vsock: the host end of the guest's vsock device, for a service such as adbd | [`../darwin/device/vsock/README.md`](../darwin/device/vsock/README.md) |
 | Host AAC codecs for the Android image's Codec2 components, over vsock | [`../darwin/device/audio_codec/README.md`](../darwin/device/audio_codec/README.md) |
 | Virtio GNSS: the guest's `/dev/gnssN`, its wire contract and the NMEA epoch | [`../darwin/device/gnss/README.md`](../darwin/device/gnss/README.md) |
@@ -34,11 +35,13 @@ investigation date.
 | Android seeds: applications and files a release places in a guest's /data, their manifest, placement and adoption | [`android-seeds.md`](android-seeds.md) |
 | Kernarium iOS application | [`../Kernarium/README.md`](../Kernarium/README.md) |
 | Andarium iOS application (Android) | [`../Andarium/README.md`](../Andarium/README.md) |
-| Source both iOS applications share: the runtime loader, display and input, disk and zstd utilities | [`../GuestHost/README.md`](../GuestHost/README.md) |
+| Deckarium iOS application (the game interface on an x86-64 guest) | [`../Deckarium/README.md`](../Deckarium/README.md) |
+| Source the iOS applications share: the runtime loader, display and input, shader caches | [`../GuestHost/README.md`](../GuestHost/README.md) |
 | arm64 gadget engine internals | [`../darwin/cpu/arm64/gadgets/README.md`](../darwin/cpu/arm64/gadgets/README.md) |
 | arm64 JIT engine internals | [`../darwin/cpu/arm64/jit/README.md`](../darwin/cpu/arm64/jit/README.md) |
 | x86-64 gadget engine contracts | [`../darwin/cpu/x86_64/gadgets/README.md`](../darwin/cpu/x86_64/gadgets/README.md) |
-| macOS-only x86-64 JIT contracts | [`../darwin/cpu/x86_64/jit/README.md`](../darwin/cpu/x86_64/jit/README.md) |
+| x86-64 JIT contracts (macOS and the iOS device x86_64 runtime) | [`../darwin/cpu/x86_64/jit/README.md`](../darwin/cpu/x86_64/jit/README.md) |
+| Source formatting and lint policy | [`../tools/style/README.md`](../tools/style/README.md) and [style workflow](testing.md#canonical-host-workflows) |
 | External dependencies | [`../dependencies/README.md`](../dependencies/README.md) |
 | Kernel families | [`../kernel/README.md`](../kernel/README.md) |
 | Shared kernel contracts | [`../kernel/common/README.md`](../kernel/common/README.md) |
@@ -54,16 +57,4 @@ generators, together with what each one owns: the guest sources, patch series
 and boot files a producer builds from, and the runner for a corpus a generator
 writes. CMake and CTest may read or run those files in place.
 
-The project is licensed under GPL-2.0-or-later, with Apache-2.0 for the code
-that goes into the Android image and the licence of the patched project for a
-patch to another project. The root [`LICENSE`](../LICENSE) is the GPL-2.0 text
-and [`../LICENSES/`](../LICENSES/README.md) holds the rest.
-
-A document states the current contract of the subject it owns; rationale and
-decisions stay out of tracked files (the documentation policy in
-[`../AGENTS.md`](../AGENTS.md)). Machine-readable manifests, identities, and
-test inventories are the source of truth for exact lists and counts.
-
-The repository intentionally has no handoff, progress, evidence-index, or
-dated investigation documents. Durable results belong in the owner above;
-implementation history belongs in Git.
+Documentation policy is in [`../AGENTS.md`](../AGENTS.md).

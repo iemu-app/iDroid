@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 /// What the host and the guest's host services application
-/// (`app.iemu.idroid.host`) say on vsock 5562. Each frame is a little-endian
+/// (`app.iemu.idroid.host`) say on vsock 5567. Each frame is a little-endian
 /// header length (1 through 64 KiB) and body length (at most 64 MiB), a UTF-8
 /// JSON header whose `t` names the message, and the body. A side ignores a
 /// message or a field it does not know.
@@ -145,7 +145,7 @@ public enum HostServicesMessage: Equatable, Sendable {
     case speechVoices(request: Int)
     /// The device's voices, in the order the guest takes them
     /// (`GuestSpeech.listed`).
-    case speechVoicesReply(request: Int, voices: [SpeechVoice])
+    case speechVoicesReply(request: Int, voices: [HostSpeechVoice])
     /// The device's voices changed: the guest asks for them again.
     case speechChanged
     /// Text for the device to speak, whose audio comes back as `speechData`
@@ -1023,7 +1023,7 @@ public enum HostServicesMessage: Equatable, Sendable {
                 guard let id = entry["id"] as? String, let language = entry["lang"] as? String else {
                     throw Failure.malformed
                 }
-                return SpeechVoice(identifier: id, name: entry["name"] as? String ?? id, language: language,
+                return HostSpeechVoice(identifier: id, name: entry["name"] as? String ?? id, language: language,
                                    quality: .init(android: entry["quality"] as? Int ?? 0))
             }
             return .speechVoicesReply(request: request, voices: voices)
@@ -1293,7 +1293,7 @@ public struct HostServicesDecoder: Sendable {
 /// guest has answered. Events arrive on the stream's own queue, and a stop discards a
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
-    public static let port: UInt32 = 5562
+    public static let port: UInt32 = 5567
     public static let capabilities = [
         "clipboard", "config", "share", "sharesheet", "ime", "open", "media", "photos.pick", "camera", "preview",
         "location", "geocode", "network", "notifications", "share.receive", "webview", WebViewMessage.edgesCapability,

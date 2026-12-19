@@ -435,6 +435,34 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         ),
     )
     parser.add_argument(
+        "--safe-mode",
+        action="store_true",
+        help=(
+            "start the run's first boot in Android's safe mode (a release whose "
+            "image has the init file for it; a restart boots as usual)"
+        ),
+    )
+    parser.add_argument(
+        "--display-edges",
+        metavar="VALUE",
+        help=(
+            "tell Android the screen's shape at every boot "
+            "(--android-display-edges: 1/WxH/top/bottom/rt/rb/pad, the boot form "
+            "of the display edges request; W and H are the guest display's pixels)"
+        ),
+    )
+    parser.add_argument(
+        "--launcher-argument",
+        action="append",
+        default=[],
+        metavar="ARGUMENT",
+        help=(
+            "append one argument to the launcher's command line (repeatable; "
+            "write --launcher-argument=--option), for a test launcher's "
+            "options that the product launcher refuses"
+        ),
+    )
+    parser.add_argument(
         "--build",
         action="store_true",
         help="incrementally rebuild the macos-android17 executable before boot",
@@ -579,6 +607,12 @@ def emulator_command(
         *identity_arguments(options, instance),
         *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
         *root_arguments(options, release),
+        *(["--android-safe-mode"] if getattr(options, "safe_mode", False) else []),
+        *(
+            [f"--android-display-edges={options.display_edges}"]
+            if getattr(options, "display_edges", None) is not None
+            else []
+        ),
         # The guest reaches the Mac's network through host sockets, and its
         # listeners stay on the Mac's loopback, since this launcher turns ADB
         # authorization off.
@@ -612,6 +646,7 @@ def emulator_command(
         *([f"--android-media-folder={options.host_media.resolve()}"]
           if options.host_media else []),
         *[f"androidboot.{boot_property}" for boot_property in options.boot_property],
+        *getattr(options, "launcher_argument", []),
     ]
 
 
@@ -777,6 +812,11 @@ def plan_start(
     instance: Path,
 ) -> android_instance.Decision:
     """What the instance needs before this release starts on it."""
+    # A folder of a guest locked with the host's keys is refused before
+    # anything is decided, in a dry run too.
+    reason = android_instance.locked_folder(instance)
+    if reason is not None:
+        raise LauncherError(reason)
     try:
         state = android_instance.read_state(instance)
     except android_instance.InstanceError as error:

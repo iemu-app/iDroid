@@ -5,7 +5,7 @@ import Foundation
 
 /// A voice of the device's speech synthesizer, as Android's text-to-speech
 /// engine (`app.iemu.idroid.host.HostSpeech`) lists it.
-public struct SpeechVoice: Equatable, Sendable {
+public struct HostSpeechVoice: Equatable, Sendable {
     /// `AVSpeechSynthesisVoiceQuality`'s raw values.
     public enum Quality: Int, Sendable, Comparable {
         case standard = 1, enhanced, premium
@@ -42,7 +42,7 @@ public struct SpeechVoice: Equatable, Sendable {
 }
 
 /// Text the guest's engine asks the device to speak. `rate` and `pitch` are
-/// Android's, 100 being normal; `voice` is a `SpeechVoice.identifier` and
+/// Android's, 100 being normal; `voice` is a `HostSpeechVoice.identifier` and
 /// `language` a BCP 47 tag, either possibly absent.
 public struct SpeechRequest: Equatable, Sendable {
     public var id: Int
@@ -98,8 +98,8 @@ public enum GuestSpeech {
     /// tag (`AVSpeechSynthesisVoice(language:)`). A voice the device picks for
     /// the bare language comes first, then one it picks for its own tag, then
     /// higher quality, then by tag and name.
-    public static func listed(_ voices: [SpeechVoice], excluding excluded: Set<String> = [],
-                              defaultFor: (String) -> String?) -> [SpeechVoice] {
+    public static func listed(_ voices: [HostSpeechVoice], excluding excluded: Set<String> = [],
+                              defaultFor: (String) -> String?) -> [HostSpeechVoice] {
         var seen: Set<String> = []
         var defaults: [String: String?] = [:]
         func picked(_ tag: String) -> String? {
@@ -108,7 +108,7 @@ public enum GuestSpeech {
             defaults[tag] = found
             return found
         }
-        var ranked: [(voice: SpeechVoice, base: Bool, own: Bool)] = []
+        var ranked: [(voice: HostSpeechVoice, base: Bool, own: Bool)] = []
         for var voice in voices where !excluded.contains(voice.identifier) && seen.insert(voice.identifier).inserted {
             voice.language = normalized(voice.language)
             ranked.append((voice, picked(base(voice.language)) == voice.identifier,
@@ -129,7 +129,7 @@ public enum GuestSpeech {
     /// the guest's order: its own voice when listed, else the first of its
     /// language tag, else the first of its language; nil for the device's
     /// default voice.
-    public static func voice(for request: SpeechRequest, in voices: [SpeechVoice]) -> String? {
+    public static func voice(for request: SpeechRequest, in voices: [HostSpeechVoice]) -> String? {
         if let voice = request.voice, voices.contains(where: { $0.identifier == voice }) { return voice }
         guard let language = request.language.map(normalized), !language.isEmpty else { return nil }
         let tags = voices.map { normalized($0.language) }

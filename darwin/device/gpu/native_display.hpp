@@ -73,7 +73,8 @@ public:
         std::uint32_t destinationX,
         std::uint32_t destinationY,
         std::uint32_t width,
-        std::uint32_t height) override;
+        std::uint32_t height,
+        const FrameDescription& description) override;
     void fillSelfTestPattern() override;
     void setCpuFrameLayers(const std::vector<DisplayLayer>& layers) noexcept override;
     [[nodiscard]] PresentOutcome presentMetal(

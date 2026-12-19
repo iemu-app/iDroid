@@ -42,10 +42,8 @@ extension Phase {
 /// be on (`FoldSceneReader`) for the layout and for the rotation rule: the
 /// inner display of a folding iPhone turns like an iPad's, its cover is an
 /// iPhone's.
-final class AndariumHostingController<Content: View>: UIHostingController<Content>, SceneGeometryObserver {
+final class AndariumHostingController<Content: View>: GuestHostingController<Content>, SceneGeometryObserver {
     private let model: AppModel
-    /// The run's deferred edges; nil leaves SwiftUI's preference in charge.
-    private var deferredEdges: ScreenEdges?
     /// The edges the system has for a moment after a swipe from them ended,
     /// and the moment's number, which a later swipe moves on.
     private var releasedEdges: ScreenEdges = []
@@ -59,21 +57,16 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     /// the scene and the model.
     var inputsSource: (@MainActor () -> SceneUpdateInputs?)?
     private var phaseWatcher: PhaseWatcher?
-    private var pointerLockWatcher: PointerLockWatcher?
     let foldReader = FoldSceneReader()
-    /// The backing of the root view and of its window as they were before
-    /// the guest's display painted them black, for the screens that follow
-    /// the system appearance to get back.
-    private var viewPaintedForGuest = false
-    private var viewBackingBeforeGuest: UIColor?
-    private weak var windowPaintedForGuest: UIWindow?
-    private var windowBackingBeforeGuest: UIColor?
-
+    /// What the window says of its edges, for the whole-screen layout.
+    let screenReader = ScreenSceneReader()
     init(rootView: Content, model: AppModel) {
         self.model = model
         super.init(rootView: rootView)
         phaseWatcher = PhaseWatcher(model: model) { [weak self] in self?.phaseDidChange() }
-        pointerLockWatcher = PointerLockWatcher(model: model, controller: self)
+        observePointerLock(
+            wanted: { model.pointerLockWanted },
+            changed: { model.driver?.pointerLockDidChange($0) })
     }
 
     @available(*, unavailable)
@@ -85,8 +78,9 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     /// follows the device's orientation on a device that is no iPhone (a launch
     /// states it) keeps a portrait-only interface as an iPhone does. The one
     /// place that decides it for this scene's display, for the supported
-    /// orientations and the guest's policy.
-    private var interfaceRotates: Bool {
+    /// orientations and the guest's policy. A test that supplies the update's
+    /// inputs (`inputsSource`) reads it for theirs.
+    var interfaceRotates: Bool {
         let phoneLike = UIDevice.current.userInterfaceIdiom == .phone || model.followsDeviceOrientation
         return model.foldPose.interfaceRotates(idiomIsPhone: phoneLike)
     }
@@ -95,32 +89,14 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
         interfaceRotates ? .all : .portrait
     }
 
-    /// An Android application captured the pointer: iOS keeps the system's
-    /// pointer where it is and delivers the mouse's raw motion only, which the
-    /// guest takes. The system may refuse (a window that is not full screen).
-    override var prefersPointerLocked: Bool { model.pointerLockWanted }
-
-    // SwiftUI defers the left and right edges unless a view says otherwise,
-    // and on Home it hands the choice to a navigation child. In a run the
-    // root decides alone. A presented sheet supplies its own preference.
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-        guard let deferredEdges else { return super.preferredScreenEdgesDeferringSystemGestures }
-        return UIRectEdge(rawValue: deferredEdges.rawValue)
-    }
-
-    override var childForScreenEdgesDeferringSystemGestures: UIViewController? {
-        deferredEdges == nil ? super.childForScreenEdgesDeferringSystemGestures : nil
-    }
+    override var showsGuestDisplay: Bool { model.phase.showsGuestDisplay }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         foldReader.hingeDidChange = { [weak self] in self?.updateFold() }
         foldReader.attach(to: view)
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        updateBacking()
+        screenReader.probeDidLayout = { [weak self] in self?.updateFold() }
+        screenReader.attach(to: view)
     }
 
     /// Reads the folding display again and hands it to the model, which the
@@ -129,11 +105,16 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     /// the inner display changes whether the interface turns.
     private func updateFold() {
         let reading = foldReader.read(view)
-        guard reading != model.fold else { return }
-        let rotated = interfaceRotates
-        model.fold = reading
-        if interfaceRotates != rotated { setNeedsUpdateOfSupportedInterfaceOrientations() }
-        scheduleUpdate()
+        if reading != model.fold {
+            let rotated = interfaceRotates
+            model.fold = reading
+            if interfaceRotates != rotated { setNeedsUpdateOfSupportedInterfaceOrientations() }
+            scheduleUpdate()
+        }
+        // The window's edges, which the whole-screen layout reads on every
+        // device; the folding display's reading is part of it.
+        let screen = screenReader.read(view, fold: reading)
+        if screen != model.screen { model.screen = screen }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -148,7 +129,6 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        updateBacking()
         scheduleUpdate()
     }
 
@@ -157,56 +137,12 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
     }
 
     private func phaseDidChange() {
-        updateBacking()
+        updateGuestBacking()
         sceneGeometryDidChange()
-    }
-
-    /// While the guest's display is shown, the root view and its window are
-    /// black whatever the appearance. SwiftUI's own black layer
-    /// (`GuestLayer`) covers only what SwiftUI has laid out, and what shows
-    /// beyond it (a rotation, a window resize, the first frame of a phase,
-    /// the area outside the safe area before it lays out) is these two, which
-    /// follow the system and are white in the light appearance. Home, sheets
-    /// and the session's own controls are SwiftUI's and keep following the
-    /// system. Every layout pass runs this, so a backing is assigned only when
-    /// it is not black already: a layer is not dirtied for nothing.
-    private func updateBacking() {
-        guard isViewLoaded else { return }
-        if model.phase.showsGuestDisplay {
-            if !viewPaintedForGuest {
-                viewPaintedForGuest = true
-                viewBackingBeforeGuest = view.backgroundColor
-            }
-            if view.backgroundColor != .black { view.backgroundColor = .black }
-            if let window = view.window {
-                if windowPaintedForGuest !== window {
-                    restoreWindowBacking()
-                    windowPaintedForGuest = window
-                    windowBackingBeforeGuest = window.backgroundColor
-                }
-                if window.backgroundColor != .black { window.backgroundColor = .black }
-            }
-        } else {
-            if viewPaintedForGuest {
-                viewPaintedForGuest = false
-                view.backgroundColor = viewBackingBeforeGuest
-                viewBackingBeforeGuest = nil
-            }
-            restoreWindowBacking()
-        }
-    }
-
-    private func restoreWindowBacking() {
-        guard let window = windowPaintedForGuest else { return }
-        window.backgroundColor = windowBackingBeforeGuest
-        windowPaintedForGuest = nil
-        windowBackingBeforeGuest = nil
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // The window may have come after the phase did.
-        updateBacking()
         updateFold()
         scheduleUpdate()
     }
@@ -241,6 +177,12 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
             model.hostDrivesGuestRotation = SessionOrientationPolicy(
                 phase: inputs.phase, interfaceRotates: interfaceRotates).hostDrivesGuestRotation
             applyDeferral(inputs)
+            // The guest's display takes the strip the home indicator keeps
+            // only where a swipe from the bottom reaches it (`SessionPlan`).
+            // A moment's release of an edge does not resize it.
+            let defersBottom = SessionGestureDeferral.defersBottomEdge(
+                phase: inputs.phase, sceneSize: inputs.sceneSize, screenSize: inputs.screenSize)
+            if model.sessionDefersBottomEdge != defersBottom { model.sessionDefersBottomEdge = defersBottom }
             // One call per turn, whatever the number of layouts and geometry
             // updates that scheduled it.
             model.driver?.sceneGeometryDidChange()
@@ -251,10 +193,7 @@ final class AndariumHostingController<Content: View>: UIHostingController<Conten
         let deferral = SessionGestureDeferral(
             phase: inputs.phase, sceneSize: inputs.sceneSize, screenSize: inputs.screenSize,
             released: releasedEdges.union(overlayEdges))
-        if deferral.deferredEdges != deferredEdges {
-            deferredEdges = deferral.deferredEdges
-            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        }
+        setDeferredScreenEdges(deferral.deferredEdges)
     }
 }
 
@@ -305,51 +244,5 @@ private final class PhaseWatcher {
                 self?.changed()
             }
         }
-    }
-}
-
-/// Asks iOS to lock or release the pointer when the guest's wish changes, and
-/// tells the driver when iOS has done it. Observation reports a change on
-/// whichever thread made it, so the hop to the main actor does not carry the
-/// root's generic type, as for the phase.
-@MainActor
-private final class PointerLockWatcher {
-    private let model: AppModel
-    private weak var controller: UIViewController?
-    /// Read only by `deinit`, which cannot be isolated, after the last use.
-    nonisolated(unsafe) private var lockObserver: NSObjectProtocol?
-
-    init(model: AppModel, controller: UIViewController) {
-        self.model = model
-        self.controller = controller
-        observe()
-        lockObserver = NotificationCenter.default.addObserver(
-            forName: UIPointerLockState.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let scene = note.userInfo?[UIPointerLockState.sceneUserInfoKey] as? UIScene
-            MainActor.assumeIsolated { self?.lockStateChanged(scene) }
-        }
-    }
-
-    deinit {
-        if let lockObserver { NotificationCenter.default.removeObserver(lockObserver) }
-    }
-
-    private func observe() {
-        withObservationTracking {
-            _ = model.pointerLockWanted
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.observe()
-                self?.controller?.setNeedsUpdateOfPrefersPointerLocked()
-            }
-        }
-    }
-
-    private func lockStateChanged(_ scene: UIScene?) {
-        // Only the scene of this controller's window counts.
-        guard let controller, scene == nil || scene === controller.view.window?.windowScene else { return }
-        let locked = controller.view.window?.windowScene?.pointerLockState?.isLocked ?? false
-        model.driver?.pointerLockDidChange(locked)
     }
 }

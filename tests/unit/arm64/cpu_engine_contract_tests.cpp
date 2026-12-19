@@ -3,6 +3,7 @@
 #include "cpu/engine_factory.hpp"
 #include "cpu/arm64/aarch32/guest_key.hpp"
 #include "cpu/arm64/engine_execution.hpp"
+#include "cpu/arm64/jit/v2/v2_runtime.hpp"
 #include "platform/apple/host_features.hpp"
 #include "memory/static_guest_memory.hpp"
 #include "mach_vm_region_test_support.hpp"
@@ -651,6 +652,19 @@ void test_c_bridge_preserves_fault_direction_and_retry()
 	}
 }
 
+void test_v2_site_table_allocation_failure_is_recoverable()
+{
+	uml::cpu::arm64::jit::v2::SiteTable table{4};
+	uml::testing::fail_next_allocation();
+	require(!table.reserve_more(1), "v2 site table accepted a failed allocation");
+	require(table.size() == 0 && !uml::testing::cancel_pending_allocation_failure());
+	require(table.reserve_more(4), "v2 site table could not retry allocation");
+	uml::cpu::arm64::jit::v2::MemSite record;
+	record.pc = 0x1c0'0000U;
+	table.add(record);
+	require(table.size() == 1);
+}
+
 void test_production_translated_exception_contract()
 {
 	using uml::emulator::tests::JitBacking;
@@ -661,19 +675,40 @@ void test_production_translated_exception_contract()
 		(static_cast<std::uint32_t>(branch_delta >> 2U) & 0x03ff'ffffU);
 	unsigned long generation = 0x7800;
 
-	for (const auto kind : {uml::cpu::EngineKind::gadgets,
-		uml::cpu::EngineKind::jit}) {
+	/* A short JIT target fits the executor's compilation storage, so the
+	 * injection stays pending through the system call. The long legacy
+	 * target outgrows its compile arena and meets the allocation failure,
+	 * as the gadget target does. The first v2 memory unit needs a site
+	 * table, and retries placement when its allocation fails. */
+	struct Case {
+		uml::cpu::EngineKind kind;
+		bool long_target;
+	};
+	for (const auto test_case : {
+		Case{uml::cpu::EngineKind::gadgets, false},
+		Case{uml::cpu::EngineKind::jit, false},
+		Case{uml::cpu::EngineKind::jit, true}}) {
+		const auto kind = test_case.kind;
+		const auto long_target = test_case.long_target;
 		if (!uml::cpu::cpu_engine_available(kind))
 			continue;
-		auto engine = uml::cpu::make_cpu_engine(kind);
+		auto engine = uml::cpu::make_cpu_engine(
+			kind);
 		JitBacking first{1};
 		JitBacking second{1};
 		first.put32(0, 0x1e22'2820U); // fadd s0, s1, s2
 		first.put32(4, branch);        // b target
 		// The second block needs a fresh translation, so the injected
 		// allocation failure reaches it.
-		second.put32(0, 0xd503'3fdfU); // isb
-		second.put32(4, 0xd400'0001U); // svc #0
+		const unsigned target_instructions = long_target ? 64U : 2U;
+		if (long_target) {
+			for (unsigned index = 0; index < 63U; ++index)
+				second.put32(index * 4U, 0xf840'0020U); // ldur x0, [x1]
+			second.put32(63U * 4U, 0xd400'0001U); // svc #0
+		} else {
+			second.put32(0, 0xd503'3fdfU); // isb
+			second.put32(4, 0xd400'0001U); // svc #0
+		}
 		StaticGeneration state{generation};
 		state.map(base, first, PROT_READ | PROT_EXEC);
 		state.map(target, second, PROT_READ | PROT_EXEC);
@@ -681,6 +716,7 @@ void test_production_translated_exception_contract()
 		memory.set_generation(generation);
 		uml::cpu::arm64::CpuState cpu;
 		cpu.pc = base;
+		cpu.registers[1] = target; // the loads read the target's own page
 		const std::uint32_t one = 0x3f80'0000U;
 		std::memcpy(cpu.vectors[1].bytes.data(), &one, sizeof(one));
 		std::memcpy(cpu.vectors[2].bytes.data(), &one, sizeof(one));
@@ -696,9 +732,35 @@ void test_production_translated_exception_contract()
 			.boundary = fail_next_block_allocation,
 			.boundary_context = &boundary,
 		};
-		const auto failed = engine->run(request);
-		require(failed.reason == uml::cpu::ExitReason::fatal &&
-			failed.retired_instructions == 2 && cpu.pc == target,
+		if (kind == uml::cpu::EngineKind::jit && !long_target) {
+			const auto completed = engine->run(request);
+			require(completed.reason == uml::cpu::ExitReason::system_call &&
+				completed.retired_instructions == 4 &&
+				cpu.pc == target + 8 && boundary.blocks == 2,
+				"a fresh JIT translation did not run to the system call");
+			require(uml::testing::cancel_pending_allocation_failure(),
+				"a fresh JIT translation allocated from the heap");
+			require(!cpu.gadget_fp_active && native_fpcr() == caller_fpcr,
+				"the JIT run leaked the guest host environment");
+			++generation;
+			continue;
+		}
+		const auto outcome = engine->run(request);
+		if (kind == uml::cpu::EngineKind::jit) {
+			require(!uml::testing::cancel_pending_allocation_failure(),
+				"the long v2 memory target did not meet the allocation failure");
+			require(outcome.reason == uml::cpu::ExitReason::system_call &&
+				outcome.retired_instructions == 2U + target_instructions &&
+				cpu.pc == target + 4U * target_instructions &&
+				cpu.registers[0] == 0xf840'0020'f840'0020ULL,
+				"v2 site allocation retry lost guest progress");
+			require(!cpu.gadget_fp_active && native_fpcr() == caller_fpcr,
+				"v2 site allocation retry leaked the host FP environment");
+			++generation;
+			continue;
+		}
+		require(outcome.reason == uml::cpu::ExitReason::fatal &&
+			outcome.retired_instructions == 2 && cpu.pc == target,
 			"second-block allocation failure lost its retired prefix");
 		require(boundary.blocks == 1 &&
 			!uml::testing::cancel_pending_allocation_failure(),
@@ -710,7 +772,8 @@ void test_production_translated_exception_contract()
 		request.boundary_context = nullptr;
 		const auto retry = engine->run(request);
 		require(retry.reason == uml::cpu::ExitReason::system_call &&
-			retry.retired_instructions == 2 && cpu.pc == target + 8,
+			retry.retired_instructions == target_instructions &&
+			cpu.pc == target + 4U * target_instructions,
 			"translated engine was not reusable after exception cleanup");
 		require(!cpu.gadget_fp_active && native_fpcr() == caller_fpcr,
 			"successful retry did not retain balanced host state");
@@ -1039,6 +1102,7 @@ int main()
 		test_factory_contract();
 		test_all_engines_scope_unsupported_instruction_to_guest();
 		test_all_engines_preserve_fault_direction_and_retry();
+		test_v2_site_table_allocation_failure_is_recoverable();
 		test_production_translated_exception_contract();
 		test_gadget_post_execution_failure_preserves_prefix_and_reuse();
 		/* C-bridge engines are retained by the routed test Context. Exercise

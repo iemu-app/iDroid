@@ -82,6 +82,25 @@ uml_add_unit_test(NAME andarium-gamepad-protocol
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/gamepad-golden-frames.txt
     LABELS andarium)
 
+# The guest's Bluetooth HAL (android/lineage-24/overlay/bluetooth): the wire
+# format against the golden frames that AndariumCore checks too (the fixture's
+# path is the test's argument, so the file has one copy) and the reader that
+# turns a byte stream into frames, then the state machine between the stack and
+# a host stream that closes, stalls or answers late.
+add_executable(uml_andarium_bluetooth_wire_tests bluetooth_wire_tests.cpp)
+target_include_directories(uml_andarium_bluetooth_wire_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/android/lineage-24/overlay/bluetooth)
+uml_add_unit_test(NAME andarium-bluetooth-wire
+    COMMAND uml_andarium_bluetooth_wire_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bluetooth-golden-frames.txt
+    LABELS andarium)
+
+add_executable(uml_andarium_bluetooth_core_tests bluetooth_core_tests.cpp)
+target_include_directories(uml_andarium_bluetooth_core_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/android/lineage-24/overlay/bluetooth)
+uml_add_unit_test(NAME andarium-bluetooth-core
+    COMMAND uml_andarium_bluetooth_core_tests LABELS andarium)
+
 # The guest's camera HAL (android/lineage-24/overlay/camera/hal): its copy of the
 # camera device's records and controls against the wire header, the IDs and
 # stream tables that a host's cameras become, how a request's settings become
@@ -152,4 +171,26 @@ target_include_directories(uml_andarium_wifi_mac_tests PRIVATE
 uml_add_unit_test(NAME andarium-wifi-mac
     COMMAND uml_andarium_wifi_mac_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/wifi-mac-golden-vectors.txt
+    LABELS andarium)
+
+# The clipboard wire (vsock 5562; Andarium/AndariumCore ClipboardProtocol.swift,
+# android/lineage-24's clipboard monitor and relay): the golden file that both
+# ends read, by a reader of its layouts that shares nothing with the codec. The
+# fixture's path is the test's argument, so the file has one copy; the guest's
+# builder reads the same file.
+add_executable(uml_andarium_clipboard_protocol_tests clipboard_protocol_tests.cpp)
+uml_add_unit_test(NAME andarium-clipboard-protocol
+    COMMAND uml_andarium_clipboard_protocol_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/clipboard-golden-frames.txt
+    LABELS andarium)
+
+# The key store's wire (android/lineage-24, Andarium/AndariumCore
+# GuestKeyStoreProtocol.swift): the golden file that both ends read, by a reader
+# of its layouts that shares nothing with the codec. The fixture's path is the
+# test's argument, so the file has one copy; the guest's key HALs and bootstrap
+# are built against the same file.
+add_executable(uml_andarium_keystore_protocol_tests keystore_protocol_tests.cpp)
+uml_add_unit_test(NAME andarium-keystore-protocol
+    COMMAND uml_andarium_keystore_protocol_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/keystore-golden.txt
     LABELS andarium)

@@ -7,7 +7,10 @@ message `metadata/misc`, at a start), `instance.json`, which says which release
 the data was last started with, and `identity.json`, the installation's serial
 number and eth0 address, which the launcher makes (the emulator, from
 `--android-identity=`) and this module only keeps or deletes with the data,
-under the installation's lock (`identity.lock`, see `installation_lock`). A
+under the installation's lock (`identity.lock`, see `installation_lock`), and
+`identity.json.bluetooth` beside it, the installation's Bluetooth address and
+salt, which goes the same way: every name that starts with `identity.json` is
+the installation's identity. A
 launcher decides before every start whether the release it carries may run on
 that data (`decide`) and applies the decision (`apply`); the moment it sees the
 guest reach `sys.boot_completed` it calls `booted`, which counts a pending
@@ -65,6 +68,17 @@ SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 # Inside and outside it, numbers compare as integers.
 LEGACY_BUILD_FIRST = 2026110800
 LEGACY_BUILD_LAST = 2026110899
+
+
+# A folder of a guest locked with the host's keys (Andarium's key store): its
+# files start with this, and its record is of schema 3. These tools never read
+# or write one: a start here would boot a disk whose keys they do not hold.
+KEY_STORE_PREFIX = "keystore"
+KEY_STORE_SCHEMA = 3
+LOCKED_MESSAGE = (
+    "this folder holds a guest locked with Andarium's key store; "
+    "start it from Andarium"
+)
 
 
 class InstanceError(RuntimeError):
@@ -211,6 +225,8 @@ _STATE_KEYS = {
 
 
 def parse_state(document: Mapping[str, Any]) -> State:
+    if document.get("schema") == KEY_STORE_SCHEMA or "key_store" in document:
+        raise InstanceError(LOCKED_MESSAGE)
     if set(document) != _STATE_KEYS:
         raise InstanceError("instance.json keys differ from schema 1")
     if document["schema"] != SCHEMA:
@@ -244,6 +260,29 @@ def parse_state(document: Mapping[str, Any]) -> State:
     ):
         raise InstanceError("instance.json pending_update is malformed")
     return State(**{key: document[key] for key in _STATE_KEYS - {"schema"}})
+
+
+def locked_folder(instance: Path) -> str | None:
+    """Why this folder is not for these tools, or None: it holds a key store
+    file (`keystore.json`, or any name that starts with `keystore-`, in any
+    letter case) or an `instance.json` of schema 3."""
+    try:
+        names = [entry.name for entry in instance.iterdir()]
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    lowered = [name.lower() for name in names]
+    if any(
+        name == KEY_STORE_PREFIX + ".json" or name.startswith(KEY_STORE_PREFIX + "-")
+        for name in lowered
+    ):
+        return LOCKED_MESSAGE
+    try:
+        document = json.loads((instance / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(document, dict) and document.get("schema") == KEY_STORE_SCHEMA:
+        return LOCKED_MESSAGE
+    return None
 
 
 def read_state(instance: Path) -> State | None:
@@ -493,8 +532,9 @@ def installation_lock(instance: Path, limit: float = LOCK_SECONDS):
 
 
 def remove_identity(instance: Path) -> None:
-    """Delete the installation's identity and what a cut-short write of it left,
-    so the next start makes a new one."""
+    """Delete the installation's identity and its Bluetooth file, and what a
+    cut-short write of either left (every name that starts with the identity
+    file's), so the next start makes a new one."""
     for entry in instance.glob(IDENTITY_FILE + "*"):
         entry.unlink(missing_ok=True)
 
@@ -564,13 +604,24 @@ def apply(
         with installation_lock(instance):
             _revalidate(instance, decision)
             return _apply(instance, release, decision, now=now)
+    _refuse_locked(instance)
     return _apply(instance, release, decision, now=now)
 
 
+def _refuse_locked(instance: Path) -> None:
+    """Refuse a folder that holds a guest locked with Andarium's key store.
+    A start decided on an unlocked folder; a restore may have put a locked
+    installation there since, and these tools must not touch it."""
+    reason = locked_folder(instance)
+    if reason is not None:
+        raise InstanceError(reason)
+
+
 def _revalidate(instance: Path, decision: Decision) -> None:
-    """Refuse a create or restore whose ground has changed since it was
-    decided, before it deletes anything. A reset is the person's explicit
-    request and deletes whatever is there."""
+    """Refuse a reset, create or restore whose ground has changed since it
+    was decided, before it deletes anything. A reset is the person's explicit
+    request and deletes whatever is there, except a locked installation."""
+    _refuse_locked(instance)
     if decision.action == "create" and has_data(instance):
         raise InstanceError(
             "the instance's data appeared while this start waited for the "

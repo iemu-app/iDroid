@@ -12,7 +12,6 @@ void HardwareInputRun::begin()
     running_ = true;
     keyboard_ = false;
     mouse_ = false;
-    stylus_ = false;
 }
 
 void HardwareInputRun::end()
@@ -21,24 +20,16 @@ void HardwareInputRun::end()
     running_ = false;
     keyboard_ = false;
     mouse_ = false;
-    stylus_ = false;
 }
 
 void HardwareInputRun::applyLocked(Device device)
 {
     if (input_ == nullptr)
         return;
-    switch (device) {
-    case Device::keyboard:
+    if (device == Device::keyboard)
         input_->setKeyboardConnected(keyboard_);
-        break;
-    case Device::mouse:
+    else
         input_->setMouseConnected(mouse_);
-        break;
-    case Device::stylus:
-        input_->setStylusConnected(stylus_);
-        break;
-    }
 }
 
 void HardwareInputRun::attach(std::shared_ptr<HardwareInput> input)
@@ -51,8 +42,6 @@ void HardwareInputRun::attach(std::shared_ptr<HardwareInput> input)
         applyLocked(Device::keyboard);
     if (mouse_)
         applyLocked(Device::mouse);
-    if (stylus_)
-        applyLocked(Device::stylus);
 }
 
 std::shared_ptr<HardwareInput> HardwareInputRun::detach()
@@ -66,17 +55,7 @@ bool HardwareInputRun::request(Device device, bool connected)
     std::lock_guard lock(mutex_);
     if (!running_)
         return false;
-    switch (device) {
-    case Device::keyboard:
-        keyboard_ = connected;
-        break;
-    case Device::mouse:
-        mouse_ = connected;
-        break;
-    case Device::stylus:
-        stylus_ = connected;
-        break;
-    }
+    (device == Device::keyboard ? keyboard_ : mouse_) = connected;
     /* Applied with the lock held, so two requests reach the input in the order
      * they were recorded. */
     applyLocked(device);

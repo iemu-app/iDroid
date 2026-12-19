@@ -431,7 +431,8 @@ def build(args: argparse.Namespace) -> int:
         image_root = args.image_tree.resolve() if args.image_tree else unpack_release(
             args.release.resolve(), args.fsck_erofs.resolve(), work)
         image = Image(image_root)
-        tools = precompile.Tools(aosp, args.out_dir)
+        tools = precompile.Tools(aosp, args.out_dir,
+                                 config_flags=precompile.config_isa_flags(args.dexpreopt_config.resolve()))
         if not (tools.bin / "dex2oatd64").is_file():
             raise SeedError(f"missing host tool: {tools.bin / 'dex2oatd64'}")
         context = {
@@ -536,6 +537,10 @@ def main(argv: list[str] | None = None) -> int:
     building.add_argument("--aosp-source", type=Path, required=True,
                           help="the Android workspace: host tools and Soong's recorded dex2oat flags")
     building.add_argument("--out-dir", default="out")
+    building.add_argument("--dexpreopt-config", type=Path, required=True,
+                          help="Soong's generated, checked dexpreopt configuration "
+                               "(out/soong/dexpreopt-<product>.config): its ISA flags pick the recorded invocation "
+                               "the seeds compile with")
     building.add_argument("--signing-keys", type=Path, help="the private key directory (signer release)")
     building.add_argument("--java", type=Path, help="the JDK's java (default: the workspace's prebuilt JDK 21)")
     building.add_argument("--output", type=Path, required=True, help="the new seeds directory")

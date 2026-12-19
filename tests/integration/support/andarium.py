@@ -8,8 +8,10 @@ builds: ``ANDARIUM_START`` starts the guest without Home, the runtime's own
 ``KERNARIUM_*`` settings size it, and the guest's adbd listens on a loopback
 port of the device for ``iproxy``. The guest boots the system the application
 carries, and nothing is written into the container. The module also reads
-the console lines a run is judged by: the runtime's result and the thermal
-state at the start and the end.
+the console lines a run is judged by: the runtime's result, the thermal
+state at the start and the end, and whether the ahead-of-time component was
+entered (a run that asks for it with ``ANDARIUM_AOT=1`` and does not get it
+fails, with the reason the emulator gave).
 
 A device run keeps the phone silent: ``settings_for`` states
 ``ANDARIUM_HAPTICS=0``, so the application plays none of the guest's haptics
@@ -26,6 +28,7 @@ from dataclasses import dataclass
 import pathlib
 import re
 
+import aot_start
 import ios_device
 import slot_ports
 
@@ -38,6 +41,12 @@ THERMAL_STATE = re.compile(
     r"state=(nominal|fair|serious|critical) uptime=([0-9]+(?:\.[0-9]+)?)"
 )
 ADB_AUTH_OFF_LINE = "Kernarium: ADB authorization is off for this launch"
+# The translated libraries for a launch (Andarium/Andarium/Live/LaunchEnvironment.swift):
+# they are always on, "0" keeps them out of the run and "1" changes no start but
+# makes the runner insist that the run entered them; the launch states the
+# release it boots and the emulator's selection stays `automatic`, which falls
+# back to the engine, with the line aot_start reads, when the blob does not fit it.
+AOT_SETTING = "ANDARIUM_AOT"
 # The application reports losing and regaining focus, which a system alert
 # (iOS asking for local network access) causes until a person answers it.
 APPLICATION_ACTIVE_LINE = "Andarium: application active"
@@ -46,9 +55,9 @@ APPLICATION_INACTIVE_LINE = "Andarium: application inactive"
 # the Android runtime's binary identifies that build.
 AUTOMATION_SYMBOL = b"KERNARIUM_ANDROID_ADB_AUTH"
 ANDROID_RUNTIME_FRAMEWORKS = ("KRuntime_Android_6_18_4K",)
-# The application reads the memory setting in 64 MiB steps within the range
-# its ruler spans.
-MEMORY_MIB_RANGE = (1024, 4096)
+# Limits.runtimeMemoryRangeMiB caps requests at 1 TiB. The device may offer
+# less, in which case Andarium refuses an explicit size above its ceiling.
+MEMORY_MIB_RANGE = (1024, 1 << 20)
 MEMORY_MIB_STEP = 64
 START_MODES = ("normal",)
 SETTING_NAME = re.compile(r"(?:KERNARIUM|ANDARIUM)_[A-Z0-9_]+")
@@ -56,6 +65,18 @@ SETTING_NAME = re.compile(r"(?:KERNARIUM|ANDARIUM)_[A-Z0-9_]+")
 # application's own switch is the setting's absence.
 HAPTICS_SETTING = "ANDARIUM_HAPTICS"
 HAPTICS_OFF = "0"
+# What tells a Debug build that the debugger attached to it serves the JIT's
+# request: lldb would stop at the request and never serve it, so a Debug build
+# asks only when this says "1" (a Release build asks unless it says "0").
+JIT_DEBUGGER_SETTING = "ANDARIUM_JIT_DEBUGGER"
+# The JIT policy a launch states: "1" requires the JIT and "0" keeps the
+# gadgets. A launch that states none (any other value, such as "auto") meets
+# the start question and the greyed Start of a person's launch.
+JIT_SETTING = "ANDARIUM_JIT"
+# The test guest a harness launch uses, under Library/TestGuests
+# (Andarium/README.md#automation), and the names the application takes.
+INSTANCE_SETTING = "ANDARIUM_GUEST_INSTANCE"
+INSTANCE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SLOT_PORT_VARIABLE = slot_ports.SLOT_PORT_VARIABLE
 
 # A launch clears every inherited setting of either family, because one would
@@ -101,6 +122,31 @@ def require_adb_authorization_off(transcript: str) -> None:
         )
 
 
+def aot_asked(settings: Mapping[str, str]) -> bool | None:
+    """Whether the launch asks for the translated libraries (True), for none
+    (False) or leaves it to the application's own switch (None)."""
+    return aot_start.asked(settings.get(AOT_SETTING))
+
+
+def aot_record(settings: Mapping[str, str], transcript: str, final: bool = True,
+               booted: str = "") -> dict[str, object]:
+    """What a run asked of the ahead-of-time component and what the console
+    says it got at each start (a restart is another start), so that every
+    result records whether it was entered. `final` is for a console that will
+    not grow: every start it shows then needs its own complete line. `booted`
+    is the console as the run read it when the guest had booted: a boot after
+    it is another start."""
+    return aot_start.record(aot_asked(settings), transcript, final, booted)
+
+
+def aot_problem(record: Mapping[str, object]) -> str | None:
+    """The message of a run that asked for the translated libraries and did
+    not enter them at every start: it measures nothing of what it asked to
+    measure, so it fails. A run that asked for none, or left it to the
+    application, is not judged by the line."""
+    return aot_start.problem(record, f"{AOT_SETTING}=1")
+
+
 def host_port_from_slot(environment: Mapping[str, str]) -> int:
     """The guest slot's first port, the one the adb forward uses."""
     value = environment.get(SLOT_PORT_VARIABLE)
@@ -118,6 +164,26 @@ def validate_port(port: int) -> int:
     return port
 
 
+def launches_andarium(bundle_id: str, process_name: str) -> bool:
+    """Whether a launch is Andarium's: it names Andarium's identifier, or what
+    it launches is Andarium.app, which a copy signed under another identifier
+    still is. The case of either name does not matter."""
+    return (bundle_id.casefold() == BUNDLE_ID.casefold()
+            or process_name.casefold() == APPLICATION.process_name.casefold())
+
+
+def require_test_instance(
+        settings: Mapping[str, str], option: str) -> None:
+    """Refuse a harness launch that names no test guest, ``option`` being how
+    the caller's tool states a setting: such a launch opens the device's
+    ordinary virtual machine."""
+    if INSTANCE_NAME.fullmatch(settings.get(INSTANCE_SETTING, "")) is None:
+        raise AndariumError(
+            "a harness launch of Andarium uses a test guest, never the "
+            f"ordinary virtual machine: give {option} {INSTANCE_SETTING}=NAME "
+            "(1 to 64 letters, digits, - or _)")
+
+
 def settings_for(
     *,
     start: str = "normal",
@@ -127,9 +193,14 @@ def settings_for(
     engine: str,
     host_port: int,
     haptics: bool = False,
+    jit_debugger: bool = False,
     extra: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The application settings for one run, without the child prefix.
+
+    ``jit_debugger`` says the run's debugger is the stand-in that serves the
+    JIT's request: a Debug build then asks it (``JIT_DEBUGGER_SETTING``)
+    unless the caller's own ``extra`` setting says otherwise.
 
     The runtime's authorization setting is off because nobody is at the
     screen to answer the prompt; the guest's adbd listens on ``host_port`` of
@@ -160,7 +231,12 @@ def settings_for(
         # prepared its memory and the gadgets otherwise, so the runtime's own
         # selection stays "auto".
         settings["KERNARIUM_EXECUTION_ENGINE"] = "auto"
-        settings["ANDARIUM_JIT"] = "1"
+        settings[JIT_SETTING] = "1"
+    else:
+        # Andarium turns the JIT on by itself when a debugger is attached, so a
+        # run that measures the gadgets says so and keeps them whatever is
+        # attached; the application tells an attached debugger to leave.
+        settings[JIT_SETTING] = "0"
     if erase:
         settings["ANDARIUM_ERASE"] = "1"
     if not haptics:
@@ -174,6 +250,8 @@ def settings_for(
         if name in settings:
             raise AndariumError(f"{name} is set by the runner's own options")
         settings[name] = value
+    if jit_debugger:
+        settings.setdefault(JIT_DEBUGGER_SETTING, "1")
     return settings
 
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import Foundation
+import GuestHostCore
 
 /// What the iPhone, iPad or Mac running Andarium offers.
 public struct HostDevice: Equatable, Sendable {
@@ -31,17 +32,31 @@ public struct HostDevice: Equatable, Sendable {
     /// Whether the device has a camera the guest can be given: a built-in one,
     /// and not the iPad app on a Mac or on an Apple Vision Pro.
     public var hasCamera: Bool
+    /// Whether this installation was signed with Increased Memory Limit and
+    /// Extended Virtual Addressing, as the loader read them once at launch.
+    public var memoryEntitlements: MemoryEntitlements
+    /// Whether the system can show the Picture in Picture window that keeps
+    /// Android running when the person leaves Andarium. A host that does not say
+    /// offers no such choice, which Home leaves out.
+    public var supportsPictureInPicture: Bool
+
+    /// Whether this is the iPad app on an Apple Vision Pro, which has the
+    /// iPad's idiom and none of its hardware (`IPadAppHost`). The application
+    /// states it where it builds the host; a host that does not say is not one.
+    public var isiOSAppOnVision: Bool
 
     public enum Idiom: Equatable, Sendable { case phone, pad, mac }
 
     /// `processorCount` is the vCPU limit. Whoever builds a host says what kind
-    /// of device it is and whether it has haptics, a compass and a camera: a
-    /// default would let a host claim "an iPhone without a camera" by leaving
-    /// the argument out, and its notes and rows would silently go missing.
+    /// of device it is, whether it has haptics, a compass and a camera, and
+    /// what its signing gave it: a default would let a host claim "an iPhone
+    /// without a camera" or "signed with everything" by leaving the argument
+    /// out, and its notes, rows and notices would silently go missing.
     public init(
         name: String, processorCount: Int, memory: MemoryPolicy, freeStorageBytes: UInt64,
         runsGuestGraphics: Bool = true, supportsPointer: Bool = true, idiom: Idiom, hasHaptics: Bool,
-        hasCompass: Bool, hasCamera: Bool
+        hasCompass: Bool, hasCamera: Bool, memoryEntitlements: MemoryEntitlements,
+        supportsPictureInPicture: Bool = false, isiOSAppOnVision: Bool = false
     ) {
         self.name = name
         self.processorCount = max(1, processorCount)
@@ -53,9 +68,20 @@ public struct HostDevice: Equatable, Sendable {
         self.hasHaptics = hasHaptics
         self.hasCompass = hasCompass
         self.hasCamera = hasCamera
+        self.memoryEntitlements = memoryEntitlements
+        self.supportsPictureInPicture = supportsPictureInPicture
+        self.isiOSAppOnVision = isiOSAppOnVision
     }
 
     public func hasRoom(for bytes: UInt64) -> Bool { freeStorageBytes >= bytes }
+
+    /// Whether the guest has a stylus from boot: an iPad can have an Apple
+    /// Pencil, an iPhone cannot, and the iPad app on a Mac or on a Vision Pro
+    /// has none (`GuestApplicationHost.hasStylusDevice`).
+    public var hasStylusDevice: Bool {
+        GuestApplicationHost.hasStylusDevice(
+            isPad: idiom == .pad, isiOSAppOnMac: idiom == .mac, isiOSAppOnVision: isiOSAppOnVision)
+    }
 }
 
 /// What Home says on a device that cannot draw the guest. The requirement is
@@ -65,7 +91,7 @@ public enum DeviceRequirement {
 
     public static func explanation(deviceName: String) -> String {
         String(
-            localized: "\(AppName.display) draws the virtual machine with Metal 4, which this \(deviceName) does not have, so the virtual machine cannot start here.",
+            localized: "The virtual machine needs Metal 4, which this \(deviceName) doesn’t have.",
             bundle: .module)
     }
 }

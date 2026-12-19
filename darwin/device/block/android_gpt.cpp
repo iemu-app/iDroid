@@ -113,7 +113,9 @@ Guid parseGuid(std::string_view text)
 	std::array<std::uint8_t, 16> canonical {};
 	std::size_t out = 0;
 	for (std::size_t index = 0; index < text.size();) {
-		if (text[index] == '-') {
+		/* Only the four separators are dashes: a dash anywhere else is
+		 * no digit, so the digits are exactly 32 and in their places. */
+		if (index == 8 || index == 13 || index == 18 || index == 23) {
 			++index;
 			continue;
 		}
@@ -236,6 +238,19 @@ File::File(const std::filesystem::path &path)
 					"cannot open " + path.string());
 }
 
+File::File(int descriptor)
+{
+	struct stat details {};
+	if (fstat(descriptor, &details) != 0)
+		throw std::system_error(errno, std::generic_category(), "cannot inspect disk");
+	if (!S_ISREG(details.st_mode) || details.st_size < 0)
+		throw std::invalid_argument("the disk is not a regular file");
+	size_ = static_cast<std::uint64_t>(details.st_size);
+	descriptor_ = fcntl(descriptor, F_DUPFD_CLOEXEC, 0);
+	if (descriptor_ < 0)
+		throw std::system_error(errno, std::generic_category(), "cannot retain disk descriptor");
+}
+
 File::File(int directory, const char *name)
 {
 	/* O_NONBLOCK: a pipe at this name must be refused below, not waited on
@@ -317,6 +332,18 @@ void writeAll(int descriptor, std::uint64_t offset,
 						std::generic_category(), "pwrite");
 		completed += static_cast<std::size_t>(count);
 	}
+}
+
+void writeGpt(int descriptor, const GptImage &image)
+{
+	writeAll(descriptor, 0, image.protectiveMbr);
+	writeAll(descriptor, 2U * sectorSize, image.entries);
+	writeAll(descriptor, image.backupEntriesLba() * sectorSize, image.entries);
+	writeAll(descriptor, (image.sectorCount() - 1U) * sectorSize,
+		 image.backupHeader);
+	/* The primary header last, so a table is never announced before its
+	 * entries are in place. */
+	writeAll(descriptor, sectorSize, image.primaryHeader);
 }
 
 } // namespace uml::android

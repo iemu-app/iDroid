@@ -598,6 +598,15 @@ class ExportProfile:
     forced: int
 
 
+# The producer's export (export-unit-corpus.py, in the producer commit)
+# classifies every case by check site, terminal event, invalid-encoding flag,
+# harness options, retirement and fault expectation, validator relation, native
+# requirements, entry offset, and each program word's decode partition,
+# allocation predicates and register-31 fields. A class keeps its first and last
+# case, a fixed-seed uniform sample of at most the sample limit, and every case
+# that gives an operand field a boundary value no earlier case of the class gave
+# it (0, 30 and 31 for a register field; 0 and 1 for a bit; 0 and all ones for a
+# wider field). The checks below fail an export that misses any of them.
 def read_export_directory(directory: pathlib.Path, page_size: int,
                           blobs: dict[str, bytes]) -> ExportProfile:
     streams = sorted(directory.glob("*.cases.gz"))
@@ -1622,8 +1631,22 @@ def metadata(corpus: Corpus, pack: bytes) -> dict[str, bytes]:
            if "tbi_memory" in corpus.meta else {}),
         **({"control_target": corpus.meta["control_target"]}
            if "control_target" in corpus.meta else {}),
+        **({"indirect_polymorphic": corpus.meta["indirect_polymorphic"]}
+           if "indirect_polymorphic" in corpus.meta else {}),
+        **({"lowered_words": corpus.meta["lowered_words"]}
+           if "lowered_words" in corpus.meta else {}),
+        **({"fp_environment": corpus.meta["fp_environment"]}
+           if "fp_environment" in corpus.meta else {}),
         **({"exclusive_mismatch": corpus.meta["exclusive_mismatch"]}
            if "exclusive_mismatch" in corpus.meta else {}),
+        **({"exclusive_lifetime": corpus.meta["exclusive_lifetime"]}
+           if "exclusive_lifetime" in corpus.meta else {}),
+        **({"ordered_inline": corpus.meta["ordered_inline"]}
+           if "ordered_inline" in corpus.meta else {}),
+        **({"sp_fault_address": corpus.meta["sp_fault_address"]}
+           if "sp_fault_address" in corpus.meta else {}),
+        **({"bc_cond": corpus.meta["bc_cond"]}
+           if "bc_cond" in corpus.meta else {}),
         **({"retired_16k": corpus.meta["retired_16k"]}
            if "retired_16k" in corpus.meta else {}),
         **({"invalid_encoding": corpus.meta["invalid_encoding"]}
@@ -1826,6 +1849,27 @@ def check(options: argparse.Namespace) -> int:
             (REPOSITORY / target["script"]).read_bytes()) != target["sha256"]:
         stale.append(target["script"] + " (not the indirect-branch target "
                      "records' script)")
+    # And the FP-environment records.
+    environment = corpus.meta.get("fp_environment")
+    if environment is not None and sha256(
+            (REPOSITORY / environment["script"]).read_bytes()) != \
+            environment["sha256"]:
+        stale.append(environment["script"] + " (not the FP-environment "
+                     "records' script)")
+    # And the polymorphic indirect-branch records.
+    polymorphic = corpus.meta.get("indirect_polymorphic")
+    if polymorphic is not None and sha256(
+            (REPOSITORY / polymorphic["script"]).read_bytes()) != \
+            polymorphic["sha256"]:
+        stale.append(polymorphic["script"] + " (not the polymorphic "
+                     "indirect-branch records' script)")
+    # And the mid-unit cases of the words the JIT's v2 backend lowers.
+    lowered = corpus.meta.get("lowered_words")
+    if lowered is not None and sha256(
+            (REPOSITORY / lowered["script"]).read_bytes()) != \
+            lowered["sha256"]:
+        stale.append(lowered["script"] + " (not the lowered-words records' "
+                     "script)")
     # And the compare-retry exclusive records.
     mismatch = corpus.meta.get("exclusive_mismatch")
     if mismatch is not None and sha256(
@@ -1833,6 +1877,37 @@ def check(options: argparse.Namespace) -> int:
             mismatch["sha256"]:
         stale.append(mismatch["script"] + " (not the compare-retry "
                      "exclusive records' script)")
+    # And the long-reservation exclusive records.
+    lifetime = corpus.meta.get("exclusive_lifetime")
+    if lifetime is not None and sha256(
+            (REPOSITORY / lifetime["script"]).read_bytes()) != \
+            lifetime["sha256"]:
+        stale.append(lifetime["script"] + " (not the long-reservation "
+                     "exclusive records' script)")
+    # And the mid-block ordered-access records.
+    ordered = corpus.meta.get("ordered_inline")
+    if ordered is not None and sha256(
+            (REPOSITORY / ordered["script"]).read_bytes()) != \
+            ordered["sha256"]:
+        stale.append(ordered["script"] + " (not the mid-block ordered-access "
+                     "records' script)")
+    sp_fault = corpus.meta.get("sp_fault_address")
+    if sp_fault is not None:
+        if sha256((REPOSITORY / sp_fault["script"]).read_bytes()) != \
+                sp_fault["sha256"]:
+            stale.append(sp_fault["script"] +
+                         " (not the SP fault-address records' script)")
+        sp_cases = sum(len(record.cases) for record in corpus.records
+                       if record.producer == "arm64-sp-fault-address")
+        if sp_cases != sp_fault["cases"]:
+            stale.append("SP fault-address case count")
+    # And the BC.cond records.
+    conditional = corpus.meta.get("bc_cond")
+    if conditional is not None and sha256(
+            (REPOSITORY / conditional["script"]).read_bytes()) != \
+            conditional["sha256"]:
+        stale.append(conditional["script"] + " (not the BC.cond records' "
+                     "script)")
     if stale:
         fail("stale corpus files: " + ", ".join(stale))
     # Every inventory entry has a case, or an illegal-instruction case.

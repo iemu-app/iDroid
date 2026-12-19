@@ -10,12 +10,12 @@
 
 // The private authentication protocol between the fingerprint HAL and the
 // host, which authenticates the device owner with its own biometrics. The HAL
-// listens on vsock 5561 and accepts only the host (CID 2). Every frame is 48
+// listens on vsock 5565 and accepts only the host (CID 2). Every frame is 48
 // bytes, little endian: "AAU1", the kind, a request number, a value, and 32
 // bytes of data.
 namespace andarium::authentication {
 
-constexpr uint32_t port = 5561;
+constexpr uint32_t port = 5565;
 constexpr size_t frame_size = 48;
 using Digest = std::array<uint8_t, 32>;
 

@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 /// What the guest's fingerprint sensor asks, from its private protocol on
-/// vsock 5561 (`android/lineage-24/overlay/fingerprint`). Each frame is 48
+/// vsock 5565 (`android/lineage-24/overlay/fingerprint`). Each frame is 48
 /// bytes, little endian: "AAU1", the kind, a request number, a value and 32
 /// bytes of data.
 public enum AuthenticationRequest: Equatable, Sendable {
@@ -93,14 +93,14 @@ enum AuthenticationFrame {
     }
 }
 
-/// The connection to the guest's fingerprint sensor on vsock 5561: the guest
+/// The connection to the guest's fingerprint sensor on vsock 5565: the guest
 /// listens, the host sends its state as each connection opens and whenever it
 /// changes, and requests arrive in order on the stream's queue. A connection
 /// that fails or ends is tried again after `retryDelay`; a stop closes it, and
 /// one completing after a stop is closed at once. A malformed frame ends the
 /// connection.
 public final class AuthenticationStream: @unchecked Sendable {
-    public static let port: UInt32 = 5561
+    public static let port: UInt32 = 5565
     private let opener: any GuestStreamOpener
     private let retryDelay: DispatchTimeInterval
     private let received: @Sendable (AuthenticationRequest) -> Void

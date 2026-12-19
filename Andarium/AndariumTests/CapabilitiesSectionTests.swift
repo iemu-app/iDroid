@@ -86,6 +86,43 @@ struct CapabilitiesSectionTests {
         #expect(switches(in: other.view).isEmpty)
     }
 
+    @Test func theBluetoothRowIsBetweenCameraAndHapticsWhereItIsOffered() async throws {
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let (offered, driver) = model(hapticsAvailable: true)
+        offered.bluetoothReleaseOffers = true
+        // The rows of Bluetooth LE run with the launch's value on, as a launch that states it has it.
+        offered.bluetoothLE = .on
+        // A preview takes the access as given.
+        offered.bluetoothAccess = .allowed
+        let controller = try await host(offered, count: 2, in: lease)
+        // The switches are Bluetooth's, then Haptics': the permission rows above them are menus.
+        let bluetooth = try #require(switches(in: controller.view).dropLast().last)
+        #expect(!bluetooth.isOn)
+        bluetooth.setOn(true, animated: false)
+        bluetooth.sendActions(for: .valueChanged)
+        #expect(await eventually { offered.guest?.bluetooth == true })
+        #expect(driver.savedGuest?.bluetooth == true)
+        // Only Bluetooth's own choice changed: the others, Haptics included, are as they were.
+        #expect(offered.guest?.haptics == true && offered.guest?.camera == .ask)
+        #expect(switches(in: controller.view).map(\.isOn) == [true, true])
+        let notOffered = model(hapticsAvailable: true)
+        let other = try await host(notOffered.model, count: 1, in: lease)
+        #expect(switches(in: other.view).count == 1)
+    }
+
+    @Test func aDeviceWithoutBluetoothShowsTheRowWithItsSwitchDisabled() async throws {
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let (simulated, _) = model(hapticsAvailable: false)
+        simulated.bluetoothReleaseOffers = true
+        simulated.bluetoothLE = .on
+        simulated.bluetoothAccess = .unavailable
+        let controller = try await host(simulated, count: 1, in: lease)
+        let bluetooth = try #require(switches(in: controller.view).last)
+        #expect(!bluetooth.isEnabled && !bluetooth.isOn)
+    }
+
     @Test func theSwitchIsTheGuestsChoiceAndRoundTrips() async throws {
         let lease = try await HostWindow.take()
         defer { lease.give() }

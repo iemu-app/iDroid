@@ -184,6 +184,31 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.compass.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/kernarium_compass/android.hardware.sensor.compass.xml
 
+# Bluetooth is offered only to a host that says so at boot
+# (androidboot.kernarium.bluetooth=1, ro.boot.kernarium.bluetooth in the guest):
+# then init starts the Bluetooth HAL (overlay/bluetooth), the platform rc
+# kernarium_bluetooth.rc sets the stack to Low Energy GATT alone, and
+# SystemConfig (route p0007) reads this directory, which nothing else reads and
+# which holds the two features that make system_server start the Bluetooth
+# service and the component overrides that enable the Settings pages that need
+# it (kernarium_bluetooth_settings.xml, applied to the packages as they are
+# scanned, so no state outlives a boot). Without the argument Android starts with
+# no Bluetooth at all, from the same image. The inherited product's
+# unavailable-feature file would cancel the declaration (SystemConfig applies it
+# after reading every directory), so it is left out; BOARD_HAVE_BLUETOOTH stays
+# false, which keeps the Cuttlefish HAL and its virtual controller out. The
+# HAL's fragment declares IBluetoothHci/default on every boot, and no process
+# serves it without the argument.
+PRODUCT_PACKAGES += \
+    android.hardware.bluetooth-service.andarium \
+    kernarium_bluetooth.rc \
+    kernarium_bluetooth_settings.xml
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/kernarium_bluetooth/android.hardware.bluetooth.xml \
+    frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/kernarium_bluetooth/android.hardware.bluetooth_le.xml
+PRODUCT_COPY_FILES_EXCLUDE += \
+    device/google/cuttlefish/shared/bluetooth/excluded_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/bluetooth_excluded_hardware.xml
+
 # The guest is iDroid's emulated device. The build's product and device names
 # are the lunch target's and the device tree's; the guest reports its own,
 # idroidemu and lineage_idroidemu, in its build properties, in LineageOS's
@@ -361,7 +386,7 @@ PRODUCT_COPY_FILES += \
 # display cutout emulation, font, black theme and notes role overlays.
 #
 # The BoringSSL self tests guard a FIPS claim the product does not make; route
-# p0045 drops their import from init.rc.
+# p0037 drops their import from init.rc.
 #
 # The CTS shim APEX and the two CTS shim applications it carries serve only the
 # compatibility test suite's update tests. Private space needs a second profile,
@@ -721,6 +746,26 @@ PRODUCT_PACKAGES += kernarium_gamepad
 # results. It requests MANAGE_APP_OPS_MODES itself (route p0034), which
 # TeleService otherwise brings to their shared uid.
 PRODUCT_PACKAGES += TelephonyProvider
+PRODUCT_PACKAGES += kernarium_stream_relay
+
+# The host tells Android the shape of its screen (the cutouts and the rounded
+# corners) so that the system bars and the applications keep clear of them:
+# the host writes a request into a global setting, and KernariumEdges (edges/)
+# registers a fabricated overlay of the framework and answers in one property.
+# The product property marks an image that carries the helper, which the
+# release manifest records as display_edges.
+PRODUCT_PACKAGES += KernariumEdges
+PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.display_edges=1
+# The overlay manager of the framework (route p0007) also takes the shape the
+# host states at boot (androidboot.kernarium.edges), so that the system comes
+# up in its final area; the property marks an image that does, which the
+# release manifest records as the boot option "edges".
+PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.display_edges_boot=1
+
+# The host's voices speak for Android through this text-to-speech engine and its
+# relay; the speech property names the host wire protocol major.
+PRODUCT_PACKAGES += KernariumSpeech kernarium_speech_relay
+PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.speech=1
 
 # Cached system apps (the ones the system starts at boot, and Settings, the
 # permission controller and the other apps and providers that stay cached after
@@ -762,6 +807,12 @@ PRODUCT_PACKAGES += kernarium_keyboard_default_script
 # own.
 PRODUCT_PACKAGES += kernarium_screen_default_script
 
+# The host's "Start in safe mode" passes androidboot.kernarium.safe_mode=1 on the
+# first boot of a run. This init file turns it into ro.sys.safemode, Android's
+# safe-mode switch (apps the person installed do not start). Nothing is written to
+# disk by it.
+PRODUCT_PACKAGES += kernarium_safe_mode.rc
+
 # Andarium's Add to Home Screen needs the launcher applications with their labels (in the guest's
 # language) and icons, and a safe way to start one. The adb shell user runs this command: a Java tool
 # started through app_process, so it needs no service and no permission of its own
@@ -770,6 +821,15 @@ PRODUCT_PACKAGES += kernarium_screen_default_script
 # default key and with no SELinux rule of its own.
 PRODUCT_PACKAGES += kernarium_apps
 PRODUCT_PACKAGES += KernariumIcons
+
+# Andarium shows Android's playing media on the iOS Lock Screen (title, picture, position, controls). The adb
+# shell user runs this reader over its own adb connection: a Java tool started through app_process like
+# kernarium_apps, so it needs no service, no socket, no file and no permission or policy of its own (the shell
+# user's MEDIA_CONTENT_CONTROL lists the sessions; overlay/media_bridge). The product property names the
+# protocol version of an image that carries it, which the release manifest records as media_bridge; a host
+# without it, or an image without the tool, reads the media session dump instead.
+PRODUCT_PACKAGES += kernarium_media
+PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.media_bridge=1
 
 # A Vulkan hardware-buffer import check: it fills gralloc buffers of several
 # formats and widths through the CPU, imports each into Vulkan and reads it
@@ -795,6 +855,15 @@ PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_ahb_yuv_r
 PRODUCT_PACKAGES += kernarium_ahb_rgba_lock
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_ahb_rgba_lock
 
+# A 24-bit RGB hardware-buffer check: buffers of several sizes that only the GPU
+# touches are allocated, imported as textures and renderbuffers, written, sampled,
+# uploaded and copied, and read back with the alpha the format lacks reading as
+# opaque, and a buffer that the CPU could index at three bytes a pixel is refused
+# or reported unsupported, so an allocator that refuses the buffers an application
+# draws into, or lists one that it cannot allocate, fails the run.
+PRODUCT_PACKAGES += kernarium_ahb_rgb888
+PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_ahb_rgb888
+
 # An EGL config check: it lists the configs, picks the one the hardware renderer
 # asks eglChooseConfig for (RGBA8888, no depth, eight bits of stencil) and
 # stencils in a pbuffer of it, so a guest that stores a window's stencil beside
@@ -802,6 +871,21 @@ PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_ahb_rgba_
 # run.
 PRODUCT_PACKAGES += kernarium_egl_configs
 PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_egl_configs
+
+# A check of the 10-bit and half-float render targets: it asks which EGL configs
+# ordinary and explicit requests get, renders into RGBA_1010102 and RGBA_FP16
+# through EGL and Vulkan, reads the values back and shows a window of each on
+# screen, so a guest that gives an 8-bit request one of them, stops offering
+# either or loses range or precision fails the run.
+PRODUCT_PACKAGES += kernarium_wide_render_targets
+PRODUCT_ARTIFACT_PATH_REQUIREMENT_ALLOWED_LIST += system/bin/kernarium_wide_render_targets
+
+# A check of CPU reads through ImageReader and Image.getPlanes(): it reads an
+# RGBA half-float image, and as controls 8-bit, 10-bit and YUV 4:2:0 ones,
+# through the layout each image reports, so a guest whose reader refuses or
+# misdescribes one of them fails the run. A Java tool started through
+# app_process like kernarium_apps (overlay/image_reader).
+PRODUCT_PACKAGES += kernarium_image_reader
 
 # Hardware video encoding and decoding. The host's VideoToolbox encoders and
 # decoders reach the guest as V4L2 stateful devices, and external/v4l2_codec2
@@ -840,7 +924,7 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.v4l2_codec2.decode_concurrent_instances=4 \
     ro.vendor.v4l2_codec2.video_decode_pixel_rate=456192000
 
-# The fingerprint sensor is the host's biometrics, asked over vsock 5561
+# The fingerprint sensor is the host's biometrics, asked over vsock 5565
 # (fingerprint/), in place of the inherited virtual HAL. The inherited
 # biometrics_fingerprint product declares android.hardware.fingerprint.
 PRODUCT_PACKAGES += android.hardware.biometrics.fingerprint-service.andarium
@@ -976,16 +1060,9 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.zygote.preload_after_system_server=true
 
 # With 32-bit applications the secondary zygote, which starts their processes,
-# does not start at boot: tools/kernarium_zygote_secondary.rc leaves it disabled
-# and restarts nothing when it stops, and the system server starts it the first
-# time a process needs the 32-bit ABI and stops it once none of its processes is
-# left (route p0007, ro.zygote.secondary_on_demand). init.rc no longer starts it
-# with the primary zygote (route p0045).
-ifeq ($(UML_ANDROID_MULTILIB),true)
-PRODUCT_PACKAGES += init.kernarium_zygote_secondary.rc
-PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    ro.zygote.secondary_on_demand=true
-endif
+# does not start at boot: init.zygote64_32.rc leaves it disabled (route p0037),
+# and the system server asks init for it (sys.zygote_secondary.start) the first
+# time a package needs the 32-bit ABI, then preloads it (route p0007).
 
 # The privacy sandbox and on-device personalization ship their APIs only: each
 # APEX keeps its framework and system server jars and leaves out its
@@ -1135,7 +1212,7 @@ PRODUCT_PRODUCT_PROPERTIES += \
 
 # The guest activates only its preinstalled APEXes, none of them compressed, so
 # init keeps one mount namespace and apexd mounts every APEX once, before /data,
-# and refuses an APEX install (routes p0045 and p0046). The target-files
+# and refuses an APEX install (routes p0037 and p0046). The target-files
 # verifier requires the property.
 PRODUCT_PRODUCT_PROPERTIES += \
     apexd.config.preinstalled_only=true

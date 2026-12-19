@@ -12,7 +12,7 @@ import Testing
 /// run on. `tests/tooling/andarium` checks the catalogs' contents; these show
 /// the build carries them.
 struct AndroidAppsWordsTests {
-    private static let languages = ["ja", "zh-Hans", "zh-Hant"]
+    private static let languages = ["ja", "zh-Hans", "zh-Hant", "es"]
 
     /// Every string the feature adds to the Localizable table, but the two
     /// that every language writes as English does.
@@ -31,7 +31,7 @@ struct AndroidAppsWordsTests {
         "Android didn’t answer. Showing the list from %@.",
         "Add “%@” to Home Screen",
         "Show in Search",
-        "Android apps appear in Search while this is on. They stay available in Shortcuts and Siri when it’s off.",
+        "When it’s off, Android apps stay available in Shortcuts and Siri.",
         "Android app",
         "In the Shortcuts app",
         "Open Shortcuts",
@@ -42,7 +42,7 @@ struct AndroidAppsWordsTests {
         "The icon and name are already filled in.",
         "Tap the check mark",
         "The icon appears on your Home Screen.",
-        "A tap on the icon opens “%@” in Android, and starts Android first if it isn’t running.",
+        "The icon opens “%@”, and starts Android first if needed.",
         "Opens %@’s page in Shortcuts.",
         "New Shortcut",
         "Home Screen",
@@ -57,18 +57,18 @@ struct AndroidAppsWordsTests {
         "Don’t open",
         "Opening “%@”…",
         "“%@” is waiting",
-        "Choose what to do with the unfinished update below. The app opens once Android has started.",
+        "Choose what to do with the update below. The app opens once Android starts.",
         "“%@” is waiting for space",
-        "Free up space on this %@, then tap Start. The app opens once Android has started.",
+        "Free up space on this %@, then tap Start.",
         "“%@” isn’t in Android",
-        "It may have been removed from Android. You can remove its icon from the Home Screen.",
-        "There is no virtual machine. The icon works again once the app is installed in a new virtual machine.",
+        "You can remove its icon from the Home Screen.",
+        "There’s no virtual machine. Install the app in a new one to use this icon.",
         "“%@” didn’t open",
         "Android took too long. Try again, or open it from Android’s home screen.",
         "Android is still being set up",
         "Finish setting up Android, then open “%@” again.",
         "Can’t open “%@”",
-        "This version of Android is too old to open apps directly. Update %@, then open the app again.",
+        "This Android is too old to open apps directly. Update %@ and try again.",
     ]
 
     private func bundle(_ language: String) throws -> Bundle {
@@ -136,15 +136,15 @@ struct AndroidAppsWordsTests {
         }
     }
 
-    @Test func eachFailureHasItsOwnWordsAndOnlyTheRetriableOnesTalkOfTryingAgain() {
+    @Test func eachFailureHasItsOwnWordsAndOnlyTheRetriableOnesOfferAnotherTryAsItIs() {
         let failures: [AppOpenFailure] = [.notInAndroid, .tookTooLong, .setupUnfinished, .toolMissing]
         let titles = failures.map { AndroidAppsWords.banner($0, app: "Comet Hop").title }
         #expect(Set(titles).count == failures.count, "\(titles)")
         #expect(AndroidAppsWords.banner(.notInAndroid, app: "Comet Hop").title == "\u{201C}Comet Hop\u{201D} isn\u{2019}t in Android")
-        // An image without the tool is not helped by another try: the words do not offer one.
+        // An image without the tool is not helped by another try as it is: the words offer one only after an update.
         let missing = AndroidAppsWords.banner(.toolMissing, app: "Comet Hop")
         #expect(missing.title.contains("Comet Hop"))
-        #expect(!missing.text.localizedCaseInsensitiveContains("try again"))
+        #expect(missing.text.contains("Update \(AppName.display) and try again"))
         #expect(!AppOpenFailure.toolMissing.canRetry)
     }
 }

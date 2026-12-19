@@ -34,7 +34,7 @@ namespace kernarium::camera {
 /* The cameras an Android guest is given (runtime API 37): what the boot request
  * says about them, the layout composed from the host's cameras, and the
  * statements the application makes while the guest runs, the camera state it
- * hears, the rotation it gives and the mode it changes (runtime API 51).
+ * hears, the rotation it gives and the mode it changes (runtime API 66).
  * darwin/device/camera/README.md owns the
  * device and the layouts. */
 
@@ -287,7 +287,7 @@ private:
     int state_ {KERNARIUM_RUNTIME_CAMERA_STATE_IDLE};
 };
 
-/* The camera mode of the run under way (runtime API 51): the boot request's at
+/* The camera mode of the run under way (runtime API 66): the boot request's at
  * its start and the application's after it (set_camera_mode), each boot
  * starting with the mode in force. A boot whose guest follows a change
  * (`Request::coverFollowed`) is switched at once, its cameras and Android's

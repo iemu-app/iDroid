@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <cstdint>
 #include <stdexcept>
 #include <string_view>
 
@@ -11,6 +12,15 @@ namespace kernarium::adb {
  * release runtime carries neither the name nor this decision. */
 inline constexpr std::string_view requestVariable {
     "KERNARIUM_ANDROID_ADB_AUTH"};
+
+/* Whether an application port forward may be published: with authorization
+ * off, a forward that listens beyond loopback must not reach adbd's TCP port. */
+[[nodiscard]] inline bool permitsAppForward(
+    const char* request, bool external, bool tcp, std::uint16_t guestPort)
+{
+    return request == nullptr || std::string_view{request} != "0" ||
+        !external || !tcp || guestPort != 5555;
+}
 
 /* The androidboot.kernarium.adb_auth value for one launch. `request` is the
  * KERNARIUM_ANDROID_ADB_AUTH setting: "1", empty or unset keeps the stock

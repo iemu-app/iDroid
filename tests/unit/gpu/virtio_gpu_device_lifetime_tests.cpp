@@ -164,7 +164,8 @@ public:
         std::uint32_t destinationX,
         std::uint32_t destinationY,
         std::uint32_t rectangleWidth,
-        std::uint32_t rectangleHeight) override
+        std::uint32_t rectangleHeight,
+        const FrameDescription&) override
     {
         failIfRequested(Operation::display_update);
         lastDisplaySourceWidth = sourceWidth;
@@ -387,6 +388,21 @@ public:
         std::uint32_t,
         const VirglRenderer::Box&,
         std::uint64_t) noexcept override
+    {
+        if (reject(Operation::transfer))
+            return EIO;
+        ++transferCount;
+        return 0;
+    }
+
+    [[nodiscard]] int transferResourceFromBytes(
+        std::uint32_t,
+        std::uint32_t,
+        std::uint32_t,
+        std::uint32_t,
+        std::uint32_t,
+        const VirglRenderer::Box&,
+        std::span<const std::uint8_t>) noexcept override
     {
         if (reject(Operation::transfer))
             return EIO;

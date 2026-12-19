@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "jit_executor_internal.hpp"
+#include "jit_reservation_life.hpp"
+#include "v2/v2_links.hpp"
+#include "v2/v2_runtime.hpp"
 
 #include <algorithm>
 
@@ -25,11 +28,19 @@ JitExecutor::Implementation::Implementation(
     , JitExecutorDiagnosticsOptions diagnostics
 #endif
 )
-    : cache_lease_{std::move(lease)}, geometry_{cache_lease_.geometry()},
+    : cache_lease_{std::move(lease)},
+      geometry_{tiered_jit_cache_geometry_for_v2(cache_lease_.geometry())},
       block_cache_{std::make_unique<BlockCache>(geometry_.cache_sets)},
-      fallback_saved_guest_words_{
-          std::make_shared_for_overwrite<SavedGuestWordSet[]>(
-              geometry_.cache_sets)},
+#if UML_JIT_RUNTIME_DIAGNOSTICS
+      saved_words_capacity_{diagnostic_table_capacity(
+          diagnostics.saved_word_capacity,
+          geometry_.saved_guest_word_bytes() / sizeof(std::uint32_t))},
+#else
+      saved_words_capacity_{geometry_.saved_guest_word_bytes() /
+                            sizeof(std::uint32_t)},
+#endif
+      saved_words_{std::make_unique_for_overwrite<std::uint32_t[]>(
+          saved_words_capacity_)},
       empty_link_{.guest_pc = 1},
 #if UML_JIT_RUNTIME_DIAGNOSTICS
       links_{diagnostic_table_capacity(diagnostics.direct_link_capacity,
@@ -43,64 +54,138 @@ JitExecutor::Implementation::Implementation(
       indirect_links_{geometry_.indirect_links, &empty_link_},
 #endif
 #if UML_JIT_RUNTIME_DIAGNOSTICS
-      arena_{diagnostics.code_arena_size == 0
-                 ? geometry_.arena_bytes
-                 : std::min(diagnostics.code_arena_size,
-                            geometry_.arena_bytes)},
+      arena_{diagnostics.unavailable_arena ==
+                     JitExecutorDiagnosticsOptions::UnavailableArena::code
+                 ? 0U
+                 : diagnostics.code_arena_size == 0
+                       ? geometry_.arena_bytes
+                       : std::min(diagnostics.code_arena_size,
+                                  geometry_.arena_bytes)},
 #else
       arena_{geometry_.arena_bytes},
 #endif
       tracked_store_arena_{geometry_.tracked_store_arena_bytes},
-      single_instruction_arena_{single_instruction_arena_size},
 #if UML_JIT_RUNTIME_DIAGNOSTICS
-      shared_publication_context_{diagnostics.shared_publication_context},
-      before_shared_publication_{diagnostics.before_shared_publication},
+      single_instruction_arena_{
+          diagnostics.unavailable_arena ==
+                  JitExecutorDiagnosticsOptions::UnavailableArena::single_instruction
+              ? 0U : single_instruction_arena_size},
+#else
+      single_instruction_arena_{single_instruction_arena_size},
 #endif
+      compile_arena_{geometry_.linkless() ? 0U : jit_v2_compile_arena_bytes()},
 #if UML_JIT_RUNTIME_DIAGNOSTICS
       reuse_validated_stale_blocks_{
           diagnostics.reuse_validated_stale_blocks},
+      v2_refuse_first_insert_{diagnostics.v2_refuse_first_insert},
+      v2_compile_failure_{diagnostics.v2_compile_failure},
 #endif
       host_capabilities_{options.host_capabilities} {
   // Leave at least 16 KiB of the fixed 64 KiB executor allowance for its
   // allocation and publication-registry bookkeeping in every build flavor.
   static_assert(sizeof(Implementation) <= sizeof(Tlb) + 48U * 1024U);
-  relocated_link_pointers_.reserve(maximum_block_instructions);
   tlb_.unaligned_atomics = host_capabilities_.has(ArmFeature::lse2);
+#if UML_JIT_RUNTIME_DIAGNOSTICS
+  cache_validation_diagnostics_.compile_arena_capacity =
+      compile_arena_.capacity();
+#endif
+  /* The arena's slabs each begin with the thunks v2's units exit through. */
+  ::uml::cpu::arm64::jit::v2::use_slabs(arena_);
+  auto v2_sites = ::uml::cpu::arm64::jit::v2::site_capacity(arena_.size());
+#if UML_JIT_RUNTIME_DIAGNOSTICS
+  v2_sites = diagnostic_table_capacity(diagnostics.v2_site_capacity, v2_sites);
+#endif
+  v2_context_ = std::make_unique<::uml::cpu::arm64::jit::v2::RuntimeContext>(
+      v2_sites);
+  v2_context_->sites.set_base(arena_.base());
+  v2_context_->tracked_stores = tracked_store_ranges_.data();
+#if UML_JIT_RUNTIME_DIAGNOSTICS
+  v2_context_->unit.limit(
+      diagnostics.v2_builder_words.value_or(
+          ::uml::cpu::arm64::jit::v2::UnitBuilder::capacity_words),
+      diagnostics.v2_builder_sites.value_or(
+          ::uml::cpu::arm64::jit::v2::UnitBuilder::maximum_sites));
+#endif
+  const auto tables = jit_v2_tables(geometry_.arena_bytes);
+  auto v2_units = tables.units;
+  auto v2_edges = tables.edges;
+#if UML_JIT_RUNTIME_DIAGNOSTICS
+  v2_units = diagnostic_table_capacity(diagnostics.v2_unit_capacity, v2_units);
+  v2_edges = diagnostic_table_capacity(diagnostics.v2_edge_capacity, v2_edges);
+  cache_validation_diagnostics_.v2_unit_capacity = v2_units;
+  cache_validation_diagnostics_.v2_edge_capacity = v2_edges;
+#endif
+  v2_context_->links = std::make_unique<::uml::cpu::arm64::jit::v2::LinkState>(
+      v2_units, v2_edges, arena_);
+#if UML_JIT_RUNTIME_DIAGNOSTICS
+  v2_context_->links->enabled = diagnostics.v2_links;
+  v2_before_history_read_ = diagnostics.before_v2_history_read;
+  v2_before_history_read_context_ = diagnostics.before_v2_history_read_context;
+  v2_on_refill_ = diagnostics.on_v2_refill;
+  v2_on_refill_context_ = diagnostics.on_v2_refill_context;
+  v2_before_recovery_ = diagnostics.before_v2_recovery;
+  v2_before_recovery_context_ = diagnostics.before_v2_recovery_context;
+  v2_after_recovery_placement_ = diagnostics.after_v2_recovery_placement;
+  v2_after_recovery_placement_context_ =
+      diagnostics.after_v2_recovery_placement_context;
+#endif
+#if UML_AOT
+  aot_selected_ = ::uml::cpu::arm64::aot::enabled();
+#endif
 #if UML_JIT_RUNTIME_DIAGNOSTICS
   cache_validation_diagnostics_.direct_link_table_capacity =
       links_.capacity();
   indirect_link_diagnostics_.table_capacity = indirect_links_.capacity();
 #endif
   register_jit_store_participant(store_participant_);
-  if (cache_lease_.shared_translations())
-    SharedTranslationCache::instance().add_executor();
+#if UML_JIT_MEASUREMENT
+  register_jit_measurement(&measurement_, measurement_options_.tick_ms);
+#endif
 }
 
 JitExecutor::Implementation::~Implementation() {
-  if (current_cpu_ != nullptr)
+#if UML_JIT_MEASUREMENT
+  unregister_jit_measurement(&measurement_);
+#endif
+  if (current_cpu_ != nullptr) {
     arm64::restore_native_fp_environment(*current_cpu_);
+    note_run_end(*current_cpu_);
+  }
   release_current_reservation();
   unregister_jit_store_participant(store_participant_);
-  if (cache_lease_.shared_translations())
-    SharedTranslationCache::instance().remove_executor();
+  tlb_.execution_context = nullptr;
   darwin_uml_static_vm_execution_context_destroy(execution_context_);
 }
 
 [[nodiscard]] bool JitExecutor::Implementation::begin_execution(unsigned long generation,
                                    std::uint64_t guest_pc) {
-  if (!cache_lease_.admitted())
+  if (!cache_lease_.admitted() || !arena_.valid() ||
+      !single_instruction_arena_.valid())
     return false;
   prepared_memory_ = nullptr;
   auto *context = execution_context(generation);
-  return context != nullptr &&
-         darwin_uml_static_vm_execution_context_begin(context, guest_pc) == 0;
+  if (context == nullptr ||
+      darwin_uml_static_vm_execution_context_begin(context, guest_pc) != 0)
+    return false;
+  thread_cells_ = resolve_thread_cells();
+  return true;
 }
 
 void JitExecutor::Implementation::end_execution() noexcept {
+  v2_vectors_warm_ = 0;
+  thread_cells_ = {};
   pending_indirect_ = {};
+  if (v2_context_ != nullptr)
+    v2_context_->links->pending = {};
   prepared_memory_ = nullptr;
-  if (current_cpu_ != nullptr)
+  /* A clearing by the bound ends with its run: the entry that follows
+   * cleared the monitor, so the next store-exclusive's failure is the
+   * entry's, and AOT code is out only until then. The run a renewal was
+   * asked for has ended, so the ask is answered. */
+  if (current_cpu_ != nullptr) {
     arm64::restore_native_fp_environment(*current_cpu_);
+    note_run_end(*current_cpu_);
+  }
   release_current_reservation();
   current_cpu_ = nullptr;
   if (execution_context_ != nullptr)
@@ -143,6 +228,12 @@ JitExecutor::Implementation::cache_validation_diagnostics() const noexcept {
 [[nodiscard]] JitIndirectLinkDiagnostics
 JitExecutor::Implementation::indirect_link_diagnostics() const noexcept {
   return indirect_link_diagnostics_;
+}
+
+[[nodiscard]] bool
+JitExecutor::Implementation::tlb_fills_through_execution_context() const noexcept {
+  return execution_context_ != nullptr &&
+         tlb_.execution_context == execution_context_;
 }
 #endif
 
@@ -215,6 +306,22 @@ Event JitExecutor::run_block(CpuState &cpu, StaticGuestMemory &memory,
   return implementation_->run_block(cpu, memory, generation, executed);
 }
 
+#if UML_AOT
+Event JitExecutor::run_aot_block(CpuState &cpu, StaticGuestMemory &memory,
+                                 unsigned long generation,
+                                 std::size_t &executed) {
+  if (implementation_ == nullptr) {
+    executed = 0;
+    return Event::fatal;
+  }
+  return implementation_->run_aot_block(cpu, memory, generation, executed);
+}
+#endif
+
+bool JitExecutor::aot_selected() const noexcept {
+  return implementation_ != nullptr && implementation_->aot_selected();
+}
+
 bool JitExecutor::preempted() const noexcept {
   return implementation_ != nullptr && implementation_->preempted();
 }
@@ -256,6 +363,11 @@ JitExecutor::indirect_link_diagnostics() const noexcept {
   return implementation_ == nullptr
              ? JitIndirectLinkDiagnostics{}
              : implementation_->indirect_link_diagnostics();
+}
+
+bool JitExecutor::tlb_fills_through_execution_context() const noexcept {
+  return implementation_ != nullptr &&
+         implementation_->tlb_fills_through_execution_context();
 }
 #endif
 

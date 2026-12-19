@@ -89,7 +89,7 @@ public struct ScreenShape: Equatable, Sendable {
 
 /// What the application reads of the screen its scene is on, for a device the
 /// table does not know.
-public struct ScreenReading: Equatable, Sendable {
+public struct ScreenShapeReading: Equatable, Sendable {
     /// The screen's size in points, as the interface is turned now.
     public var screenSize: CGSize
     /// Whether the scene fills the screen (`SceneCoverage`).
@@ -131,7 +131,7 @@ public enum DeviceScreens {
 
     /// The screens of `model`, else the fallback from `reading`; none without
     /// either.
-    public static func screens(model: String, reading: ScreenReading?) -> [ScreenShape] {
+    public static func screens(model: String, reading: ScreenShapeReading?) -> [ScreenShape] {
         if let known = table[model] { return known }
         return reading.map { [fallback($0)] } ?? []
     }
@@ -142,7 +142,7 @@ public enum DeviceScreens {
     /// points or more), else a centred notch of a notch's proportions. A
     /// screen the scene does not cover gives no corners, since the scene's are
     /// a window's.
-    public static func fallback(_ reading: ScreenReading) -> ScreenShape {
+    public static func fallback(_ reading: ScreenShapeReading) -> ScreenShape {
         let short = min(reading.screenSize.width, reading.screenSize.height)
         let long = max(reading.screenSize.width, reading.screenSize.height)
         let size = reading.isPhone ? reading.screenSize : CGSize(width: short, height: long)

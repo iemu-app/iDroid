@@ -54,7 +54,8 @@ public:
         std::uint32_t,
         std::uint32_t,
         std::uint32_t,
-        std::uint32_t) override
+        std::uint32_t,
+        const FrameDescription&) override
     {
     }
     void fillSelfTestPattern() override {}
@@ -154,6 +155,77 @@ public:
         busyHook_ = std::move(hook);
     }
 
+    /* Every call the device made that reaches the host's GPU or renderer:
+     * the creations, submissions, transfers, polls, trims and releases, and
+     * the capability sets; not the display's size or its drawing. */
+    [[nodiscard]] unsigned rendererCalls() const
+    {
+        return calls_.load(std::memory_order_acquire);
+    }
+    /* What the device did on the renderer, in order, one entry for each of the
+     * creations, submissions, releases and attachments: "createContext 3",
+     * "submit 3", "createResource3d 11", "unref 11", "attachResource 3 11",
+     * "detachResource 3 11", "attachBacking 11", "detachBacking 11",
+     * "destroyContext 3", "transfer 11", "fence 3". */
+    [[nodiscard]] std::vector<std::string> events() const
+    {
+        const std::lock_guard lock {logMutex_};
+        return events_;
+    }
+    /* The renderer accepts the creation of a resource and the attachments,
+     * which it refuses by default. */
+    void setCreationsSucceed(bool succeed)
+    {
+        creationsSucceed_.store(succeed, std::memory_order_release);
+    }
+    /* The device offers a memory budget, as a renderer with one does, and
+     * counts how many times it read it. */
+    void offerDeviceMemory(bool offer)
+    {
+        offersDeviceMemory_.store(offer, std::memory_order_release);
+    }
+    [[nodiscard]] unsigned deviceMemoryReads() const
+    {
+        return deviceMemoryReads_.load(std::memory_order_acquire);
+    }
+    /* The bounds of the held spool, in place of the production ones. */
+    void setHeldSpoolBounds(std::size_t entries, std::size_t bytes)
+    {
+        heldEntries_.store(entries, std::memory_order_release);
+        heldBytes_.store(bytes, std::memory_order_release);
+    }
+    [[nodiscard]] std::size_t heldSpoolEntries() const noexcept override
+    {
+        return heldEntries_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::size_t heldSpoolBytes() const noexcept override
+    {
+        return heldBytes_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::optional<VirglRenderer::DeviceMemory>
+        deviceMemory() const noexcept override
+    {
+        if (!offersDeviceMemory_.load(std::memory_order_acquire))
+            return std::nullopt;
+        deviceMemoryReads_.fetch_add(1, std::memory_order_acq_rel);
+        return VirglRenderer::DeviceMemory {
+            .budgetBytes = 1ULL << 30,
+            .usageBytes = 1ULL << 20,
+            .ceilingBytes = 1ULL << 30,
+        };
+    }
+    /* How many times the device trimmed its idle contexts. */
+    [[nodiscard]] unsigned idleTrims() const
+    {
+        return trims_.load(std::memory_order_acquire);
+    }
+    /* The idle trim becomes due this long after the last command; none by
+     * default. */
+    void setIdleTrimDelay(std::chrono::microseconds delay)
+    {
+        idleTrimDelayMicroseconds_.store(delay.count(), std::memory_order_release);
+    }
+
     [[nodiscard]] unsigned contextsDestroyed() const
     {
         return destroyed_.load(std::memory_order_acquire);
@@ -191,26 +263,36 @@ public:
         std::uint32_t,
         std::uint32_t,
         std::uint32_t,
-        std::uint32_t) override
+        std::uint32_t,
+        const FrameDescription&) override
     {
     }
-    [[nodiscard]] VirglRenderer::Capset capset(std::uint32_t) const override
+    [[nodiscard]] VirglRenderer::Capset capset(std::uint32_t capsetId) const override
     {
+        touch();
+        record("capset " + std::to_string(capsetId));
         return {.maximumVersion = 1U, .data = {0, 0, 0, 0}};
     }
     [[nodiscard]] int createContext(
-        std::uint32_t,
+        std::uint32_t contextId,
         std::uint32_t,
         std::string_view) noexcept override
     {
+        touch();
+        record("createContext " + std::to_string(contextId));
         return 0;
     }
-    void destroyContext(std::uint32_t) noexcept override
+    void destroyContext(std::uint32_t contextId) noexcept override
     {
+        touch();
+        record("destroyContext " + std::to_string(contextId));
         destroyed_.fetch_add(1, std::memory_order_acq_rel);
     }
-    [[nodiscard]] int submit(std::uint32_t, std::span<const std::uint8_t>) noexcept override
+    [[nodiscard]] int submit(
+        std::uint32_t contextId, std::span<const std::uint8_t>) noexcept override
     {
+        touch();
+        record("submit " + std::to_string(contextId));
         {
             const std::lock_guard lock {logMutex_};
             submitTimes_.push_back(Clock::now());
@@ -225,27 +307,36 @@ public:
         submissions_.fetch_add(1, std::memory_order_acq_rel);
         return 0;
     }
-    [[nodiscard]] int createResource3d(const VirglRenderer::Resource3d&) noexcept override
+    [[nodiscard]] int createResource3d(
+        const VirglRenderer::Resource3d& resource) noexcept override
     {
-        return EINVAL;
+        touch();
+        record("createResource3d " + std::to_string(resource.resourceId));
+        return creationsSucceed_.load(std::memory_order_acquire) ? 0 : EINVAL;
     }
-    [[nodiscard]] int createResourceBlob(const VirglRenderer::ResourceBlob&) noexcept override
+    [[nodiscard]] int createResourceBlob(
+        const VirglRenderer::ResourceBlob& resource) noexcept override
     {
-        return EINVAL;
+        touch();
+        record("createBlob " + std::to_string(resource.resourceId));
+        return creationsSucceed_.load(std::memory_order_acquire) ? 0 : EINVAL;
     }
     [[nodiscard]] int exportResourceBlob(std::uint32_t, std::uint32_t&, int&) noexcept override
     {
+        touch();
         return EINVAL;
     }
     [[nodiscard]] int resourceMapInfo(std::uint32_t, std::uint32_t&) noexcept override
     {
+        touch();
         return EINVAL;
     }
     [[nodiscard]] int mapResource(std::uint32_t, void*&, std::uint64_t&) noexcept override
     {
+        touch();
         return EINVAL;
     }
-    void unmapResource(std::uint32_t) noexcept override {}
+    void unmapResource(std::uint32_t) noexcept override { touch(); }
     [[nodiscard]] int createBlobScanout(
         std::uint32_t,
         std::uint32_t,
@@ -255,12 +346,13 @@ public:
         std::uint32_t,
         void*&) noexcept override
     {
+        touch();
         return EINVAL;
     }
-    void releaseBlobScanout(void*) noexcept override {}
+    void releaseBlobScanout(void*) noexcept override { touch(); }
     [[nodiscard]] int transferResource(
-        bool,
-        std::uint32_t,
+        bool toHost,
+        std::uint32_t resourceId,
         std::uint32_t,
         std::uint32_t,
         std::uint32_t,
@@ -268,7 +360,63 @@ public:
         const VirglRenderer::Box&,
         std::uint64_t) noexcept override
     {
+        touch();
+        record("transfer " + std::to_string(resourceId));
+        std::lock_guard lock(transferMutex_);
+        const auto backing = backings_.find(resourceId);
+        if (backing == backings_.end())
+            return EINVAL;
+        if (!toHost) {
+            /* A readback writes the guest's pages. */
+            const auto fill = readbackFill_.load(std::memory_order_acquire);
+            if (fill >= 0) {
+                for (const auto& vector : backing->second)
+                    std::memset(vector.iov_base, fill, vector.iov_len);
+            }
+            return EINVAL;
+        }
+        /* A transfer that runs on the guest's pages reads them now. */
+        std::vector<std::uint8_t> bytes;
+        for (const auto& vector : backing->second) {
+            const auto* data = static_cast<const std::uint8_t*>(vector.iov_base);
+            bytes.insert(bytes.end(), data, data + vector.iov_len);
+        }
+        pageTransfers_.push_back(std::move(bytes));
         return EINVAL;
+    }
+    /* What a transfer from the host writes into a resource's backing: the
+     * fill byte, until it is changed. None by default. */
+    void readbackWrites(std::uint8_t fill)
+    {
+        readbackFill_.store(fill, std::memory_order_release);
+    }
+    /* The bytes of the guest's pages each transfer to the host that ran on
+     * them found, in order. */
+    [[nodiscard]] std::vector<std::vector<std::uint8_t>> pageTransfers() const
+    {
+        std::lock_guard lock(transferMutex_);
+        return pageTransfers_;
+    }
+    [[nodiscard]] int transferResourceFromBytes(
+        std::uint32_t resourceId,
+        std::uint32_t,
+        std::uint32_t,
+        std::uint32_t,
+        std::uint32_t,
+        const VirglRenderer::Box&,
+        std::span<const std::uint8_t> bytes) noexcept override
+    {
+        touch();
+        record("transferBytes " + std::to_string(resourceId));
+        std::lock_guard lock(transferMutex_);
+        transferred_.emplace_back(bytes.begin(), bytes.end());
+        return 0;
+    }
+    /* The bytes each transfer to the host was given, in order. */
+    [[nodiscard]] std::vector<std::vector<std::uint8_t>> transferredBytes() const
+    {
+        std::lock_guard lock(transferMutex_);
+        return transferred_;
     }
     [[nodiscard]] int readResourceRectangle(
         std::uint32_t,
@@ -278,30 +426,37 @@ public:
         std::uint32_t,
         std::uint32_t) override
     {
+        touch();
         return EINVAL;
     }
     [[nodiscard]] int resourceMetalTexture(
         std::uint32_t, VirglRenderer::NativeTexture&) noexcept override
     {
+        touch();
         return EINVAL;
     }
     [[nodiscard]] PresentOutcome presentMetal(const MetalScanout&) noexcept override
     {
+        touch();
         return PresentOutcome::unsupported;
     }
     [[nodiscard]] bool needsFullCpuFallback() const noexcept override { return false; }
     void recordCpuFallbackFrame() noexcept override {}
     [[nodiscard]] int createFenceAndWait(
-        std::uint32_t,
+        std::uint32_t contextId,
         std::uint32_t,
         std::uint64_t,
         const std::atomic_bool*) noexcept override
     {
+        touch();
+        record("fence " + std::to_string(contextId));
         return 0;
     }
     [[nodiscard]] int createContextFence(
-        std::uint32_t, std::uint32_t, std::uint64_t) noexcept override
+        std::uint32_t contextId, std::uint32_t, std::uint64_t) noexcept override
     {
+        touch();
+        record("fence " + std::to_string(contextId));
         const std::lock_guard lock {logMutex_};
         lastFenceCreated_ = Clock::now();
         ++fencesCreated_;
@@ -309,21 +464,32 @@ public:
     }
     [[nodiscard]] int pollContextFences(std::uint32_t contextId) noexcept override
     {
+        touch();
         const std::lock_guard lock {logMutex_};
         polls_.push_back({contextId, Clock::now(), arms_.size()});
         return 0;
     }
-    [[nodiscard]] int pollRenderer() noexcept override { return 0; }
-    [[nodiscard]] bool hasPendingWork() noexcept override { return false; }
+    [[nodiscard]] int pollRenderer() noexcept override {
+        touch(); return 0; }
+    [[nodiscard]] bool hasPendingWork() noexcept override {
+        touch(); return false; }
     [[nodiscard]] std::optional<std::chrono::steady_clock::duration>
         nextIdleTrimDelay() const noexcept override
     {
-        return std::nullopt;
+        const auto delay = idleTrimDelayMicroseconds_.load(std::memory_order_acquire);
+        if (delay < 0)
+            return std::nullopt;
+        return std::chrono::microseconds {delay};
     }
-    void trimIdleContexts() noexcept override {}
+    void trimIdleContexts() noexcept override
+    {
+        touch();
+        trims_.fetch_add(1, std::memory_order_acq_rel);
+    }
     [[nodiscard]] int contextFenceStatus(
         std::uint32_t contextId, std::uint32_t, std::uint64_t) noexcept override
     {
+        touch();
         std::function<void(std::uint32_t, unsigned)> hook;
         unsigned reads = 0;
         {
@@ -344,22 +510,50 @@ public:
             hook(contextId, reads);
         return EBUSY;
     }
-    void unrefResource(std::uint32_t) noexcept override {}
-    [[nodiscard]] int attachBacking(std::uint32_t, std::span<iovec>) noexcept override
+    void unrefResource(std::uint32_t resourceId) noexcept override
     {
-        return EINVAL;
+        touch();
+        record("unref " + std::to_string(resourceId));
     }
-    void detachBacking(std::uint32_t) noexcept override {}
-    [[nodiscard]] int attachResource(std::uint32_t, std::uint32_t) noexcept override
+    [[nodiscard]] int attachBacking(
+        std::uint32_t resourceId, std::span<iovec> vectors) noexcept override
     {
-        return EINVAL;
+        touch();
+        record("attachBacking " + std::to_string(resourceId));
+        if (!creationsSucceed_.load(std::memory_order_acquire))
+            return EINVAL;
+        std::lock_guard lock(transferMutex_);
+        backings_[resourceId].assign(vectors.begin(), vectors.end());
+        return 0;
     }
-    [[nodiscard]] int detachResource(std::uint32_t, std::uint32_t) noexcept override
+    void detachBacking(std::uint32_t resourceId) noexcept override
     {
-        return EINVAL;
+        touch();
+        record("detachBacking " + std::to_string(resourceId));
+        std::lock_guard lock(transferMutex_);
+        backings_.erase(resourceId);
+    }
+    [[nodiscard]] int attachResource(
+        std::uint32_t contextId, std::uint32_t resourceId) noexcept override
+    {
+        touch();
+        record(
+            "attachResource " + std::to_string(contextId) + " " +
+            std::to_string(resourceId));
+        return creationsSucceed_.load(std::memory_order_acquire) ? 0 : EINVAL;
+    }
+    [[nodiscard]] int detachResource(
+        std::uint32_t contextId, std::uint32_t resourceId) noexcept override
+    {
+        touch();
+        record(
+            "detachResource " + std::to_string(contextId) + " " +
+            std::to_string(resourceId));
+        return creationsSucceed_.load(std::memory_order_acquire) ? 0 : EINVAL;
     }
     void resetFenceState() noexcept override
     {
+        touch();
         fenceResets_.fetch_add(1, std::memory_order_acq_rel);
     }
     void fenceTimerArmed(std::intptr_t microseconds) noexcept override
@@ -377,6 +571,30 @@ public:
     }
 
 private:
+    void touch() const noexcept { calls_.fetch_add(1, std::memory_order_acq_rel); }
+    void record(std::string event) const noexcept
+    {
+        try {
+            const std::lock_guard lock {logMutex_};
+            events_.push_back(std::move(event));
+        } catch (...) {
+        }
+    }
+
+    mutable std::atomic_uint calls_ {};
+    mutable std::atomic_uint deviceMemoryReads_ {};
+    std::atomic_bool creationsSucceed_ {};
+    std::atomic_bool offersDeviceMemory_ {};
+    mutable std::mutex transferMutex_;
+    std::vector<std::vector<std::uint8_t>> transferred_;
+    std::vector<std::vector<std::uint8_t>> pageTransfers_;
+    std::map<std::uint32_t, std::vector<iovec>> backings_;
+    std::atomic<int> readbackFill_ {-1};
+    std::atomic<std::size_t> heldEntries_ {heldSpoolMaximumEntries};
+    std::atomic<std::size_t> heldBytes_ {heldSpoolMaximumBytes};
+    mutable std::vector<std::string> events_;
+    std::atomic_uint trims_ {};
+    std::atomic<std::int64_t> idleTrimDelayMicroseconds_ {-1};
     std::atomic_bool retired_ {};
     std::atomic_uint destroyed_ {};
     std::atomic_uint fenceResets_ {};
@@ -424,6 +642,9 @@ public:
 
     [[nodiscard]] int socket() const noexcept { return socket_; }
 
+    /* The guest's page, which resources' backing points into. */
+    [[nodiscard]] std::span<std::uint8_t> memory() const { return ring_.memory(); }
+
     /* The guest suspends, or resumes: both rings, in order. */
     void enableRings(bool on) const
     {
@@ -433,21 +654,38 @@ public:
 
     /* Queues a control command and returns its number: its head in the
      * descriptor table is twice that. The device reads `request` and writes
-     * a header-sized response. */
-    std::size_t post(std::span<const std::uint8_t> request)
+     * a header-sized response, or up to `responseLength` bytes. A request or
+     * a response that does not fit its half of a slot goes in the room after
+     * the slots, which holds a few such requests. */
+    std::size_t post(
+        std::span<const std::uint8_t> request,
+        std::size_t responseLength = sizeof(protocol::GpuControlHeader))
     {
         const auto number = posted_++;
         require(number < queueDepth / 2U);
-        const auto requestOffset = buffersOffset + number * bufferStride;
-        const auto responseOffset = requestOffset + bufferStride / 2U;
+        require(responseLength >= sizeof(protocol::GpuControlHeader));
+        std::size_t requestOffset = 0;
+        std::size_t responseOffset = 0;
+        if (request.size() <= bufferStride / 2U && responseLength <= bufferStride / 2U) {
+            requestOffset = buffersOffset + number * bufferStride;
+            responseOffset = requestOffset + bufferStride / 2U;
+        } else {
+            constexpr auto align = [](std::size_t size) { return (size + 15U) & ~std::size_t {15U}; };
+            requestOffset = spillOffset_;
+            responseOffset = requestOffset + align(request.size());
+            spillOffset_ = responseOffset + align(responseLength);
+            require(spillOffset_ <= SplitRing::size, "the guest's page has no room for the request");
+        }
+        responseOffsets_.resize(number + 1U);
+        responseOffsets_[number] = responseOffset;
         std::memcpy(ring_.memory().data() + requestOffset, request.data(), request.size());
-        std::memset(ring_.memory().data() + responseOffset, 0xa5, sizeof(protocol::GpuControlHeader));
+        std::memset(ring_.memory().data() + responseOffset, 0xa5, responseLength);
         const auto head = static_cast<std::uint16_t>(2U * number);
         const auto chain = requestChain(
             requestOffset,
             static_cast<std::uint32_t>(request.size()),
             responseOffset,
-            sizeof(protocol::GpuControlHeader),
+            static_cast<std::uint32_t>(responseLength),
             head);
         auto* memory = ring_.memory().data();
         std::memcpy(
@@ -491,9 +729,57 @@ public:
         protocol::GpuControlHeader header {};
         std::memcpy(
             &header,
-            ring_.memory().data() + buffersOffset + number * bufferStride + bufferStride / 2U,
+            ring_.memory().data() + responseOffsets_.at(number),
             sizeof(header));
         return header;
+    }
+    /* The `length` bytes of the response buffer of command `number`. */
+    [[nodiscard]] std::vector<std::uint8_t> responseBytes(
+        std::size_t number, std::size_t length) const
+    {
+        std::vector<std::uint8_t> bytes(length);
+        std::memcpy(bytes.data(), ring_.memory().data() + responseOffsets_.at(number), length);
+        return bytes;
+    }
+    /* Queues a cursor command: a request the device reads and answers with
+     * nothing. */
+    void postCursor(std::span<const std::uint8_t> request)
+    {
+        const auto number = cursorPosted_++;
+        require(number < queueDepth);
+        const auto offset = spillOffset_;
+        spillOffset_ += 0x40U;
+        require(request.size() <= 0x40U && spillOffset_ <= SplitRing::size);
+        std::memcpy(ring_.memory().data() + offset, request.data(), request.size());
+        const protocol::VirtqueueDescriptor descriptor {
+            .address = SplitRing::guestBase + offset,
+            .length = static_cast<std::uint32_t>(request.size()),
+            .flags = 0,
+            .next = 0,
+        };
+        auto* memory = ring_.memory().data();
+        const auto head = static_cast<std::uint16_t>(number);
+        std::memcpy(
+            memory + cursorLayout.descriptors + head * sizeof(protocol::VirtqueueDescriptor),
+            &descriptor,
+            sizeof(descriptor));
+        std::memcpy(
+            memory + cursorLayout.available + protocol::splitRingHeaderSize +
+                (number % queueDepth) * sizeof(std::uint16_t),
+            &head,
+            sizeof(head));
+        std::atomic_ref<std::uint16_t>(
+            *reinterpret_cast<std::uint16_t*>(
+                memory + cursorLayout.available + sizeof(std::uint16_t)))
+            .store(static_cast<std::uint16_t>(cursorPosted_), std::memory_order_release);
+    }
+    void kickCursor() const { writeKick(cursor_.kick); }
+    [[nodiscard]] std::uint16_t cursorUsed() const
+    {
+        return std::atomic_ref<std::uint16_t>(
+                   *reinterpret_cast<std::uint16_t*>(
+                       ring_.memory().data() + cursorLayout.used + sizeof(std::uint16_t)))
+            .load(std::memory_order_acquire);
     }
     [[nodiscard]] GpuResponse responseType(std::size_t number) const
     {
@@ -656,6 +942,9 @@ private:
     Channels control_;
     Channels cursor_;
     std::size_t posted_ {};
+    std::size_t cursorPosted_ {};
+    std::size_t spillOffset_ {buffersOffset + (queueDepth / 2U) * bufferStride};
+    std::vector<std::size_t> responseOffsets_;
 };
 
 /* A context the guest creates on the Virgl renderer, or on Venus when given
