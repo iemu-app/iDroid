@@ -424,6 +424,20 @@ def _check_i8mm_source(blob, name, base, start, table, words, inventory, source,
                 broken(f"I8MM source {at:#x} differs from its copied word")
 
 
+def _record_library(name: bytes, inventory, index: int) -> str:
+    """The library a record names: the manifest's path for it when the record
+    holds what rewrite.record_name makes of that path (its file name, for a
+    path the record cannot hold), else the record's own name."""
+    if index < len(inventory) and isinstance(inventory[index], dict):
+        path = inventory[index].get("path")
+        try:
+            if isinstance(path, str) and rewrite.record_name(path) == name:
+                return path
+        except ValueError:
+            pass
+    return name.decode("ascii", "replace")
+
+
 def check_blob_layout(blob, manifest=None, source=None) -> None:
     """Refuse a blob whose offsets, counts and entries do not lie where the
     runtime reads them (`blob` is its bytes or a map of them).
@@ -458,7 +472,7 @@ def check_blob_layout(blob, manifest=None, source=None) -> None:
         fail("manifest.json has an invalid library inventory")
     for index in range(libraries):
         at = records + BLOB_LIBRARY_RECORD * index
-        name = bytes(blob[at : at + 96]).split(b"\0", 1)[0].decode("ascii", "replace")
+        name = _record_library(bytes(blob[at : at + 96]).split(b"\0", 1)[0], inventory, index)
         (
             table_base,
             table_end,

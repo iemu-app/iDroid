@@ -267,6 +267,38 @@ class BlobLayoutTests(unittest.TestCase):
             with self.assertRaisesRegex(R.ArtifactError, "do not cover all source sites"):
                 R.check_blob_layout(generated, manifest, source)
 
+    def test_a_record_names_a_path_it_cannot_hold_by_its_file(self):
+        # The system server's module odex files have paths longer than a
+        # record's name: the record holds the file name, the manifest the
+        # path, and the check reads the source by the manifest's path.
+        with tempfile.TemporaryDirectory() as scratch:
+            elf = pathlib.Path(scratch) / "fixture.so"
+            elf.write_bytes(i8mm_elf())
+            file = "apex@" + "x" * 76 + ".odex"
+            name = "/system/framework/oat/arm64/" + file
+            unit = rewrite.build_unit((0, name, str(elf), False, False, False, False))
+            generated, manifest = rewrite.build_blob(
+                [unit],
+                rewrite.read_layout(rewrite.LAYOUT_HEADER),
+                RELEASE_ID,
+                False,
+                manifest_sha256="00" * 32,
+                system_sha256=SYSTEM_SHA,
+            )
+            records = R.BLOB_HEADER.unpack_from(generated)[4]
+            self.assertEqual(generated[records : records + 96].rstrip(b"\0"), file.encode())
+            self.assertEqual(manifest["libraries"][0]["path"], name)
+            asked = []
+            R.check_blob_layout(generated, manifest, lambda path: asked.append(path) or elf)
+            self.assertEqual(asked, [name])
+            # A path the record could hold whole is never named by its file.
+            manifest["libraries"][0]["path"] = "/system/" + file
+            with self.assertRaisesRegex(R.ArtifactError, "malformed manifest I8MM inventory"):
+                R.check_blob_layout(generated, manifest)
+        self.assertEqual(rewrite.record_name("/system/lib64/libz.so"), b"/system/lib64/libz.so")
+        with self.assertRaises(ValueError):
+            rewrite.record_name("/system/" + "y" * 96)
+
     def test_the_constants_are_the_generators(self) -> None:
         import rewrite as W
 
