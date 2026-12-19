@@ -5867,7 +5867,6 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             arm_alignment, edit=arm_edit, flags=arm_flags
                         ),
                         "SYSTEM/bin/bootstrap/linker": synthetic_arm_elf(),
-                        "SYSTEM/bin/boringssl_self_test32": synthetic_arm_elf(),
                         "SYSTEM/framework/arm/boot.art": art_image_file(64, 64),
                         # The arm boot image records the features the 32-bit compiler had.
                         "SYSTEM/framework/arm/boot.oat": synthetic_oat_elf(
@@ -10387,9 +10386,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "32-bit runtime entries are missing.*SYSTEM/etc/init/hw/init.zygote64_32.rc",
             ),
             (
-                "thirty-two-bit-missing-self-test-cause",
-                {"thirty_two_bit": True, "entries": {"SYSTEM/bin/boringssl_self_test32": None}},
-                "32-bit runtime entries are missing.*SYSTEM/bin/boringssl_self_test32",
+                "thirty-two-bit-self-test-cause",
+                {
+                    "thirty_two_bit": True,
+                    "entries": {"SYSTEM/bin/boringssl_self_test32": synthetic_arm_elf()},
+                },
+                "nonstatic image or metadata is forbidden: SYSTEM/bin/boringssl_self_test32",
             ),
             (
                 "thirty-two-bit-missing-vulkan-cause",

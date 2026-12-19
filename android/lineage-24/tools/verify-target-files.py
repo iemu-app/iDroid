@@ -272,14 +272,14 @@ VENDOR_ABI_PROPERTIES = {
 # empty (ro.bionic.2nd_arch=), so only a value names a second architecture.
 SECOND_ARCH_PROPERTY_PREFIXES = ("ro.bionic.2nd_", "dalvik.vm.isa.arm.")
 # The 32-bit runtime a multilib product adds: the second zygote's process, the
-# bootstrap linker that starts 32-bit processes, BoringSSL's 32-bit self test,
-# and ART's images of the arm ISA. The platform installs every zygote init
-# script whatever the product; ro.zygote picks the one init imports, which
-# check_abi_properties requires to be zygote64.
+# bootstrap linker that starts 32-bit processes, and ART's images of the arm
+# ISA. The platform installs every zygote init script whatever the product;
+# ro.zygote picks the one init imports, which check_abi_properties requires
+# to be zygote64. BoringSSL's self tests are left out for either ABI (route
+# p0037): FORBIDDEN_STATIC_ENTRIES refuses them.
 THIRTY_TWO_BIT_RUNTIME_ENTRIES = {
     "SYSTEM/bin/app_process32",
     "SYSTEM/bin/bootstrap/linker",
-    "SYSTEM/bin/boringssl_self_test32",
 }
 THIRTY_TWO_BIT_RUNTIME_DIRECTORIES = ("SYSTEM/framework/arm/",)
 # With 32-bit applications the vendor properties describe both zygotes, the
@@ -642,6 +642,7 @@ FORBIDDEN_STATIC_ENTRIES = {
     "PRODUCT/overlay/cuttlefish_overlay_uwb.apk",
     "SYSTEM_EXT/etc/permissions/privapp-permissions-com.android.threadnetwork.demoapp.xml",
     "SYSTEM_EXT/priv-app/ThreadNetworkDemoApp/ThreadNetworkDemoApp.apk",
+    "SYSTEM/bin/boringssl_self_test32",
     "SYSTEM/bin/boringssl_self_test64",
     "SYSTEM/bin/wificond",
     # The host network service stands in for the Wi-Fi stack (route p0007), VPN consent is the iDroid
