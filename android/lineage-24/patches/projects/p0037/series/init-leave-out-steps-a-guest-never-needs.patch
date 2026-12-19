@@ -17,7 +17,7 @@ ART Service flag that a DeviceConfig server would set, and none runs.
  1 file changed, 13 deletions(-)
 
 diff --git a/rootdir/init.rc b/rootdir/init.rc
-index 88e8c24f3d8db7f8111e6bc2ec84f885b727db10..627a4ab133f4e7ec2d1392f98b7cbfe16c651bb4 100644
+index 7966699f46ae945c5707dfcddaac02d41330823c..5678237b3bf43869b705c0d2d1203fad6e9673a0 100644
 --- a/rootdir/init.rc
 +++ b/rootdir/init.rc
 @@ -522,9 +522,6 @@ on init

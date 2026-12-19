@@ -21,12 +21,12 @@ data, still get a new file as before.
  1 file changed, 74 insertions(+), 11 deletions(-)
 
 diff --git a/cmds/idmap2/idmap2d/Idmap2Service.cpp b/cmds/idmap2/idmap2d/Idmap2Service.cpp
-index ee2656edf542c4c2ccee524b4b110ef5e6b5f796..b45f75059439d7f0a29ace675bc53d093c08d3a0 100644
+index c083a766cd5e9aa21554517c7b7ddc82f56de105..5b599ad268dc50500dfbd0d419f0da6b70864152 100644
 --- a/cmds/idmap2/idmap2d/Idmap2Service.cpp
 +++ b/cmds/idmap2/idmap2d/Idmap2Service.cpp
-@@ -19,14 +19,19 @@
- #include <sys/stat.h>   // umask
+@@ -20,14 +20,19 @@
  #include <sys/types.h>  // umask
+ #include <unistd.h>     // fsync
  
 +#include <algorithm>
  #include <cerrno>
@@ -44,7 +44,7 @@ index ee2656edf542c4c2ccee524b4b110ef5e6b5f796..b45f75059439d7f0a29ace675bc53d09
  #include <utility>
  #include <vector>
  
-@@ -89,6 +94,45 @@ std::unique_ptr<const IdmapConstraints> ConvertAidlConstraintsToIdmapConstraints
+@@ -125,6 +130,45 @@ std::unique_ptr<const IdmapConstraints> ConvertAidlConstraintsToIdmapConstraints
    return idmapConstraints;
  }
  
@@ -90,7 +90,7 @@ index ee2656edf542c4c2ccee524b4b110ef5e6b5f796..b45f75059439d7f0a29ace675bc53d09
  }  // namespace
  
  namespace android::os {
-@@ -349,12 +393,39 @@ Status Idmap2Service::createFabricatedOverlay(
+@@ -392,12 +436,39 @@ Status Idmap2Service::createFabricatedOverlay(
      }
    }
  
@@ -132,7 +132,7 @@ index ee2656edf542c4c2ccee524b4b110ef5e6b5f796..b45f75059439d7f0a29ace675bc53d09
      const std::string random_suffix = RandomStringForPath(kSuffixLength);
      file_name = StringPrintf("%s-%s-%s.frro", overlay.packageName.c_str(),
                               overlay.overlayName.c_str(), random_suffix.c_str());
-@@ -371,7 +442,6 @@ Status Idmap2Service::createFabricatedOverlay(
+@@ -414,7 +485,6 @@ Status Idmap2Service::createFabricatedOverlay(
    } while (std::filesystem::exists(path));
    builder.setFrroPath(path);
  
@@ -140,8 +140,8 @@ index ee2656edf542c4c2ccee524b4b110ef5e6b5f796..b45f75059439d7f0a29ace675bc53d09
    if (!UidHasWriteAccessToPath(uid, path)) {
      return error(base::StringPrintf("will not write to %s: calling uid %d lacks write access",
                                      path.c_str(), uid));
-@@ -398,14 +468,7 @@ Status Idmap2Service::createFabricatedOverlay(
-     return error("failed to write to frro path " + path);
+@@ -453,14 +523,7 @@ Status Idmap2Service::createFabricatedOverlay(
+     return error("failed to sync frro path " + path + ": " + reason);
    }
  
 -  os::FabricatedOverlayInfo out_info;

@@ -20,10 +20,10 @@ Change-Id: I5da003aeab2f60273364ac6cbbd2296d6a93237d
  1 file changed, 77 insertions(+)
 
 diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
-index 19d6c69ceaa189f24408ab0824cd52803a617aa4..3134f456d488ab20eb291b0b50ba842fb7435da5 100644
+index e5831d8f976876dd3c325b9b918fc77e63a9cd96..0be5a85236f0c35a6197448e2923fb4cdf21de12 100644
 --- a/services/core/java/com/android/server/clipboard/ClipboardService.java
 +++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
-@@ -689,6 +689,7 @@ public class ClipboardService extends SystemService {
+@@ -715,6 +715,7 @@ public class ClipboardService extends SystemService {
                      || isDeviceLocked(intendingUserId, deviceId)) {
                  return null;
              }
@@ -31,7 +31,7 @@ index 19d6c69ceaa189f24408ab0824cd52803a617aa4..3134f456d488ab20eb291b0b50ba842f
              synchronized (mLock) {
                  try {
                      addActiveOwnerLocked(intendingUid, intendingDeviceId, pkg);
-@@ -834,6 +835,9 @@ public class ClipboardService extends SystemService {
+@@ -860,6 +861,9 @@ public class ClipboardService extends SystemService {
              synchronized (mLock) {
                  Clipboard clipboard = getClipboardLocked(intendingUserId, intendingDeviceId);
                  if (clipboard != null && clipboard.primaryClip != null) {
@@ -41,7 +41,7 @@ index 19d6c69ceaa189f24408ab0824cd52803a617aa4..3134f456d488ab20eb291b0b50ba842f
                      CharSequence text = clipboard.primaryClip.getItemAt(0).getText();
                      return text != null && text.length() > 0;
                  }
-@@ -985,6 +989,79 @@ public class ClipboardService extends SystemService {
+@@ -1011,6 +1015,79 @@ public class ClipboardService extends SystemService {
          }
      }
  

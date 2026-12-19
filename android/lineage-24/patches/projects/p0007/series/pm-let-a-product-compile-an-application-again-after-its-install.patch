@@ -100,10 +100,10 @@ index 3e0f5416eeec87223c520e0e31dac3663d6d65c8..cf9f0897844e8bf45a5de1abf54ff145
      private DexoptResult dexoptPackageUsingArtService(InstallRequest installRequest) {
          final PackageSetting ps = installRequest.getScannedPackageSetting();
 diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
-index c392c8de66eacdfdabc07c47b6b17daf13873b1e..76a8ff320f1d501fba8c6a980f1d743aa9b13797 100644
+index 541be291d4335bb82b6b47cc4e631bbdfd0b276c..d0de8a0611801979ead9ee5a6277e51d336338a9 100644
 --- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
 +++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
-@@ -3241,6 +3241,11 @@ final class InstallPackageHelper {
+@@ -3263,6 +3263,11 @@ final class InstallPackageHelper {
              Slog.i(TAG, "installation completed for package:" + packageName
                      + ". Final code path: " + pkgSetting.getPath().getPath());
  

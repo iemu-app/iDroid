@@ -78,7 +78,7 @@ index aca726a480612c4c3dccdb6fe15574b7c4684ad1..cb3a91ac20ff4f074c7d2e7881370898
    <java-symbol type="integer" name="config_sidefpsKeyguardPowerPressWindow"/>
    <java-symbol type="integer" name="config_sidefpsPostAuthDowntime"/>
 diff --git a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
-index 26c5a40aad4a3e5cc029194fab9ca8062a57abfd..b78dba6c2425e1591a4b109e53b8ec549dfe0a85 100644
+index 47fba255346749aa8d29239a52faf824ac779a61..82c8436da376d033fc1214303375e1eadc36b2ca 100644
 --- a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
 +++ b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialogLite.java
 @@ -1002,8 +1002,11 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene

@@ -345,7 +345,7 @@ index 0000000000000000000000000000000000000000..53dd12d7792c83b53f36135103d9ec25
 +    }
 +}
 diff --git a/services/core/java/com/android/server/display/LocalDisplayAdapter.java b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
-index 1bd9a31fde3e5aead7a34e217a3c2a065c3e4e10..12139091b8f53c2a8afba66d352ade3fee9daf89 100644
+index a6481819f2bcd143a3886f2d84f5674337be6e4c..22c5e67b48040066dd4d28691ed219e3c16296d3 100644
 --- a/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 +++ b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 @@ -867,7 +867,16 @@ final class LocalDisplayAdapter extends DisplayAdapter {

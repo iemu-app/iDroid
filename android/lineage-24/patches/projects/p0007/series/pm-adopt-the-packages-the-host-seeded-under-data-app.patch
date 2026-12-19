@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 31 insertions(+), 2 deletions(-)
 
 diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
-index 76a8ff320f1d501fba8c6a980f1d743aa9b13797..663375cb0bad0805217a1de376b006d8abe99231 100644
+index d0de8a0611801979ead9ee5a6277e51d336338a9..36a98628fe5f85807ba8edba785db788e19bcc3c 100644
 --- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
 +++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
 @@ -63,6 +63,7 @@ import static com.android.server.pm.PackageManagerService.DEBUG_VERIFY;
@@ -32,7 +32,7 @@ index 76a8ff320f1d501fba8c6a980f1d743aa9b13797..663375cb0bad0805217a1de376b006d8
  import static com.android.server.pm.PackageManagerService.SCAN_AS_APEX;
  import static com.android.server.pm.PackageManagerService.SCAN_AS_APK_IN_APEX;
  import static com.android.server.pm.PackageManagerService.SCAN_AS_FACTORY;
-@@ -4102,8 +4103,18 @@ final class InstallPackageHelper {
+@@ -4124,8 +4125,18 @@ final class InstallPackageHelper {
          if (throwable == null) {
              try {
                  Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "addForInitLI");
@@ -53,7 +53,7 @@ index 76a8ff320f1d501fba8c6a980f1d743aa9b13797..663375cb0bad0805217a1de376b006d8
              } catch (PackageManagerException e) {
                  errorCode = e.error;
                  errorMsg = "Failed to scan " + result.scanFile + ": " + e.getMessage();
-@@ -4134,6 +4145,24 @@ final class InstallPackageHelper {
+@@ -4156,6 +4167,24 @@ final class InstallPackageHelper {
          }
      }
  

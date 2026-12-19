@@ -72,10 +72,10 @@ index 4e27a18435eb956c69ef8b3661e5cd2227dbbf4d..81bc163ccc18582ece718559479992f0
                      return input.error(ret);
                  }
 diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
-index d23c5d943ff40e46db5ba703a46b8b7e89f82fdb..c392c8de66eacdfdabc07c47b6b17daf13873b1e 100644
+index a1f943a109f975d9d74515137e216f6eee077994..541be291d4335bb82b6b47cc4e631bbdfd0b276c 100644
 --- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
 +++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
-@@ -3891,12 +3891,18 @@ final class InstallPackageHelper {
+@@ -3913,12 +3913,18 @@ final class InstallPackageHelper {
          ParallelPackageParser parallelPackageParser =
                  new ParallelPackageParser(packageParser, executorService);
          ScanParams scanParams = ScanParams.forApexDirScan(parseFlags, scanFlags);
@@ -95,7 +95,7 @@ index d23c5d943ff40e46db5ba703a46b8b7e89f82fdb..c392c8de66eacdfdabc07c47b6b17daf
              parsingApexInfo.put(apexFile, ai);
          }
  
-@@ -3951,6 +3957,17 @@ final class InstallPackageHelper {
+@@ -3973,6 +3979,17 @@ final class InstallPackageHelper {
          return results;
      }
  

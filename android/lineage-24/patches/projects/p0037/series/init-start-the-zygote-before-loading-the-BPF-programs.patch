@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 4 insertions(+), 3 deletions(-)
 
 diff --git a/rootdir/init.rc b/rootdir/init.rc
-index 56024b9394607fa40c77c8d0db87649c2c88accf..88e8c24f3d8db7f8111e6bc2ec84f885b727db10 100644
+index 187d75af02d39c7678d9bdd9d7514652ec7cc456..7966699f46ae945c5707dfcddaac02d41330823c 100644
 --- a/rootdir/init.rc
 +++ b/rootdir/init.rc
 @@ -585,12 +585,13 @@ on late-init

@@ -50,10 +50,10 @@ index a91919aeb335387a88cd244b2955500788e6800d..a528bc4f736c22fa9315926c33b895f6
    <java-symbol type="array" name="config_localNotStealTopFocusDisplayPorts" />
    <java-symbol type="integer" name="config_defaultDisplayDefaultColorMode" />
 diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
-index dd5ca6f9ff2842862f8c1181b1dd5d0f60b55582..833fcac4fc9490b3137ed5b52c2482e531aa63cd 100644
+index 482249061284041536aa15852a99ba5dd5985931..21d064c4bdbd584410bf67a02e4b3e1ace0ee7ba 100644
 --- a/services/java/com/android/server/SystemServer.java
 +++ b/services/java/com/android/server/SystemServer.java
-@@ -1622,9 +1622,11 @@ public final class SystemServer implements Dumpable {
+@@ -1614,9 +1614,11 @@ public final class SystemServer implements Dumpable {
              mSystemServiceManager.startService(KeyChainSystemService.class);
              t.traceEnd();
  

@@ -35,7 +35,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 26 insertions(+), 2 deletions(-)
 
 diff --git a/core/java/android/webkit/WebViewFactory.java b/core/java/android/webkit/WebViewFactory.java
-index 2f740ba6c31413f8100e33b6dba946389e349cd4..1561e93865933301cddf355141cadc0d9f159c2a 100644
+index 0321cddfd12a7fdaac5131c21c48774d75396f5c..f201f9b21b1f51c527a0a14a2bea829fcc1be337 100644
 --- a/core/java/android/webkit/WebViewFactory.java
 +++ b/core/java/android/webkit/WebViewFactory.java
 @@ -264,6 +264,21 @@ public final class WebViewFactory {
@@ -61,7 +61,7 @@ index 2f740ba6c31413f8100e33b6dba946389e349cd4..1561e93865933301cddf355141cadc0d
          synchronized (sProviderLock) {
              return sPackageInfo;
 diff --git a/core/java/android/webkit/WebViewLibraryLoader.java b/core/java/android/webkit/WebViewLibraryLoader.java
-index 4245151ed9456befd2d5bf02edebed356ce1bab4..0b77503155ab4c2b1a51be8f2d30e880e15d164d 100644
+index 05da7a29094f0fd99e76b7cededc87db24c5b2be..ac2bb6448ecd57add56db3ee39f8c535e699c65c 100644
 --- a/core/java/android/webkit/WebViewLibraryLoader.java
 +++ b/core/java/android/webkit/WebViewLibraryLoader.java
 @@ -158,6 +158,10 @@ public class WebViewLibraryLoader {
@@ -76,10 +76,10 @@ index 4245151ed9456befd2d5bf02edebed356ce1bab4..0b77503155ab4c2b1a51be8f2d30e880
      }
  
 diff --git a/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java b/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
-index 2bf88ff100ce094469c1cb682c44ad592cc25e21..469b23579196f764ede3891d1dd4a560edeafe53 100644
+index b80d49820bb0ae75e21111121767752840233fec..172df5c02f129317b9f720ba1726f3d83098bc13 100644
 --- a/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
 +++ b/services/core/java/com/android/server/webkit/WebViewUpdateServiceImpl2.java
-@@ -250,9 +250,14 @@ class WebViewUpdateServiceImpl2 {
+@@ -295,9 +295,14 @@ class WebViewUpdateServiceImpl2 {
      }
  
      private void startZygoteWhenReady() {

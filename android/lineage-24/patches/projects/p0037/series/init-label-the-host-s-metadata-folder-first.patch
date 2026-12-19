@@ -15,7 +15,7 @@ imports or finds. /data is labelled at post-fs-data as it always was.
  1 file changed, 5 insertions(+)
 
 diff --git a/rootdir/init.rc b/rootdir/init.rc
-index 627a4ab133f4e7ec2d1392f98b7cbfe16c651bb4..22b32aefff8a4cc76449c811ca15bceef293eb0a 100644
+index 5678237b3bf43869b705c0d2d1203fad6e9673a0..f39417f17206194f7de9a26ca731ee38dc01ff1b 100644
 --- a/rootdir/init.rc
 +++ b/rootdir/init.rc
 @@ -13,6 +13,11 @@ import /system/etc/init/hw/init.${ro.zygote}.rc
