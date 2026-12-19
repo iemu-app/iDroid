@@ -565,14 +565,6 @@ int kernarium_runtime_loader_set_audio_cushion(uint32_t milliseconds);
  * errno: -ENODEV when no runtime is loaded, -EINVAL for a value the runtime
  * refuses. */
 int kernarium_runtime_loader_audio_cushion_command(int command);
-/* Sets the value that every later boot of the run carries as the guest's
- * display edges argument (runtime API 53; see
- * kernarium_runtime_set_android_display_edges_function for the grammar); null or
- * an empty string says none. Returns 0, or a negated errno: -ENODEV when no
- * runtime is loaded, -EINVAL for a value the runtime refuses and drops. The
- * run's first boot carries its boot request's value, and a call made before a
- * run starts is replaced by that run's request. */
-int kernarium_runtime_loader_set_android_display_edges(const char* _Nullable value);
 int kernarium_runtime_loader_send_console_input(
     const void* buffer,
     size_t length);

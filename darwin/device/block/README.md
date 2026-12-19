@@ -14,11 +14,9 @@ else touches a guest's storage. `UML::ImageBoot` makes the persistent data disk
 of an image boot (below).
 
 The library also owns launcher-set display density, the hardware timeout
-multiplier (3 from six vCPUs, 5 below), the safe start, the display cutout
-argument (`androidboot.kernarium.display_cutout=`, all in `android_boot.hpp`)
-and the display edges argument (`androidboot.kernarium.edges=`,
-`android_display_edges.hpp`, golden vectors in
-`tests/unit/andarium/fixtures/edges-golden.txt`). A release's
+multiplier (3 from six vCPUs, 5 below), the safe start and the display cutout
+argument (`androidboot.kernarium.display_cutout=`, all in `android_boot.hpp`).
+A release's
 command line may not carry those prefixes, except legacy
 `androidboot.hw_timeout_multiplier=5` and `androidboot.serialno=umlandroid17`,
 which `readKernelCommandLine` drops.

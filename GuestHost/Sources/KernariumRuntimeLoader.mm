@@ -546,7 +546,6 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
         api->get_audio_activity == nullptr ||
         api->jit_matches_prepared == nullptr ||
         api->hold_gpu_when_idle == nullptr ||
-        api->set_android_display_edges == nullptr ||
         api->set_background_qos == nullptr ||
         api->set_audio_media_paused == nullptr ||
         api->read_gpu_waiters == nullptr ||
@@ -1367,12 +1366,6 @@ extern "C" int kernarium_runtime_loader_audio_cushion_command(int command)
 {
     const kernarium_runtime_api* runtime = api();
     return runtime == nullptr ? -ENODEV : runtime->audio_cushion_command(command);
-}
-
-extern "C" int kernarium_runtime_loader_set_android_display_edges(const char* _Nullable value)
-{
-    const kernarium_runtime_api* runtime = api();
-    return runtime == nullptr ? -ENODEV : runtime->set_android_display_edges(value);
 }
 
 extern "C" int kernarium_runtime_loader_set_camera_rotation(uint32_t degrees)

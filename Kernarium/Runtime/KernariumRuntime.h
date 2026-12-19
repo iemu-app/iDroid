@@ -28,8 +28,11 @@
  * set_video_layers_callback, set_held_video_layers, answer_rescue_prompt,
  * set_microphone_state_callback, set_camera_mode, connect_guest_socket and
  * shared_storage_changed at the end of the table. 67 adds
- * set_audio_session_hold at the end of the table. */
-#define KERNARIUM_RUNTIME_API_VERSION 67U
+ * set_audio_session_hold at the end of the table. 68 removes
+ * android_display_edges from the boot request, set_android_display_edges
+ * from the table and KERNARIUM_RUNTIME_ANDROID_HOST_CLIPBOARD from the
+ * Android host options. */
+#define KERNARIUM_RUNTIME_API_VERSION 68U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -111,13 +114,6 @@ enum {
      * its Bluetooth stack against that controller; without the bit it declares
      * neither and starts no Bluetooth at all, as an image that has none does. */
     KERNARIUM_RUNTIME_ANDROID_HOST_BLUETOOTH = 1u << 4,
-    /* The application copies text between the guest's clipboard and the
-     * device's (runtime API 59): it is the application's own, which the runtime
-     * neither starts nor reaches. The guest's image then starts its clipboard
-     * monitor and relay, which wait for the application on a vsock port;
-     * without the bit it starts neither, as an image that has none does. The
-     * bit is the run's: every boot of a run states it alike. */
-    KERNARIUM_RUNTIME_ANDROID_HOST_CLIPBOARD = 1u << 5,
 };
 
 /* What the camera does for an Android guest this run (runtime API 37), the
@@ -324,21 +320,6 @@ enum {
  * ignores it. Zero, and a request whose struct_size does not cover the field,
  * add nothing. A Linux guest ignores the field.
  *
- * android_display_edges (runtime API 53) tells an Android guest the shape of
- * its screen's edges at boot, so that the guest lays itself out in its final
- * area from its first frame: the text of androidboot.kernarium.edges, which the
- * release's command-line file cannot set. It is the display edges request body
- * made safe for a command line, "1/<W>x<H>/<top>/<bottom>/<rt>/<rb>/<pad>"
- * (android_display_edges.hpp states the grammar and
- * tests/unit/andarium/fixtures/edges-golden.txt holds the vectors); W and H are
- * the guest display's pixels at rotation 0, exactly the size this request gives
- * it. Null states none, and so does a request whose struct_size does not cover
- * the field. The runtime reads it only from a request that covers it, no
- * further than the longest value, and drops one that is not valid with a line
- * on stderr: a screen shape never fails a boot. It is the run's first boot's
- * value; set_android_display_edges gives the boots of a restart theirs. A
- * Linux guest ignores the field.
- *
  * stylus (runtime API 58) asks for the guest's stylus, a direct tablet device
  * that send_stylus feeds (darwin/device/input/README.md): a nonzero value adds
  * the device after every other device of every boot of the run, in either guest
@@ -459,7 +440,6 @@ typedef struct kernarium_runtime_boot {
     uint32_t network_mode;
     uint32_t android_kernelsu;
     uint32_t android_safe_mode;
-    const char* android_display_edges;
     uint32_t stylus;
     const char* image_path;
     const char* image_init;
@@ -1889,20 +1869,6 @@ typedef struct kernarium_runtime_stylus_sample {
 typedef void (*kernarium_runtime_send_stylus_function)(
     const kernarium_runtime_stylus_sample* sample);
 
-/* The value (runtime API 53) that every restart of the run carries as
- * androidboot.kernarium.edges, in the grammar of
- * kernarium_runtime_boot.android_display_edges; null or an empty string says
- * none. The run's first boot carries its boot request's value whatever is
- * called while it is set up, so the application calls this when what it would
- * tell Android changes, and every restart the run makes (Android's own Restart,
- * a reboot from a root manager) composes its argument again from the value
- * held at that moment. A call made before a run
- * starts is replaced by that run's request. Returns 0, or -EINVAL for a value that is not valid, which is
- * dropped with a line on stderr and leaves the next boot with none: the call
- * never fails a boot. A Linux guest ignores it. */
-typedef int (*kernarium_runtime_set_android_display_edges_function)(
-    const char* value);
-
 enum {
     KERNARIUM_RUNTIME_PORT_FORWARD_TCP = 1,
     KERNARIUM_RUNTIME_PORT_FORWARD_UDP = 2,
@@ -2105,8 +2071,6 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_get_audio_activity_function get_audio_activity;
     kernarium_runtime_jit_matches_prepared_function jit_matches_prepared;
     kernarium_runtime_hold_gpu_when_idle_function hold_gpu_when_idle;
-    kernarium_runtime_set_android_display_edges_function
-        set_android_display_edges;
     kernarium_runtime_set_background_qos_function set_background_qos;
     kernarium_runtime_set_audio_media_paused_function set_audio_media_paused;
     kernarium_runtime_read_gpu_waiters_function read_gpu_waiters;

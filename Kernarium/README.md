@@ -196,9 +196,7 @@ display cutout (`android_display_cutout`, passed as
 `androidboot.kernarium.display_cutout`), the network mode (`network_mode`: the
 host's mirrored network, the guest's own stack over the host's sockets, or
 none, passed as `--network-mode` and `androidboot.kernarium.net_mode`;
-[host network](../darwin/README.md#host-network)) and display edges
-(`android_display_edges` / `set_android_display_edges`, validated via
-`uml::android::checkDisplayEdges`, invalid values dropped with a log line).
+[host network](../darwin/README.md#host-network)).
 An Android request also names the data and metadata folders
 (`android_data_folder_path`, `android_metadata_folder_path`) and may name a
 host directory for the guest's shared storage (`android_host_media_path`,

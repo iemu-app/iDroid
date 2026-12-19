@@ -169,17 +169,14 @@ void aRequestThatEndsBeforeTheSafeWordNeverStatesIt()
     require(safeMode(boot));
 }
 
-void theSafeWordIsFollowedOnlyByTheDisplayEdgesPointerAndTheApiIsTheOneThatAddedIt()
+void theSafeWordIsFollowedByTheStylusWordAndTheApiIsTheOneThatAddedIt()
 {
-    /* Nothing but the display edges pointer (runtime API 53, in its own test)
-     * may follow the safe word unnoticed. */
+    /* Nothing but the stylus word (runtime API 58, in its own test) may follow
+     * the safe word unnoticed. */
     require(bootSizeBeforeSafeMode + sizeof(std::uint32_t) <=
             sizeof(kernarium_runtime_boot));
-    require(offsetof(kernarium_runtime_boot, android_display_edges) >=
+    require(offsetof(kernarium_runtime_boot, stylus) ==
             bootSizeBeforeSafeMode + sizeof(std::uint32_t));
-    require(offsetof(kernarium_runtime_boot, android_display_edges) -
-                bootSizeBeforeSafeMode <=
-            sizeof(void*));
     require(KERNARIUM_RUNTIME_API_VERSION >= 47U);
 }
 
@@ -208,8 +205,8 @@ int main()
          anyNonzeroSafeWordAsksForTheSafeStart},
         {"a-request-that-ends-before-the-safe-word-never-states-it",
          aRequestThatEndsBeforeTheSafeWordNeverStatesIt},
-        {"the-safe-word-is-followed-only-by-the-display-edges-pointer-and-the-api-is-the-one-that-added-it",
-         theSafeWordIsFollowedOnlyByTheDisplayEdgesPointerAndTheApiIsTheOneThatAddedIt},
+        {"the-safe-word-is-followed-by-the-stylus-word-and-the-api-is-the-one-that-added-it",
+         theSafeWordIsFollowedByTheStylusWordAndTheApiIsTheOneThatAddedIt},
     };
     return uml::testing::runNamedTests(tests);
 }

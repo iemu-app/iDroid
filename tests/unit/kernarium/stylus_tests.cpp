@@ -63,11 +63,6 @@ void aRequestThatEndsBeforeTheWordNeverStatesIt()
     boot.struct_size = static_cast<std::uint32_t>(
         bootSizeBeforeStylus + sizeof(boot.stylus));
     require(requested(boot));
-    /* A request of API 57 ends at the display edges pointer. */
-    boot.struct_size = static_cast<std::uint32_t>(
-        offsetof(kernarium_runtime_boot, android_display_edges) +
-        sizeof(boot.android_display_edges));
-    require(!requested(boot));
 }
 
 void theWordPrecedesTheImageFieldsAndTheApiIsTheOneThatAddedIt()

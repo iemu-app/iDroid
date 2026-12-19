@@ -432,15 +432,6 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         ),
     )
     parser.add_argument(
-        "--display-edges",
-        metavar="VALUE",
-        help=(
-            "tell Android the screen's shape at every boot "
-            "(--android-display-edges: 1/WxH/top/bottom/rt/rb/pad, the boot form "
-            "of the display edges request; W and H are the guest display's pixels)"
-        ),
-    )
-    parser.add_argument(
         "--launcher-argument",
         action="append",
         default=[],
@@ -593,11 +584,6 @@ def emulator_command(
         *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
         *root_arguments(options, release),
         *(["--android-safe-mode"] if getattr(options, "safe_mode", False) else []),
-        *(
-            [f"--android-display-edges={options.display_edges}"]
-            if getattr(options, "display_edges", None) is not None
-            else []
-        ),
         # The guest reaches the Mac's network through host sockets, and its
         # listeners stay on the Mac's loopback, since this launcher turns ADB
         # authorization off.

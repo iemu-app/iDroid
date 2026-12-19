@@ -9,7 +9,6 @@
 #endif
 #include "KernariumConsoleInput.hpp"
 #include "KernariumConsoleOutput.hpp"
-#include "KernariumDisplayEdges.hpp"
 #include "KernariumEngine.hpp"
 #include "KernariumGpuHold.hpp"
 #include "KernariumGuestTimeZone.hpp"
@@ -522,16 +521,6 @@ kernarium::camera::ModeControl& cameraModeControl()
 kernarium::camera::Rotation& cameraRotation()
 {
     static auto& instance = *new kernarium::camera::Rotation;
-    return instance;
-}
-
-/* The shape of the screen's edges the run's boots are told: the run's request
- * states the first boot's, and the application replaces what the restarts carry
- * (runtimeSetAndroidDisplayEdges). Like the camera's, it lives as long as the
- * process, so a call that arrives between two boots reaches it. */
-kernarium::displayedges::NextBoot& androidDisplayEdges()
-{
-    static auto& instance = *new kernarium::displayedges::NextBoot;
     return instance;
 }
 
@@ -1524,8 +1513,7 @@ void appendKernelCommandLine(
         uml::camera::layoutArgumentPrefix,
         uml::android::displayCutoutPrefix,
         kernarium::network::bootPrefix,
-        uml::android::safeModePrefix,
-        uml::android::displayEdgesPrefix};
+        uml::android::safeModePrefix};
     /* A run that has the installation's serial number drops the release's
      * fixed one; a run that has none leaves the release's command line as it
      * is. */
@@ -2579,18 +2567,6 @@ private:
             std::fputs(
                 "Kernarium: the first boot starts in safe mode\n", stderr);
         }
-        /* The shape of the screen's edges this boot is told, which the
-         * release's file cannot state: the run's first boot carries its
-         * request's value, every restart the one the application holds
-         * then. */
-        if (auto edges = androidDisplayEdges().argument(
-                false, bootIndex.load(std::memory_order_acquire) == 0);
-            !edges.empty()) {
-            arguments.push_back(std::move(edges));
-            std::fputs(
-                "Kernarium: Android is told the screen's shape at this boot\n",
-                stderr);
-        }
 #else
         if (!request_.image) {
             /* A sealed ext4 derivative is attached read-only; the per-run
@@ -3113,11 +3089,6 @@ int runtimeRun(
             }
         }
         request.aotDisabled = kernarium::aot::aotDisabled(*boot);
-        /* The shape of the screen's edges the run's first boot is told. A
-         * value that is not valid is dropped here with a line, and the boot
-         * carries none: a screen shape never fails a boot. */
-        androidDisplayEdges().begin(
-            kernarium::displayedges::requestedValue(*boot, stderr));
         /* The identity a request states is kept as given: a value that is not
          * valid fails the run, since the caller wants exactly that one. */
         const auto statedIdentity = kernarium::identity::readRequest(*boot);
@@ -4700,20 +4671,6 @@ int runtimeAudioCushionCommand(int command)
     }
 }
 
-int runtimeSetAndroidDisplayEdges(const char* value)
-{
-#if KERNARIUM_RUNTIME_ANDROID_GUEST
-    return androidDisplayEdges().set(value, stderr);
-#else
-    /* A Linux guest has no such argument; the value is still judged, so that a
-     * caller gets the same answer from either flavour. */
-    const bool states = value != nullptr && value[0] != '\0';
-    return states && kernarium::displayedges::readValue(value, stderr).empty()
-        ? -EINVAL
-        : 0;
-#endif
-}
-
 int runtimeSetCameraRotation(uint32_t degrees)
 {
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
@@ -4992,7 +4949,6 @@ const kernarium_runtime_api runtimeApi {
     .get_audio_activity = runtimeGetAudioActivity,
     .jit_matches_prepared = runtimeJitMatchesPrepared,
     .hold_gpu_when_idle = runtimeHoldGpuWhenIdle,
-    .set_android_display_edges = runtimeSetAndroidDisplayEdges,
     .set_background_qos = runtimeSetBackgroundQos,
     .set_audio_media_paused = runtimeSetAudioMediaPaused,
     .read_gpu_waiters = runtimeReadGpuWaiters,
