@@ -84,32 +84,16 @@ is `NO` in `Config/Info.plist`.
   A guest that does not cover the cover keeps a camera-strip side-key column
   beside it.
 
-### The screen area
+### The screen shape
 
-"Screen area" in Home's Display sheet, beside the resolution (shown on devices
-with a sensor housing, home indicator strip, or rounded corners; absent on Mac,
-Vision Pro, and home-button iPhones), selects how the guest fills the display on
-the next start (`ScreenAreaPreference`, default `whole`):
-
-- **Safe area:** keeps Android clear of housing, corners and indicator strip.
-- **Extend to bottom:** extends into the bottom indicator strip (deferring the
-  bottom edge gesture so first swipes reach Android) while staying below any
-  top housing.
-- **Whole screen:** fills all edges and reports obstructed regions (housing,
-  strip, corner radii/padding) in rotation-0 guest pixels via the release's
-  `android.display_edges` helper
-  ([Android README](../android/lineage-24/README.md)); requires the helper on
-  displays with a housing and falls back to Safe area (or Extend to bottom on
-  housingless displays) with a per-boot notice on failure.
-
-Geometry readings use public APIs plus a per-model `HousingTable` (checked by
-opt-in `HousingTableDriftTests`). Releases listing the `edges` boot option
-receive `androidboot.kernarium.edges=` at normal boot (skipped once after an
-incomplete boot), verified and updated per boot via
-`EdgesLink` / `EdgesAreaRule`.
+A normal start in a scene that covers its screen draws the guest over the whole
+screen, the sensor housing and the home indicator included; a window keeps the
+guest inside the safe area. There is no choice of screen area: Android keeps
+clear of the housing and the corners itself, from what the boot request tells
+it.
 
 A guest drawn over the whole screen in a scene that covers it (`GuestLayer`,
-`SessionFill`; status bar hidden, home indicator shown) is also told its
+`SessionFill`; status bar hidden, home indicator shown) is told its
 cutouts in the boot request's `android_display_cutout` (runtime API 48,
 `GuestDisplayCutout`): for each display size that covers a screen the scene can
 be on, the cutout's bounding rectangles, the housing (reaching to the safe
@@ -332,7 +316,7 @@ controls are gated on runtime `Capabilities`.
   launch, and an erase at launch, acts on the ordinary virtual machine. The one
   in use and the one chosen cannot be deleted; a delete renames the folder
   first, and a start finishes one a kill left. What a run leaves for the next
-  launch (the pause and edges markers, the session and start records) belongs
+  launch (the pause marker, the session and start records) belongs
   to the virtual machine that ran, the ordinary one's staying in
   `Application Support`; MetricKit reports, the camera's colour data and the
   install's preferences are shared. A Home Screen icon, Shortcuts
@@ -499,7 +483,7 @@ show the end screen and require reopening the app.
 - **Heat and 120 Hz.** Reports only iOS `critical` thermal state over vsock
   5559 (`ThermalProtocol`, hysteresis in `ThermalPolicy`) to cap guest frame
   rate unless Settings' "When hot" is set to Full frame rate
-  (`HeatLimitPreference`, `ANDARIUM_HEAT_LIMIT`). The Display sheet offers
+  (`HeatLimitPreference`, `ANDARIUM_HEAT_LIMIT`). The Resolution sheet offers
   "120 Hz" (`HighRefreshPreference`, `ANDARIUM_HIGH_REFRESH`) on `>= 100 Hz`
   screens, at the resolution ticked, where the boot size fits EDID
   ([Display refresh rate](../Kernarium/README.md#display-refresh-rate)),
@@ -600,10 +584,15 @@ show the end screen and require reopening the app.
   ([Android operations](#android-operations)). While VoiceOver runs, Settings
   over a session has the full height only, so that the display behind takes
   none of its touches.
-- **Resolution.** The choices (`ResolutionChoices`, `DisplayOptions`) are
-  native, half and a quarter of it; the guest's density is 160 dpi a point of
-  choice (`GuestDisplayLayout`), so one Android dp is one point at every
-  choice. The default is half where the system holds the application to 4 GiB
+- **Resolution.** Home's System section has a Resolution row: the pixels the
+  guest's display will have, with Change opening the Resolution sheet, which
+  lists every choice with its pixels and density and, where the screen offers
+  it, the 120 Hz switch. The choices (`ResolutionChoices`, `DisplayOptions`)
+  are native, half and a quarter of it; the guest's density is 160 dpi a point
+  of choice (`GuestDisplayLayout`), so one Android dp is one point at every
+  choice. The row states what the next start gives: the scene where it covers
+  its screen, else the window less the session's safe area, and a choice
+  applies at the next start. The default is half where the system holds the application to 4 GiB
   of memory or less, else native; a stored value that is no choice of this
   screen is read as the nearest one. Native host allocations share the iOS
   process memory limit.

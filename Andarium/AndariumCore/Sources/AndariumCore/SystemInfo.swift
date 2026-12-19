@@ -25,11 +25,6 @@ public struct SystemInfo: Equatable, Sendable {
     /// the release records them (`android.abi_list`); empty for a release that
     /// records none.
     public var abis: [String]
-    /// The highest version of the display edges protocol the image's helper
-    /// speaks (`android.display_edges`, 1 to 9); 0 for a release that records
-    /// none, whose image has no helper to tell the cutouts to. The whole
-    /// screen's edges are told to Android only where it is above 0.
-    public var displayEdges: Int
     /// The version of the media bridge protocol the image's reader tool speaks
     /// (`android.media_bridge`), nil for an image that has no reader tool: the
     /// host passes Android's media through only where it is present
@@ -43,7 +38,7 @@ public struct SystemInfo: Equatable, Sendable {
     public init(
         version: String, release: String, buildID: String? = nil,
         securityPatch: String? = nil, kernel: String, architecture: String,
-        abis: [String] = [], displayEdges: Int = 0, mediaBridge: Int? = nil, speech: Int? = nil, appVersion: String
+        abis: [String] = [], mediaBridge: Int? = nil, speech: Int? = nil, appVersion: String
     ) {
         self.version = version
         self.release = release
@@ -52,7 +47,6 @@ public struct SystemInfo: Equatable, Sendable {
         self.kernel = kernel
         self.architecture = architecture
         self.abis = abis
-        self.displayEdges = displayEdges
         self.mediaBridge = mediaBridge
         self.speech = speech
         self.appVersion = appVersion
@@ -131,7 +125,6 @@ public struct SystemInfo: Equatable, Sendable {
             kernel: Self.kernelName(release: packagedKernel ?? kernelRelease),
             architecture: Self.architecture(pageKiB: pageSize / 1024),
             abis: (android?["abi_list"] as? [Any])?.compactMap { $0 as? String }.filter { !$0.isEmpty } ?? [],
-            displayEdges: Self.displayEdgesVersion(android?["display_edges"]),
             mediaBridge: Self.protocolVersion(android?["media_bridge"]),
             speech: Self.protocolVersion(android?["speech"]),
             appVersion: appVersion
@@ -142,13 +135,5 @@ public struct SystemInfo: Equatable, Sendable {
     /// "Linux 6.18.54".
     public static func kernelName(release: String) -> String {
         "Linux \(release.split(separator: "-", maxSplits: 1).first.map(String.init) ?? release)"
-    }
-
-    /// The helper's version from the manifest's JSON value: an integer from 1 to
-    /// 9. A boolean, a fraction, a string or anything else is no helper.
-    private static func displayEdgesVersion(_ value: Any?) -> Int {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              let version = value as? Int, (1...9).contains(version) else { return 0 }
-        return version
     }
 }

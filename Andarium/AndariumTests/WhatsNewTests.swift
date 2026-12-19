@@ -88,12 +88,12 @@ struct WhatsNewTests {
     // MARK: The bundled notes
 
     /// Build 20 as written (the JIT's entry included, which the AltStore build leaves out).
-    private static let buildTwentyIDs = ["profiles", "display", "host-speech", "apple-pencil", "jit-status"]
+    private static let buildTwentyIDs = ["profiles", "host-speech", "apple-pencil", "jit-status"]
 
     /// Build 19 as written, and as a build with no receiver for Send feedback
     /// is told it.
     private static let buildNineteenIDs = [
-        "screen-area", "jit", "keep-media-playing", "picture-in-picture", "send-feedback", "build-19-fixes",
+        "jit", "keep-media-playing", "picture-in-picture", "send-feedback", "build-19-fixes",
     ]
     private static let buildNineteenIDsWithoutSendFeedback = buildNineteenIDs.filter { $0 != "send-feedback" }
 
@@ -133,12 +133,12 @@ struct WhatsNewTests {
             everyBuild.first { $0.build == 20 }?.entries.map(\.id) == Self.buildTwentyIDs.filter { $0 != "jit-status" })
         #expect(releases.map(\.version) == ["1.3 (20)", "1.2 (19)", "1.1 (16)", "1.0 (12)", "1.0 (11)", "1.0 (9)"])
         #expect(WhatsNewCatalog.load() == releases)
-        // Build 20 has five entries: four features and the JIT's status (an addition, which the AltStore
+        // Build 20 has four entries: three features and the JIT's status (an addition, which the AltStore
         // build leaves out). Text to speech, Apple Pencil and the JIT's status name a requirement: the
         // first a feature the release decides, the second the iPad, the third a feature the build decides.
         let twenty = try #require(releases.first { $0.build == 20 }?.entries)
         #expect(twenty.map(\.id) == Self.buildTwentyIDs)
-        #expect(twenty.map(\.title) == ["Profiles", "Display", "Text to speech", "Apple Pencil", "JIT"])
+        #expect(twenty.map(\.title) == ["Profiles", "Text to speech", "Apple Pencil", "JIT"])
         #expect(twenty.filter { $0.requirement != nil }.map(\.id) == ["host-speech", "apple-pencil", "jit-status"])
         #expect(twenty.first { $0.id == "host-speech" }?.requirement == WhatsNewRequirement(feature: .hostSpeech))
         #expect(twenty.first { $0.id == "apple-pencil" }?.requirement == WhatsNewRequirement(device: .pad))
@@ -147,26 +147,24 @@ struct WhatsNewTests {
         #expect(twenty.allSatisfy { $0.points.isEmpty && $0.text != nil })
         // The 1.1 entry about 120 Hz says where the switch is now.
         let highRefresh = try #require(releases.first { $0.build == 16 }?.entries.first { $0.id == "high-refresh" })
-        #expect(highRefresh.text?.hasSuffix("It is off until you turn it on in Display on Home.") == true)
+        #expect(highRefresh.text?.hasSuffix("It is off until you turn it on in Resolution on Home.") == true)
         // No note about 120 Hz still sends the reader to Performance (the JIT's own note does, rightly).
         #expect(
             !releases.flatMap(\.entries).contains {
                 $0.text?.contains("120 Hz") == true && $0.text?.contains("Performance on Home") == true
             })
-        // Build 19 has six entries: five features, and the fixes as
+        // Build 19 has five entries: four features, and the fixes as
         // nine points under a title with no sentence of their own. Bluetooth
         // LE is not offered in this version, so no entry names it.
         let nineteen = try #require(releases.first { $0.build == 19 }?.entries)
         #expect(nineteen.map(\.id) == Self.buildNineteenIDs)
         #expect(
             nineteen.map(\.title) == [
-                "Screen area", "JIT", "Keep media playing", "Picture in Picture", "Send feedback",
-                "Fixes and improvements",
+                "JIT", "Keep media playing", "Picture in Picture", "Send feedback", "Fixes and improvements",
             ])
         #expect(
             nineteen.map(\.symbol) == [
-                "rectangle.inset.filled", "bolt.fill", "music.note", "pip.fill", "envelope.fill",
-                "wrench.and.screwdriver.fill",
+                "bolt.fill", "music.note", "pip.fill", "envelope.fill", "wrench.and.screwdriver.fill",
             ])
         // The two background modes are named by their own two entries and by no earlier build's notes.
         let modeWords = ["Keep media playing", "Picture in Picture", "Lock Screen", "Dynamic Island"]
@@ -183,10 +181,9 @@ struct WhatsNewTests {
         let shipped = releases.filter { $0.build <= 19 }
             .flatMap(\.entries).flatMap { [$0.title, $0.text ?? ""] + $0.points }
         #expect(!shipped.contains { $0.localizedCaseInsensitiveContains("Bluetooth") })
-        // Screen area, the JIT and Send feedback name a feature, each asked of the application when the notes
-        // are drawn: the others are shown on every device, and their words name the devices they are about.
-        #expect(nineteen.filter { $0.requirement != nil }.map(\.id) == ["screen-area", "jit", "send-feedback"])
-        #expect(nineteen.first { $0.id == "screen-area" }?.requirement == WhatsNewRequirement(feature: .screenArea))
+        // The JIT and Send feedback name a feature, each asked of the application when the notes are drawn:
+        // the others are shown on every device, and their words name the devices they are about.
+        #expect(nineteen.filter { $0.requirement != nil }.map(\.id) == ["jit", "send-feedback"])
         #expect(nineteen.first { $0.id == "jit" }?.requirement == WhatsNewRequirement(feature: .jit))
         #expect(nineteen.first { $0.id == "send-feedback" }?.requirement == WhatsNewRequirement(feature: .sendFeedback))
         #expect(nineteen.filter { $0.place != nil }.isEmpty)
@@ -264,7 +261,6 @@ struct WhatsNewTests {
                 "add-to-home-screen": WhatsNewRequirement(feature: .addToHomeScreen),
                 "update-notice": WhatsNewRequirement(feature: .updateNotice),
                 "send-feedback": WhatsNewRequirement(feature: .sendFeedback),
-                "screen-area": WhatsNewRequirement(feature: .screenArea),
                 "jit": WhatsNewRequirement(feature: .jit),
                 "jit-status": WhatsNewRequirement(feature: .jit),
                 "host-speech": WhatsNewRequirement(feature: .hostSpeech),
@@ -434,7 +430,7 @@ struct WhatsNewTests {
         }
         // What a device decides stays in the history, as written, in a build that lacks both.
         let altstore = lists(lacking: [.jit, .updateNotice])
-        for id in ["screen-area", "send-feedback", "add-to-home-screen", "ipad-rotation", "haptics"] {
+        for id in ["send-feedback", "add-to-home-screen", "ipad-rotation", "haptics"] {
             #expect(altstore.history.contains(id), Comment(rawValue: id))
         }
         #expect(!altstore.history.contains { aboutTheBuild.contains($0) })
@@ -652,14 +648,12 @@ struct WhatsNewTests {
 
     /// Build 19's Send feedback entry is announced to a build that has it,
     /// where its receiver is named, and to no other; the rest of the release is
-    /// told to both (on an iPhone with an island, which has Screen area), and
-    /// Info lists it all either way, as written.
+    /// told to both, and Info lists it all either way, as written.
     @Test func theEntryAboutSendFeedbackIsShownExactlyWhereTheBuildHasIt() {
         func announced(address: String?) -> (ids: [String], ribbon: Bool, listed: [String]?) {
             withDefaultsReturning { defaults in
                 WhatsNewStore(defaults: defaults).keep(WhatsNewRecord(seenBuild: 16))
                 let model = model(on: host(maximumMiB: 4096))
-                model.screen = ScreenFixtures.island()
                 #if FEEDBACK_MAIL
                 model.feedbackServices.address = { address }
                 #endif
@@ -686,94 +680,6 @@ struct WhatsNewTests {
         #expect(
             named.listed == Self.buildNineteenIDs && unnamed.listed == Self.buildNineteenIDs,
             "Info keeps it as written")
-    }
-
-    /// Build 19's Screen area entry is announced where Display offers the screen area, by the same rule
-    /// (`AppModel.offersScreenArea`), and Info lists it either way, as written. The rest of the release is told
-    /// to every device.
-    @Test func theEntryAboutScreenAreaIsShownExactlyWhereHomeOffersTheChoice() {
-        var homeButton = ScreenFixtures.island()
-        homeButton.safeArea = CGRect(x: 0, y: 0, width: 402, height: 874)
-        homeButton.model = "iPhone14,6"
-        homeButton.occlusions = []
-        var mac = ScreenFixtures.pad()
-        mac.device = .mac
-        var vision = ScreenFixtures.pad()
-        vision.device = .vision
-        let cases: [(name: String, screen: ScreenReading?, shown: Bool)] = [
-            ("before the scene has read the screen", nil, false),
-            ("an iPhone with an island", ScreenFixtures.island(), true),
-            ("an iPad", ScreenFixtures.pad(), true),
-            ("the cover of a folding iPhone", ScreenFixtures.cover(), true),
-            ("the inner display of a folding iPhone", ScreenFixtures.inner(), true),
-            ("a Mac", mac, false),
-            ("a Vision Pro", vision, false),
-            ("an iPhone with a home button", homeButton, false),
-        ]
-        var answers = Set<Bool>()
-        for (name, screen, shown) in cases {
-            withDefaults { defaults in
-                WhatsNewStore(defaults: defaults).keep(WhatsNewRecord(seenBuild: 16))
-                let model = model(on: host(maximumMiB: 4096))
-                model.screen = screen
-                model.fold = screen?.fold
-                entry(announces: true, build: 19, defaults: defaults).announce(on: model, hasGuest: true)
-                // The launch offers the whole release; the notes leave out what the device does not show.
-                #expect(model.whatsNew.pending.flatMap { $0.entries.map(\.id) } == Self.buildNineteenIDs, "\(name)")
-                let ids = model.whatsNew.pendingEntries.map(\.id).filter { $0 != "send-feedback" }
-                let expected = Self.buildNineteenIDsWithoutSendFeedback.filter { shown || $0 != "screen-area" }
-                #expect(ids == expected, "\(name)")
-                #expect(ids.contains("screen-area") == model.offersScreenArea, "\(name): the row's own rule")
-                #expect(model.offersScreenArea == shown, "\(name)")
-                #expect(model.whatsNew.showsRibbon, "\(name): the rest of the release is told")
-                #expect(Self.ids(ofBuild: 19, in: model) == Self.buildNineteenIDs, "\(name): Info keeps it as written")
-                answers.insert(shown)
-            }
-        }
-        // Both answers occur in the cases above, so neither check is vacuous.
-        #expect(answers == [true, false])
-    }
-
-    private nonisolated final class Heard: @unchecked Sendable { var count = 0 }
-
-    /// The scene reads the screen at its first layout, after the launch has decided the ribbon. Until then
-    /// the notes leave Screen area out, as Home's Display does; the launch's offer and record do not wait
-    /// for the reading, and a draw that reads the notes hears the reading come, with no relaunch.
-    @Test func theEntryAboutScreenAreaComesInWhenTheSceneReadsTheScreen() {
-        withDefaults { defaults in
-            WhatsNewStore(defaults: defaults).keep(WhatsNewRecord(seenBuild: 16))
-            let model = model(on: host(maximumMiB: 4096))
-            #expect(model.screen == nil && !model.offersScreenArea)
-            entry(announces: true, build: 19, defaults: defaults).announce(on: model, hasGuest: true)
-            // The launch offered the whole release and kept its record, before any reading.
-            let record = WhatsNewRecord(seenBuild: 16, ribbonBuild: 19, ribbonLaunches: 1)
-            #expect(model.whatsNew.pending.flatMap { $0.entries.map(\.id) } == Self.buildNineteenIDs)
-            #expect(WhatsNewStore(defaults: defaults).record == record)
-            // Drawn at that moment, the ribbon and the notes lack the entry.
-            func announcedIDs() -> [String] { model.whatsNew.announced.flatMap { $0.entries.map(\.id) } }
-            #expect(model.whatsNew.showsRibbon && !announcedIDs().contains("screen-area"))
-            #expect(!model.whatsNew.pendingEntries.map(\.id).contains("screen-area"))
-            // A draw that watches what it reads is told when the reading comes.
-            let heard = Heard()
-            withObservationTracking {
-                _ = model.whatsNew.pendingEntries
-            } onChange: {
-                heard.count += 1
-            }
-            model.screen = ScreenFixtures.island()
-            #expect(heard.count == 1, "the draw hears the first reading")
-            // Then the entry is there, first as written, in the ribbon and in the notes it opens.
-            #expect(model.whatsNew.pendingEntries.first?.id == "screen-area")
-            #expect(announcedIDs().first == "screen-area")
-            #expect(announcedIDs().filter { $0 != "send-feedback" } == Self.buildNineteenIDsWithoutSendFeedback)
-            // What the notes show never touches the record.
-            #expect(WhatsNewStore(defaults: defaults).record == record)
-            // A reading that offers no row takes it out again: the notes follow the row, not the launch.
-            var mac = ScreenFixtures.pad()
-            mac.device = .mac
-            model.screen = mac
-            #expect(!announcedIDs().contains("screen-area"))
-        }
     }
 
     /// A build 16 given build 19's notes does not announce them: a build tells
@@ -935,7 +841,7 @@ struct WhatsNewTests {
                     == Self.buildSixteenIDs + Self.buildTwelveIDs + Self.buildElevenIDsOnAnIPhone
                     + ["file-browser", "stability-fixes"])
             // Info lists the notes as written.
-            #expect(model.whatsNew.releases.map(\.entries.count) == [5, 6, 8, 1, 9, 3])
+            #expect(model.whatsNew.releases.map(\.entries.count) == [4, 5, 8, 1, 9, 3])
         }
     }
 

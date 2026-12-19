@@ -433,7 +433,7 @@ struct NoticeBackingTests {
         LowSpaceOverlay(pause: pause, resume: {}, shutDown: {}, checkAgain: {})
     }
 
-    /// The seven notices and the three cards that are also read over Android's
+    /// The notices and the three cards that are also read over Android's
     /// screen: the one that says Android is paused for want of space, the one
     /// that asks about its screen reader and the one that says a task runs.
     @Test func noNoticeNorCardOverAndroidsScreenIsDrawnOnGlass() async throws {
@@ -448,8 +448,6 @@ struct NoticeBackingTests {
         let notices: [(name: String, view: AnyView)] = [
             ("network", AnyView(NetworkNoticeBanner(denial: .wifi, openSettings: {}, dismiss: {}))),
             ("graphics memory", AnyView(GraphicsNoticeBanner(dismiss: {}))),
-            ("Android kept to the safe area", AnyView(EdgesNoticeBanner(kind: .keptToSafeArea, dismiss: {}))),
-            ("Android may be partly covered", AnyView(EdgesNoticeBanner(kind: .partlyCovered, dismiss: {}))),
             ("heat", AnyView(ThermalNoticeBanner(ask: {}, dismiss: {}))),
             ("camera", AnyView(CameraNoticeBanner(notice: .cameraOff, dismiss: {}))),
             ("camera paused", AnyView(CameraNoticeBanner(notice: .pausedForOtherApps, dismiss: {}))),

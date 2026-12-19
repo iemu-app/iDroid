@@ -254,7 +254,6 @@ struct JitStartQuestionTests {
         #expect(rig.model.runEnd.stoppedByUser)
         // The start's side effects unwind as the end of any run unwinds them.
         #expect(rig.model.runEnd.beforeRuntime)
-        #expect(!rig.model.edgesBootToldAtStart)
         #expect(!rig.model.slowStart.showing)
         #expect(!rig.model.preparingJit)
         #expect(await until { !rig.model.snapshotActivity.runtimeActive }, "the stopped start still holds the guest's files")

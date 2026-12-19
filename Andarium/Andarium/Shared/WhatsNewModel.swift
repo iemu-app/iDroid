@@ -33,8 +33,7 @@ final class WhatsNewModel {
 
     /// `releases` as this device shows them now, which is what `announced`
     /// does to `pending`. A view that keeps the releases it was opened with
-    /// asks this in its body, so what the device shows later (Screen area
-    /// waits for the scene's first reading) is followed.
+    /// asks this in its body, so what the device shows later is followed.
     func shown(_ releases: [WhatsNewRelease]) -> [WhatsNewRelease] {
         releases
             .map { $0.keeping { $0.requirement?.isShown(by: showsFeature) ?? true } }

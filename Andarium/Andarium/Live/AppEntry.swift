@@ -65,11 +65,7 @@ struct AppEntry {
         environment: [String: String], defaults: UserDefaults, store: VirtualMachineStore?,
         processorCount: Int
     ) -> Resolution {
-        var overrides = LaunchOverrides(environment: environment, processorCount: processorCount)
-        // The Screen area this run starts with, as the preview's `-screenArea` states it; the stored choice stays.
-        if overrides.screenArea == nil {
-            overrides.screenArea = defaults.string(forKey: "screenArea").flatMap { ScreenArea(rawValue: $0) }
-        }
+        let overrides = LaunchOverrides(environment: environment, processorCount: processorCount)
         let persons = isPersonsLaunch(overrides: overrides, environment: environment)
         // The one predicate for a launch that reads the choice and offers the switcher.
         let reads = readsSavedChoice(overrides: overrides, environment: environment)
@@ -248,8 +244,7 @@ struct AppEntry {
         // A UI test of the hardware keyboard and mouse opens the session with
         // no guest behind it.
         if InputProbeLaunch.requested(in: environment) {
-            return Self.makeInputProbeModel(
-                host: host, version: version, environment: environment, screenArea: launch.screenArea)
+            return Self.makeInputProbeModel(host: host, version: version, environment: environment)
         }
 
         var problem: String?
@@ -348,14 +343,6 @@ struct AppEntry {
         // unless the launch is a harness's, which decides for its run alone
         // (`StatsPreference.launch`).
         let stats = StatsPreference().launch(for: launch)
-        // How much of the screen the guest takes is the person's last choice
-        // (and carries over what the earlier switch stored), unless the launch
-        // is a harness's and decides for its run alone
-        // (`ScreenAreaPreference.launch`).
-        let area = ScreenAreaPreference().launch(
-            automated: !Self.isPersonsLaunch(overrides: launch, environment: environment))
-        model.screenArea = launch.screenArea ?? area.area
-        model.screenAreaDecidedByLaunch = !area.keepsChanges
         model.session.showStats = stats.showOnScreen
         model.statsDecidedByLaunch = !stats.keepsChanges
         // "Use the pointer as touch" is the person's last choice, unless the
@@ -375,7 +362,7 @@ struct AppEntry {
             stated: HeatLimitLaunch.stated(in: environment))
         model.heatLimitOn = heat.isOn
         model.heatLimitDecidedByLaunch = !heat.keepsChanges
-        // The Display sheet's "120 Hz" is the person's last choice, off at
+        // The Resolution sheet's "120 Hz" is the person's last choice, off at
         // first, unless the launch is a harness's and decides for its run
         // alone (`HighRefreshPreference`).
         let refresh = HighRefreshPreference().launch(
@@ -401,8 +388,8 @@ struct AppEntry {
         model.backgroundModes = BackgroundModesLaunch.availability(in: environment)
         model.bluetoothLE = BluetoothLELaunch.availability(in: environment)
 
-        // What a run leaves for the next launch to read (the pause and edges
-        // markers, the session and start records and their copies) belongs to
+        // What a run leaves for the next launch to read (the pause marker,
+        // the session and start records and their copies) belongs to
         // the virtual machine that ran: another's launch never ends, reports
         // or repairs a run it did not make. MetricKit's reports and the
         // camera's colour data are the install's, whichever virtual machine runs.
@@ -449,12 +436,6 @@ struct AppEntry {
                 carried?.root?.kernelSU != nil
                 || (carried?.root != nil && carried?.bootOptions.safeMode == true)
             runtime.bluetoothOffered = carried?.bootOptions.bluetooth == true
-            // A release that names `edges` takes the screen's shape at boot: the start tells it (`AppModel.edgesToldAtBoot`).
-            model.releaseTakesEdgesAtBoot = carried?.bootOptions.edges == true
-            // The boot that told it and did not reach Android's completion is remembered across a relaunch.
-            model.edgesBootMarker =
-                model.releaseTakesEdgesAtBoot
-                ? PauseMarker(url: recordsDirectory.appendingPathComponent("edges-boot.json")) : nil
             // Home shows the Bluetooth row only in a build that has it, for a release that names it, in a launch that
             // offers Bluetooth LE (`AppModel.bluetoothOffered`).
             model.bluetoothReleaseOffers = BluetoothFeature.offered(byRelease: runtime.bluetoothOffered)
@@ -511,7 +492,7 @@ struct AppEntry {
     /// application's own guest or settings.
     @MainActor
     private static func makeInputProbeModel(
-        host: HostDevice, version: String, environment: [String: String], screenArea: ScreenArea?
+        host: HostDevice, version: String, environment: [String: String]
     ) -> AppModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("InputProbe", isDirectory: true)
         let locations = GuestLocations(directory: directory)
@@ -530,9 +511,6 @@ struct AppEntry {
             createRequirementBytes: 0
         )
         // The launch decides the setting for its own run.
-        let area = ScreenAreaPreference().launch(automated: true)
-        model.screenArea = screenArea ?? area.area
-        model.screenAreaDecidedByLaunch = !area.keepsChanges
         model.pointerAsTouch = PointerPreference().launch(automated: true).isOn
         model.pointerAsTouchDecidedByLaunch = true
         let heat = HeatLimitPreference().launch(automated: true, stated: HeatLimitLaunch.stated(in: environment))
@@ -609,8 +587,7 @@ struct AppEntry {
             }
         }
         if let mode = launch.start, model.alert == nil {
-            // Before the scene's first layout nothing says what shape Android is told at its boot.
-            await model.startAfterSceneReading(mode)
+            model.start(mode)
         }
     }
 

@@ -25,7 +25,7 @@ struct IncompleteStorage: Equatable {
 }
 
 enum SheetKind: String, Identifiable, Hashable, CaseIterable {
-    case info, system, display, whatsNew, snapshots, profiles, appUpdate
+    case info, system, resolution, whatsNew, snapshots, profiles, appUpdate
 
     var id: String { rawValue }
 }
@@ -284,7 +284,7 @@ final class AppModel {
     var sessionCoversScreen: Bool { SessionFill.coversScene(phase: phase, coversScreen: sceneCoversScreen) }
     /// What the scene last read of its screen, for the shape Android is told of
     /// on a device the table does not know (`DeviceScreens.fallback`).
-    var screenReading: ScreenShapeReading?
+    var screenReading: ScreenReading?
     /// The device's hardware model identifier (`DeviceScreens`), read once.
     var hardwareModel = ""
     /// What this screen offers.
@@ -360,426 +360,18 @@ final class AppModel {
     var fold: FoldReading?
     /// Where the scene is: `.plain` unless the display folds.
     var foldPose: FoldPose { fold?.pose ?? .plain }
-    /// The session's layout on a folding display; nil elsewhere. With a release
-    /// that carries the display edges helper (`displayEdges`) the guest takes the
-    /// area the rule gives it (`guestAreaKind`), and the cover's guest takes its
-    /// camera's column only under the whole screen (`EdgesAreaRule`). The cover's keys
-    /// are the closed ones of its edge from the start of a run under the whole screen,
-    /// and its column only once an exchange has failed (`coverKeysOnTheEdge`). With
-    /// one that carries none, a folding iPhone's scene fills its screen and the guest
-    /// covers it, Android told the screen's shape at boot (`displayCutoutArgument`).
+    /// The session's layout on a folding display; nil elsewhere. A folding
+    /// iPhone's scene always fills its screen.
     var sessionPlan: SessionPlan? {
-        fold.flatMap {
-            guard displayEdges >= 1 else {
-                return SessionPlan($0, coversScreen: SessionFill.coversScene(phase: phase, coversScreen: true))
-            }
-            return SessionPlan(
-                $0, area: planArea, housingCovered: guestAreaKind == .whole, keysOnTheDisplayEdge: coverKeysOnTheEdge)
-        }
+        fold.flatMap { SessionPlan($0, coversScreen: SessionFill.coversScene(phase: phase, coversScreen: true)) }
     }
-
     /// The value of the boot argument that tells Android the shape of each
     /// screen its display can cover at `resolution` (`GuestDisplayCutout`), or
-    /// nil where there is none: on a Mac, Android's display is a window's. A
-    /// release that carries the display edges helper (`displayEdges`) is told
-    /// the shape by the helper alone (`EdgesAreaRule`), so it gets no argument:
-    /// a second shape would stand beside the helper's, and the helper's check
-    /// of what Android applied would fail on it.
+    /// nil where there is none: on a Mac, Android's display is a window's.
     func displayCutoutArgument(isMac: Bool) -> String? {
-        guard !isMac, displayEdges < 1, let factor = resolution.resolved(nativeScale: screenNativeScale) else {
-            return nil
-        }
+        guard !isMac, let factor = resolution.resolved(nativeScale: screenNativeScale) else { return nil }
         let screens = DeviceScreens.screens(model: hardwareModel, reading: screenReading)
         return GuestDisplayCutout.argument(GuestDisplayCutout.shapes(of: screens, scale: factor))
-    }
-
-    /// Whether the cover's keys are on the display's edge whatever the guest takes
-    /// (`EdgesAreaRule.coverKeysOnTheEdge`): where the session defers the bottom edge,
-    /// as the whole screen needs.
-    private var coverKeysOnTheEdge: Bool {
-        sessionDefersBottomEdge
-            && EdgesAreaRule.coverKeysOnTheEdge(
-                option: areaInForce, helper: displayEdges >= 1, outcome: edgesLink.outcome)
-    }
-
-    /// The option the folding display's guest takes now, where the session defers
-    /// the bottom edge.
-    private var planArea: ScreenArea {
-        guard sessionDefersBottomEdge else { return .safeArea }
-        switch guestAreaKind {
-        case .safe: return .safeArea
-        case .bottom: return .bottom
-        case .whole: return .whole
-        }
-    }
-
-    /// The layout the folding display will have once Android has been told,
-    /// which Home states the guest's size from: option 2's area, the whole cover
-    /// with an image that tells Android the camera under option 3, the
-    /// safe-area width beside it without.
-    var statedSessionPlan: SessionPlan? { statedSessionPlan(for: areaInForce) }
-
-    /// The same under `option`, the option in force.
-    private func statedSessionPlan(for option: ScreenArea) -> SessionPlan? {
-        fold.flatMap {
-            SessionPlan($0, area: sessionDefersBottomEdge ? option : .safeArea, housingCovered: displayEdges >= 1)
-        }
-    }
-    /// Home's "Screen area" as the person chose it, one value for every
-    /// display (`ScreenAreaPreference`). What the guest takes from it depends
-    /// on the display and the release (`areaInForce`), and only where the
-    /// session defers the bottom edge's system gesture
-    /// (`sessionDefersBottomEdge`), which a swipe from the bottom reaches the
-    /// guest by.
-    var screenArea = ScreenAreaPreference.defaultArea
-    /// The launch decided the choice for its own run, so what the person
-    /// stored stays (`ScreenAreaPreference.launch`).
-    var screenAreaDecidedByLaunch = false
-    /// The choice to keep, or nil where the launch decided it.
-    var screenAreaToKeep: ScreenArea? { screenAreaDecidedByLaunch ? nil : screenArea }
-    /// What the display in use has to show of the choices: nil while neither
-    /// the window nor the fold has been read, and on a display that is not
-    /// offered one.
-    var screenAreaDisplay: ScreenAreaDisplay? {
-        if let screen { return screen.areaDisplay }
-        switch foldPose {
-        case .plain: return nil
-        case .cover: return .withHousing
-        case .upright, .turned: return .withoutHousing
-        }
-    }
-    /// The choice ticked in Home's list for the display in use: the option in
-    /// force on a display with a housing, and on one without, the whole screen
-    /// for any value that extends the area. Nil where no choice is offered.
-    var screenAreaTicked: ScreenArea? {
-        screenAreaDisplay.map { screenArea.ticked(on: $0, releaseHasHelper: displayEdges >= 1) }
-    }
-    /// The option the guest runs with: the stored choice on the display in
-    /// use, for the release (`ScreenArea.inForce`). Option 1 until the display
-    /// is known.
-    var areaInForce: ScreenArea {
-        guard let display = screenAreaDisplay else { return .safeArea }
-        return screenArea.inForce(on: display, releaseHasHelper: displayEdges >= 1)
-    }
-    /// Whether a run in this scene defers the bottom edge's system gesture
-    /// (`SessionGestureDeferral.defersBottomEdge`), which the scene's root
-    /// reads. A swipe from the bottom reaches the guest only then, so only
-    /// then does the guest take the strip the home indicator keeps. True until
-    /// the root says otherwise.
-    var sessionDefersBottomEdge = true
-    /// Home's "Screen area", which can only change between runs (Home shows
-    /// only while no guest runs). The plan reads the value live, so a change
-    /// during a run would resize the guest: the change is not animated, since
-    /// an animation would take the guest's display through every size in
-    /// between, and each is a resize of Android. The guest is resized once, as
-    /// a turn of the display does it; Andarium's own pieces stay where they are
-    /// (`SessionPlan.controls`).
-    func setScreenArea(_ area: ScreenArea) {
-        screenArea = area
-    }
-
-    // MARK: The screen area on every device (`GuestEdges`)
-
-    /// What the system says of the scene's window, which the scene's root reads
-    /// at every layout (`ScreenSceneReader`); nil before it has.
-    var screen: ScreenReading?
-    /// The helper's version in the installed release (`SystemInfo.displayEdges`):
-    /// 0 for a release that carries none, which is told nothing.
-    var displayEdges: Int { system.displayEdges }
-
-    /// Whether Home's Display offers "Screen area": on every device that has a sensor
-    /// housing, a home indicator's strip or corners to gain from (a folding
-    /// iPhone, an iPhone with a strip, an iPad), whatever the release; a Mac, a
-    /// Vision Pro and an iPhone with a home button keep the safe area.
-    var offersScreenArea: Bool {
-        if foldPose.folds { return true }
-        guard let screen else { return false }
-        return GuestEdges.isOffered(screen)
-    }
-
-    /// What the boot's exchanges with the helper have come to, which the runtime
-    /// publishes (`EdgesRuntime`).
-    var edgesLink = EdgesLink()
-    /// The need the scene had at its last settle (`EdgesRuntime`): what the area goes
-    /// by while the readings disagree, if it was for the same kind of display, and
-    /// what a probe's reading that moves by a point leaves as it was
-    /// (`GuestEdges.need`).
-    var lastSettledNeed: EdgesNeed?
-    /// The person dismissed the notice that Android was not told what the guest
-    /// takes; it shows until then, in the boot it belongs to.
-    var edgesNoticeDismissed = false
-
-    /// What this scene needs of the guest's rectangle and of Android under the
-    /// option in force, whether or not the release can be told anything; nil
-    /// while the readings disagree.
-    private var areaNeed: EdgesNeed? { areaNeed(for: areaInForce) }
-
-    /// The same under `option`, the option in force.
-    private func areaNeed(for option: ScreenArea) -> EdgesNeed? {
-        // Every input is read before the screen is looked at: a watch that starts with no screen
-        // (`EdgesRuntime`) then watches the rest too, and a change of any of them reaches it.
-        let bottomDeferred = sessionDefersBottomEdge
-        _ = screenArea
-        let pixelsPerPoint = resolution.resolved(nativeScale: screenNativeScale) ?? 1
-        let previous = lastSettledNeed?.layout?.shape
-        guard let screen else { return nil }
-        return GuestEdges.need(
-            for: screen, bottomDeferred: bottomDeferred, area: option, pixelsPerPoint: pixelsPerPoint,
-            previous: previous)
-    }
-
-    /// What this scene needs of Android, which the runtime states to it; nil with a
-    /// release that carries no helper (nothing is asked of it) and while the
-    /// readings disagree.
-    var edgesNeed: EdgesNeed? {
-        displayEdges >= 1 ? areaNeed : nil
-    }
-
-    /// The need the area and the notice go by: what the scene needs now, or while
-    /// the readings disagree what it needed at the last settle, if that was for the
-    /// same kind of display; none otherwise.
-    var needForArea: EdgesNeed? {
-        if let need = areaNeed { return need }
-        guard let last = lastSettledNeed, let screen,
-            last.displayClass == screen.edgesClass(bottomDeferred: sessionDefersBottomEdge, area: areaInForce)
-        else { return nil }
-        return last
-    }
-
-    /// Extend to bottom's rectangle on this scene, whatever the option in force:
-    /// the safe area carried down to the bottom edge. A folding display's is its
-    /// plan's.
-    private var bottomRect: CGRect? {
-        if let fold { return SessionPlan(fold, area: .bottom)?.guest }
-        guard let screen, screen.fillsScreen else { return nil }
-        return GuestEdges.bottomArea(for: screen, bottomDeferred: sessionDefersBottomEdge)
-    }
-
-    /// The bottom area is the safe area: in a window the system draws, and where
-    /// the display has no strip.
-    private var bottomIsSafe: Bool {
-        guard sessionDefersBottomEdge, let bottom = bottomRect else { return true }
-        if let fold { return bottom.maxY <= fold.sessionSafeArea.maxY + 0.5 }
-        guard let safe = screen?.safeArea else { return true }
-        return bottom.maxY <= safe.maxY + 0.5
-    }
-
-    /// How much of the screen the guest takes now: the option in force, with what
-    /// the boot's exchanges have come to (`EdgesAreaRule`).
-    var guestAreaKind: EdgesAreaRule.Area {
-        EdgesAreaRule.area(
-            option: areaInForce, helper: displayEdges >= 1, bottomIsSafe: bottomIsSafe, outcome: edgesLink.outcome,
-            covered: edgesLink.covered(needForArea?.payload))
-    }
-
-    /// The rectangle the guest's display takes, in the window's coordinates, where
-    /// it is not the scene's own layout: on a folding display the plan's guest,
-    /// elsewhere the area the rule gives (the safe area carried down to the bottom
-    /// edge, or the whole window). Nil keeps today's layout, the guest in the
-    /// scene's safe area.
-    var guestArea: CGRect? {
-        if let plan = sessionPlan { return plan.guest }
-        guard let screen, screen.fillsScreen else { return nil }
-        switch guestAreaKind {
-        case .safe: return nil
-        case .bottom: return bottomRect
-        case .whole: return needForArea?.layout?.guest
-        }
-    }
-
-    /// How far above its ordinary place (the safe area's top edge and the margin) the
-    /// statistics capsule and the notices below it hang in a session that is not on a
-    /// folding display: while the guest has the whole screen, they hang below the sensor
-    /// housing Android was told (`HudPlacement`, `WholeScreenLayout.hud`); 0 otherwise. A
-    /// folding display's plan places them itself (`SessionPlan.hud`).
-    var hudLift: CGFloat {
-        guard sessionPlan == nil, guestAreaKind == .whole, let screen, screen.fillsScreen,
-            let layout = needForArea?.layout
-        else { return 0 }
-        return layout.hudLift
-    }
-
-    /// The session says that Android was not told what the guest takes, in the words
-    /// of the option in force, unless the person dismissed it.
-    var edgesNoticeKind: EdgesNotice.Kind? {
-        EdgesAreaRule.notice(
-            option: areaInForce, helper: displayEdges >= 1, outcome: edgesLink.outcome, area: guestAreaKind,
-            dismissed: edgesNoticeDismissed)
-    }
-
-    var edgesNoticeShowing: Bool { edgesNoticeKind != nil }
-
-    func dismissEdgesNotice() {
-        edgesNoticeDismissed = true
-    }
-
-    /// A run begins: nothing of an earlier one stands, and the person's dismissal
-    /// of the notice was for that run. `told` is the shape the start tells Android at
-    /// its boot (`edgesToldAtBoot`): the link holds it from the start, so the guest
-    /// takes the area it gives from its first frame (`EdgesAreaRule`).
-    func edgesRunBegan(told: EdgesPayload? = nil) {
-        edgesLink = EdgesLink()
-        lastSettledNeed = nil
-        edgesNoticeDismissed = false
-        if let told { edgesLink.startTold(told) }
-    }
-
-    // MARK: The screen's shape at boot
-
-    /// Whether the installed release takes the screen's shape at boot: its manifest
-    /// names `edges` among the boot options (`ReleaseBootOptions.edges`), so that the
-    /// framework reads the kernel argument that carries it. A release that does not
-    /// is told nothing at boot, and the exchange after boot is its only way.
-    var releaseTakesEdgesAtBoot = false
-    /// The boot under way was told Android's shape (`edgesToldAtBoot`, and the runtime's launch and restarts, which
-    /// say what they told). It is the one the guest's first layout and the runtime's boot request are both made from,
-    /// so it is decided as the start is accepted.
-    var edgesBootToldAtStart = false
-    /// A boot that told Android its shape has not reached Android's completion: the file is there from just before the
-    /// guest runs until the boot completes, or the guest is erased. The next start that would tell a shape finds it
-    /// and tells none, once, so that a value the guest cannot boot with does not keep it from booting, whatever ended
-    /// the boot (a crash that needed a relaunch, the person's stop, a power-off). Nil where nothing keeps it.
-    var edgesBootMarker: PauseMarker?
-
-    /// The shape a start in `mode` tells Android at its boot, nil where it tells
-    /// none: a release that does not take it, a release with no helper, a scene
-    /// that needs nothing told or whose readings disagree, a window, and the start
-    /// after a boot that did not reach Android's completion (`edgesBootMarker`).
-    /// The value is
-    /// `EdgesBootValue`, made at the launch from this shape and the guest display's
-    /// size, which the guest's framework applies only where it is its display's own.
-    func edgesToldAtBoot(for mode: StartMode) -> EdgesPayload? {
-        guard releaseTakesEdgesAtBoot, mode == .normal, displayEdges >= 1, let need = edgesNeed,
-            need.layout != nil, need.payload.body != nil
-        else { return nil }
-        // A window keeps the safe rectangle the system draws, and takes its corners after boot.
-        if let screen, !screen.fillsScreen { return nil }
-        if edgesBootMarker?.consume() == true {
-            print(
-                "Andarium: the last start told Android the screen's shape at boot and ended before Android was up: this start tells none"
-            )
-            return nil
-        }
-        return need.payload
-    }
-
-    /// The guest was erased: nothing of the boots before it stands.
-    func edgesGuestErased() {
-        edgesBootToldAtStart = false
-        edgesBootMarker?.disarm()
-    }
-
-    /// How long a start that no person asked for waits for the scene's first reading before it starts as it is
-    /// (`awaitSceneReading`).
-    var sceneReadingBound = Duration.milliseconds(500)
-    /// How long, in all, it waits where the reading is of a folding iPhone whose hinge has not reported
-    /// (`FoldReportWait`).
-    var hingeReportBound = FoldReportWait.bound
-
-    /// Whether a start in `mode` would tell Android nothing at boot only because the scene has not been read yet: the
-    /// release takes the shape, the host is offered one, and the readings that need is made from are not here. A
-    /// folding iPhone's reading is not complete before its hinge has reported: without it the pose is plain, and the
-    /// shape made from it is not the one the display's pose needs.
-    func edgesBootAwaitsScene(for mode: StartMode) -> Bool {
-        guard releaseTakesEdgesAtBoot, mode == .normal, displayEdges >= 1, screenArea != .safeArea else { return false }
-        if FoldReportWait.awaitsHinge(screen) { return true }
-        guard edgesNeed == nil else { return false }
-        guard let screen else { return true }
-        return GuestEdges.isOffered(screen)
-    }
-
-    /// A start at launch (the automated one, a request to open an Android app) comes before the scene's first layout,
-    /// which brings the reading the shape is made from. It waits for the reading, within `sceneReadingBound`: with it
-    /// the start tells Android the shape at its boot, and without it the start is today's (nothing is told, the
-    /// exchange after boot is the only way) and nothing records a shape as told. On a folding iPhone it waits for the
-    /// hinge's first report and for a settled reading with it, within `hingeReportBound` in all; without them the
-    /// start is made from the reading it has. A person's tap on Home is after the first layout, and a release, a
-    /// host or a mode that is told nothing waits for nothing.
-    func awaitSceneReading(for mode: StartMode) async {
-        guard edgesBootAwaitsScene(for: mode) else { return }
-        let began = ContinuousClock.now
-        // One bound serves the whole wait: once it has seen a folding phone without its hinge it stays the hinge's,
-        // so that a hinge that reports late, with a reading that has not settled, is still waited for.
-        var bound = sceneReadingBound
-        while edgesBootAwaitsScene(for: mode), !Task.isCancelled {
-            let waited = ContinuousClock.now - began
-            if FoldReportWait.awaitsHinge(screen) { bound = max(bound, hingeReportBound) }
-            if waited >= bound {
-                if FoldReportWait.awaitsHinge(screen) {
-                    print(
-                        "Andarium: the hinge did not report within \(Self.milliseconds(waited)) ms: this start is made from the scene as it is"
-                    )
-                } else {
-                    print(
-                        "Andarium: the scene was not read within \(Self.milliseconds(waited)) ms: this start tells Android nothing at boot"
-                    )
-                }
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        guard !Task.isCancelled else { return }
-        print("Andarium: the scene was read \(Self.milliseconds(ContinuousClock.now - began)) ms into the start")
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Int {
-        Int(duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000)
-    }
-
-    /// Starts as `start(_:)` does, once the scene has been read or the wait for it is over. What the launch checked
-    /// before the wait is checked again: an alert that came up meanwhile is not started over.
-    func startAfterSceneReading(_ mode: StartMode) async {
-        await awaitSceneReading(for: mode)
-        guard alert == nil else { return }
-        start(mode)
-    }
-
-    /// What this launch tells Android of the screen's shape at boot, for a guest display of
-    /// `width` by `height` pixels: the shape the start decided, where the scene still needs
-    /// it and lays the guest out at that size, with the text of the kernel argument. Nil
-    /// otherwise: a launch whose display is another size than the layout's, or whose scene
-    /// changed since the start, tells nothing, and the guest starts as it does without it.
-    func edgesBootTelling(width: Int, height: Int) -> (payload: EdgesPayload, value: String)? {
-        guard edgesLink.outcome == .boot, let held = edgesLink.held, let need = edgesNeed, need.payload == held,
-            let layout = need.layout,
-            let expected = GuestDisplayLayout(
-                scale: resolution, points: layout.guest.size, nativeScale: screenNativeScale),
-            expected.width == width, expected.height == height,
-            let value = EdgesBootValue.value(for: held, width: width, height: height)
-        else { return nil }
-        return (held, value)
-    }
-
-    /// The Simulator preview plays a failure: it has no helper to fail.
-    func previewEdgesNotice() {
-        var link = EdgesLink()
-        link.guestStarted()
-        if let ticket = link.androidIsUp(.off) { link.finished(ticket, .unreachable, need: nil) }
-        edgesLink = link
-        edgesNoticeDismissed = false
-    }
-
-    /// The size Home states for the guest's display where the next start
-    /// gives the guest more than the scene's safe area; nil keeps the scene's.
-    var statedGuestSize: CGSize? { statedGuestSize(for: areaInForce) }
-
-    private func statedGuestSize(for option: ScreenArea) -> CGSize? {
-        if let plan = statedSessionPlan(for: option) { return plan.guest.size }
-        guard let screen, screen.fillsScreen, let layout = areaNeed(for: option)?.layout else { return nil }
-        return layout.guest.size
-    }
-
-    /// The size, in points, of the display the next start would give the guest
-    /// with `choice` as "Screen area": what Home states now (`displayPoints`)
-    /// where `choice` changes nothing or the preview states the size.
-    func displayPoints(for choice: ScreenArea) -> CGSize? {
-        guard statedDisplayPoints == nil, let display = screenAreaDisplay else { return displayPoints }
-        let option = choice.inForce(on: display, releaseHasHelper: displayEdges >= 1)
-        guard option != areaInForce else { return displayPoints }
-        if let size = statedGuestSize(for: option) { return size }
-        // Option 1 on a display that does not fold, which nothing states: the session's safe area.
-        if option == .safeArea, let screen, screen.fillsScreen { return screen.safeArea.size }
-        return displayPoints
     }
 
     var sessionPreset = SessionPreset()
@@ -1545,8 +1137,8 @@ final class AppModel {
     /// Whether "120 Hz" is on offer: the screen shows at least 100 frames a
     /// second, the host is an iPhone or an iPad, and the display the next start
     /// gives the guest is a size whose 120 Hz mode the EDID can state (a 12.9-
-    /// or 13-inch iPad Pro at its native size is not). Home's Display row and
-    /// its Change button read it for the size that is saved; the Display sheet
+    /// or 13-inch iPad Pro at its native size is not). Home's Resolution row and
+    /// its Change button read it for the size that is saved; the Resolution sheet
     /// asks for the size its ticked choices give.
     var highRefreshOffered: Bool { highRefreshOffered(displaySize: nextDisplaySize) }
     /// The same for a display of a known size: the size a start boots at.
@@ -1560,7 +1152,7 @@ final class AppModel {
     private var nextDisplaySize: (width: Int, height: Int)? {
         resolutionLayout.map { ($0.width, $0.height) }
     }
-    /// The Display sheet's "120 Hz": whether the next Android start asks
+    /// The Resolution sheet's "120 Hz": whether the next Android start asks
     /// for a 120 Hz display. Off is the default. Kept for the install
     /// (`HighRefreshPreference`).
     var highRefreshOn = false
@@ -1585,7 +1177,7 @@ final class AppModel {
     /// granted it, which no change of the setting alters until Android next
     /// starts. False until the runtime has said.
     private(set) var runHasHighRefresh = false
-    /// The Display sheet's "120 Hz". It applies at the next start (the sheet
+    /// The Resolution sheet's "120 Hz". It applies at the next start (the sheet
     /// opens from Home, which shows only while no guest runs).
     func setHighRefresh(_ on: Bool) {
         guard on != highRefreshOn else { return }
@@ -1641,15 +1233,12 @@ final class AppModel {
         jitCoordinator.host = self
         // The notes show an entry about a feature only where the feature's own
         // rule offers it on this device. The rules are asked each time the notes
-        // are drawn, and what they read here is observed: a rule that waits for
-        // the scene's first reading of the screen (`screen`) shows its entry as
-        // soon as it comes, and the launch's record does not depend on it.
+        // are drawn, and what they read here is observed.
         whatsNew.showsFeature = { [weak self] feature in
             guard let self else { return true }
             return switch feature {
             case .addToHomeScreen: hostOffersAddToHomeScreen
             case .sendFeedback: offersSendFeedback
-            case .screenArea: offersScreenArea
             case .jit: offersJit
             case .updateNotice: offersUpdateNotice
             case .hostSpeech: offersHostSpeech
@@ -2015,7 +1604,6 @@ final class AppModel {
     /// where there is one.
     private func guestErased(prefill: Guest?) {
         lifecycle.erase()
-        edgesGuestErased()
         forgetSnapshots()
         androidAppsErased()
         sheet = nil
@@ -2984,12 +2572,6 @@ final class AppModel {
                 // (`decideStartOnJit`).
                 jitCoordinator.askDebugger(for: JitShape(memoryMiB: begun.memoryMiB, processorCount: begun.cores))
                 if case .preparing = jit.region { preparingJit = true }
-                // What Android is told of the screen's shape at this boot is decided here, before the
-                // guest's view lays out: the guest then takes the area the shape gives it from its first
-                // frame, and the launch makes the kernel argument from it (`edgesBootTelling`).
-                let told = edgesToldAtBoot(for: mode)
-                edgesBootToldAtStart = told != nil
-                edgesRunBegan(told: told)
                 driver.begin(guest: begun, mode: mode, kind: kind)
             }
         case .lowSpace: startBlocked = true
@@ -3062,14 +2644,6 @@ final class AppModel {
         cameraNotice.runEnded()
         session.cameraChangeWaits = false
         endLocationRun()
-        // The boot that was told Android's shape is over: nothing it told stands. It counts as not completed for the
-        // next start (`edgesBootMarker`), unless the host would not give the guest its memory: the guest never ran
-        // it. A start that failed before the guest ran armed nothing, and leaves what an earlier boot owes alone.
-        if edgesBootToldAtStart {
-            edgesBootToldAtStart = false
-            edgesLink = EdgesLink()
-            if end.memoryRefusedMiB != nil { edgesBootMarker?.disarm() }
-        }
         runEnd = end
         runUptimeSeconds = uptimeSeconds
         rootAppInstalling = false

@@ -2,16 +2,14 @@
 
 import AndariumCore
 import Foundation
-import Observation
 import SwiftUI
 import Testing
 import UIKit
 @testable import Andarium
 
 /// The notes sheet keeps the releases it was opened with, every entry in them, and asks the model which of
-/// the entries the device shows each time it draws (`WhatsNewModel.shown`). An entry about a feature that
-/// waits for the scene's first reading of the screen (Screen area) is therefore in a sheet that was opened
-/// before the reading, as soon as the reading comes, and the ribbon's going away does not take it out.
+/// the entries the device shows each time it draws (`WhatsNewModel.shown`), so the ribbon's going away does
+/// not take an entry out.
 @MainActor
 struct WhatsNewSheetTests {
     private static let host = HostDevice(
@@ -19,8 +17,7 @@ struct WhatsNewSheetTests {
         freeStorageBytes: 40_000_000_000, idiom: .phone, hasHaptics: true, hasCompass: false, hasCamera: true,
         memoryEntitlements: .notApplicable)
 
-    /// A model that has launched build 19's notes for an update from build 16, with no reading of the screen
-    /// yet, as the launch finds it.
+    /// A model that has launched build 19's notes for an update from build 16, as the launch finds it.
     private func updatedModel() -> AppModel {
         let model = AppModel(
             guest: Guest.fresh(on: Self.host), host: Self.host,
@@ -36,32 +33,22 @@ struct WhatsNewSheetTests {
 
     private static func ids(_ releases: [WhatsNewRelease]) -> [String] { releases.flatMap { $0.entries.map(\.id) } }
 
-    /// What the sheet is handed: the launch's releases, with every entry.
+    /// What the sheet is handed: the launch's releases, with every entry, shown by the device's rules.
     @Test func theSheetsListFollowsTheDeviceAndSurvivesTheRibbonGoingAway() {
         let model = updatedModel()
         let opened = model.whatsNew.pending
-        #expect(Self.ids(opened).contains("screen-area"), "the sheet is handed every entry")
-        #expect(model.screen == nil)
-        #expect(!Self.ids(model.whatsNew.shown(opened)).contains("screen-area"), "before the reading")
-        #expect(Self.ids(model.whatsNew.shown(opened)).contains("jit"))
-        // A draw that watches what it reads hears the reading.
-        let heard = Heard()
-        withObservationTracking { _ = model.whatsNew.shown(opened) } onChange: { heard.count += 1 }
-        model.screen = ScreenFixtures.island()
-        #expect(heard.count == 1, "the sheet's draw hears the first reading")
-        #expect(Self.ids(model.whatsNew.shown(opened)).first == "screen-area")
+        #expect(Self.ids(opened).contains("send-feedback"), "the sheet is handed every entry")
+        let rule = model.whatsNew.showsFeature
+        model.whatsNew.showsFeature = { $0 == .sendFeedback ? false : rule($0) }
+        #expect(!Self.ids(model.whatsNew.shown(opened)).contains("send-feedback"), "the device's rule")
+        #expect(Self.ids(model.whatsNew.shown(opened)).first == "jit")
         // The ribbon goes while the notes show: the sheet's own releases stay as they were opened.
         model.whatsNew.putAway()
         #expect(model.whatsNew.pending.isEmpty && model.whatsNew.announced.isEmpty)
-        #expect(Self.ids(model.whatsNew.shown(opened)).first == "screen-area")
-        // And a screen that has no row takes the entry out again.
-        var mac = ScreenFixtures.pad()
-        mac.device = .mac
-        model.screen = mac
-        #expect(!Self.ids(model.whatsNew.shown(opened)).contains("screen-area"))
+        #expect(Self.ids(model.whatsNew.shown(opened)).first == "jit")
+        model.whatsNew.showsFeature = { _ in true }
+        #expect(Self.ids(model.whatsNew.shown(opened)).contains("send-feedback"))
     }
-
-    private nonisolated final class Heard: @unchecked Sendable { var count = 0 }
 
     private func nodes(in node: NSObject) -> [NSObject] { ScreenTree.nodes(in: node) }
 
@@ -116,30 +103,5 @@ struct WhatsNewSheetTests {
         for id in ["send-feedback", "keep-media-playing", "add-to-home-screen", "build-16-fixes"] {
             #expect(without.contains(id), Comment(rawValue: id))
         }
-    }
-
-    /// The sheet as it is mounted, opened before the scene's first reading: it shows the rest of the release,
-    /// then Screen area when the reading comes, with no new sheet.
-    @Test func aSheetOpenedBeforeTheSceneReadsTheScreenShowsScreenAreaWhenItComes() async throws {
-        let model = updatedModel()
-        let lease = try await HostWindow.take()
-        defer { lease.give() }
-        let controller = UIHostingController(
-            rootView: WhatsNewSheet(opening: model.whatsNew).environment(model))
-        lease.window.rootViewController = controller
-        controller.view.layoutIfNeeded()
-        let before = await eventually { () -> [String]? in
-            let ids = entryIDs(in: controller.view)
-            return ids.contains("jit") ? ids : nil
-        }
-        let opened = try #require(before, "the sheet is up: is application accessibility on in this Simulator?")
-        #expect(!opened.contains("screen-area"), "before the reading: \(opened)")
-        model.screen = ScreenFixtures.island()
-        let after = await eventually { () -> [String]? in
-            let ids = entryIDs(in: controller.view)
-            return ids.contains("screen-area") ? ids : nil
-        }
-        let shown = try #require(after, "the reading came and the sheet still shows \(entryIDs(in: controller.view))")
-        #expect(shown.first == "screen-area" && shown.contains("jit"), "\(shown)")
     }
 }

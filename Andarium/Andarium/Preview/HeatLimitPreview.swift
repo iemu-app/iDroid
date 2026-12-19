@@ -7,7 +7,7 @@ import UIKit
 /// The preview's states of Settings' Performance section and of the heat
 /// notice's alert. The heat is stated here (the model is told the device is
 /// held at critical), so no device is heated and no runtime runs. The 120 Hz
-/// screens (the Display sheet and Home's Display row, and Settings, which has
+/// screens (the Resolution sheet and Home's Resolution row, and Settings, which has
 /// no row of it) state a screen that shows 120 frames a second, which no
 /// Simulator has.
 @MainActor
@@ -21,8 +21,8 @@ enum HeatLimitPreview {
 
     /// The screens that state a screen of 120 frames a second.
     static let hundredAndTwentyScreens: Set<String> = [
-        "settings-performance-120", "home-display-120", "home-display-120-on", "display-sheet-120",
-        "display-sheet-120-on", "home-no-performance",
+        "settings-performance-120", "home-resolution-120", "home-resolution-120-on", "resolution-sheet-120",
+        "resolution-sheet-120-on", "home-no-performance",
     ]
 
     static func apply(screen: String, to model: AppModel) {
@@ -31,7 +31,7 @@ enum HeatLimitPreview {
             model.screenDidChange(nativeScale: model.screenNativeScale, maximumFramesPerSecond: 120)
         }
         switch screen {
-        case "home-display-120-on", "display-sheet-120-on":
+        case "home-resolution-120-on", "resolution-sheet-120-on":
             model.setHighRefresh(true)
         case "settings-performance-off":
             model.setHeatLimit(false)

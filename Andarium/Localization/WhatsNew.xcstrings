@@ -247,41 +247,6 @@
         }
       }
     },
-    "Android now fills the whole screen by default. Choose how much under Display on Home." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يملأ Android الآن الشاشة بالكامل افتراضيًا. يمكن اختيار المساحة ضمن «العرض» في الرئيسية."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android ocupa toda la pantalla de forma predeterminada. Puedes elegir el área que ocupa en Inicio › Pantalla."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidが初期状態で全画面に表示されるようになりました。範囲は“ホーム”の“画面表示”で選べます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android现在默认全屏显示。可在“主页”的“显示”中选择屏幕区域。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android現在預設全螢幕顯示。可在「首頁」的「顯示」中選擇螢幕範圍。"
-          }
-        }
-      }
-    },
     "Android now lowers the frame rate only when this device is very hot. To keep it even then, set When hot to Full frame rate under Performance." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -523,41 +488,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "相機"
-          }
-        }
-      }
-    },
-    "Display" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "العرض"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pantalla"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面表示"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示"
           }
         }
       }
@@ -1857,37 +1787,37 @@
         }
       }
     },
-    "On a ProMotion iPhone or iPad, Android can now run at 120 Hz for smoother motion, using more battery. It is off until you turn it on in Display on Home." : {
+    "On a ProMotion iPhone or iPad, Android can now run at 120 Hz for smoother motion, using more battery. It is off until you turn it on in Resolution on Home." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "على iPhone أو iPad يدعم ProMotion، يمكن الآن أن يعمل Android بمعدل ⁨120 Hz⁩ لحركة أكثر سلاسة، مع استهلاك أكبر للبطارية. ويبقى هذا الخيار معطلًا حتى تشغيله ضمن «العرض» في الرئيسية."
+            "value" : "على iPhone أو iPad يدعم ProMotion، يمكن الآن أن يعمل Android بمعدل ⁨120 Hz⁩ لحركة أكثر سلاسة، مع استهلاك أكبر للبطارية. ويبقى هذا الخيار معطلًا حتى تشغيله ضمن «الدقة» في الرئيسية."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En un iPhone o iPad con ProMotion, Android puede funcionar a 120 Hz para ofrecer más fluidez a costa de un mayor consumo de batería. Esta función está desactivada hasta que la actives en Inicio › Pantalla."
+            "value" : "En un iPhone o iPad con ProMotion, Android puede funcionar a 120 Hz para ofrecer más fluidez a costa de un mayor consumo de batería. Esta función está desactivada hasta que la actives en Inicio › Resolución."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ProMotion対応のiPhoneやiPadでは、バッテリー消費は増えますが、Androidを120 Hzで動作させて動きを滑らかにできます。初期状態ではオフで、“ホーム”の“画面表示”でオンにできます。"
+            "value" : "ProMotion対応のiPhoneやiPadでは、バッテリー消費は増えますが、Androidを120 Hzで動作させて動きを滑らかにできます。初期状態ではオフで、“ホーム”の“解像度”でオンにできます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在支持ProMotion的iPhone或iPad上，Android现在可以以120 Hz运行，画面更流畅，但更耗电。默认关闭，可在“主页”的“显示”中打开。"
+            "value" : "在支持ProMotion的iPhone或iPad上，Android现在可以以120 Hz运行，画面更流畅，但更耗电。默认关闭，可在“主页”的“分辨率”中打开。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在支援ProMotion的iPhone或iPad上，Android現在可以以120 Hz執行，畫面更流暢，但更耗電。預設為關閉，可在「首頁」的「顯示」中開啟。"
+            "value" : "在支援ProMotion的iPhone或iPad上，Android現在可以以120 Hz執行，畫面更流暢，但更耗電。預設為關閉，可在「首頁」的「解析度」中開啟。"
           }
         }
       }
@@ -2242,41 +2172,6 @@
         }
       }
     },
-    "Resolution and screen area now sit together under Display on Home, and so does 120 Hz on a ProMotion iPhone or iPad." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أصبحت الدقة ومنطقة الشاشة معًا ضمن «العرض» في الرئيسية، وكذلك خيار ⁨120 Hz⁩ على iPhone أو iPad يدعم ProMotion."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La resolución y el área de pantalla ahora están juntas en Inicio › Pantalla, y también los 120 Hz en un iPhone o iPad con ProMotion."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "解像度と画面の範囲が“ホーム”の“画面表示”にまとまりました。ProMotion対応のiPhoneやiPadでは、120 Hzもここで設定できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "分辨率和屏幕区域现在都在“主页”的“显示”中；在支持ProMotion的iPhone或iPad上，120 Hz也在这里。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "解析度和螢幕範圍現在都在「首頁」的「顯示」中；在支援ProMotion的iPhone或iPad上，120 Hz也在這裡。"
-          }
-        }
-      }
-    },
     "Root access" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2378,41 +2273,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存虛擬機器的資料，之後可在「首頁」中回復。"
-          }
-        }
-      }
-    },
-    "Screen area" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "منطقة الشاشة"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Área de pantalla"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面の範囲"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "屏幕区域"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "螢幕範圍"
           }
         }
       }

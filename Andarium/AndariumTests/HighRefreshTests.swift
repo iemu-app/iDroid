@@ -4,9 +4,9 @@ import Foundation
 import Testing
 @testable import Andarium
 
-/// The Display sheet's "120 Hz" in the model, in what it keeps, in what a
+/// The Resolution sheet's "120 Hz" in the model, in what it keeps, in what a
 /// launch states of it, in the boot request and in what Low Power Mode does to
-/// the guest's render rate. The row is drawn by `DisplaySheetTests`, and
+/// the guest's render rate. The row is drawn by `ResolutionScreenTests`, and
 /// Settings has none (`SettingsOrderTests`).
 @MainActor
 struct HighRefreshTests {

@@ -92,14 +92,6 @@ struct AppEntry {
     /// How many seconds the closed side keys stay whole once left alone
     /// ("-sideKeysIdleDelay 6"), instead of three.
     var sideKeysIdleDelay: Int?
-    /// The version of the display edges helper the mock system carries
-    /// ("-displayEdges 1"), so that "Whole screen" is available on a display
-    /// with a housing and Android is told the edges; absent, the mock system
-    /// has none, as the accepted release does.
-    var displayEdges: Int?
-    /// The stored "Screen area" this run starts with ("-screenArea safeArea",
-    /// "bottom" or "whole"); absent, the default.
-    var screenArea: ScreenArea?
     /// Whether the run turns the two background modes that keep Android
     /// running behind the screen off ("-backgroundModes off"), as the
     /// application's launch setting `ANDARIUM_BACKGROUND_MODES=off` does;
@@ -165,8 +157,6 @@ struct AppEntry {
             talkBackAct: defaults.string(forKey: "talkBackAct"),
             sideKeysIdleOpacity: defaults.string(forKey: "sideKeysIdleOpacity").flatMap { Int($0) },
             sideKeysIdleDelay: defaults.string(forKey: "sideKeysIdleDelay").flatMap { Int($0) },
-            displayEdges: defaults.string(forKey: "displayEdges").flatMap { Int($0) },
-            screenArea: defaults.string(forKey: "screenArea").flatMap(ScreenArea.init(rawValue:)),
             backgroundModes: BackgroundModeAvailability(launchValue: defaults.string(forKey: "backgroundModes")),
             bluetoothLE: BluetoothLEAvailability(launchValue: defaults.string(forKey: "bluetoothLE")),
             setUpRefusal: defaults.string(forKey: "setUpRefusal").flatMap(Self.setUpRefusal(named:)),
@@ -196,8 +186,8 @@ struct AppEntry {
     /// Where Home scrolls to for a screen that shows a lower section.
     private static let scrollTargets: [String: String] = [
         "home-options": "erase", "home-erase": "erase", "erase": "erase",
-        "home-display": "display", "home-display-120": "display", "home-display-120-on": "display",
-        "home-no-performance": "display",
+        "home-resolution": "resolution", "home-resolution-120": "resolution", "home-resolution-120-on": "resolution",
+        "home-no-performance": "resolution",
         "home-capabilities": "capabilities", "home-mic-on": "capabilities", "home-mic-denied": "capabilities",
         "home-haptics-off": "capabilities",
         "home-mic-alert": "capabilities",
@@ -312,8 +302,6 @@ struct AppEntry {
             machines: machines, inUse: machineInUse, next: machineNext, screen: screen, to: model)
         model.backgroundModes = backgroundModes
         model.previewSetUpRefusal = setUpRefusal
-        if let displayEdges { model.system.displayEdges = displayEdges }
-        if let screenArea { model.screenArea = screenArea }
         model.sideKeysIdleOpacity = SideKeysPreference.clampedIdleOpacity(Double(sideKeysIdleOpacity ?? 100) / 100)
         if let sideKeysIdleDelay { model.sideKeysIdleDelay = .seconds(max(sideKeysIdleDelay, 1)) }
         let files = MockGuestFiles()
@@ -454,7 +442,7 @@ struct AppEntry {
             }
         case "home-memory-warning", "system-memory-warning":
             model.guest = PreviewData.highMemoryGuest(on: host)
-        case "home-options", "home-display", "home-capabilities", "home-backup", "system-edit",
+        case "home-options", "home-resolution", "home-capabilities", "home-backup", "system-edit",
             "home-location-ask", "home-camera-ask", "home-performance", "home-no-performance":
             break
         case "home-background", "home-background-no-bridge", "home-background-mac", "home-background-mac-picture":
@@ -567,7 +555,7 @@ struct AppEntry {
         case "session", "session-closed-left", "session-tip", "session-tip-left", "session-open", "session-keyboard",
             "session-stats",
             "session-power", "session-setup", "session-off", "session-left", "session-volume",
-            "session-graphics-notice", "session-edges-notice", "session-thermal-notice", "session-network-cellular",
+            "session-graphics-notice", "session-thermal-notice", "session-network-cellular",
             "session-network-wifi", "session-camera-notice", "session-camera-off-notice", "session-thermal-alert",
             "session-thermal-off", "session-location-off", "session-location-not-allowed",
             "session-location-services-off", "session-location-on", "session-notices":
@@ -594,7 +582,6 @@ struct AppEntry {
             )
             model.phase = .running(.normal)
             if screen == "session-graphics-notice" { model.previewGraphicsNotice() }
-            if screen == "session-edges-notice" { model.previewEdgesNotice() }
             if screen == "session-thermal-notice" || screen == "session-thermal-alert" { model.previewThermalNotice() }
             if screen == "session-network-cellular" { model.previewNetworkNotice(.cellular) }
             if screen == "session-network-wifi" { model.previewNetworkNotice(.wifi) }
@@ -1007,8 +994,8 @@ struct AppEntry {
             }
             await model.refreshCameraReserve().value
             model.sheet = .system
-        case "display-sheet", "display-sheet-120", "display-sheet-120-on":
-            model.sheet = .display
+        case "resolution-sheet", "resolution-sheet-120", "resolution-sheet-120-on":
+            model.sheet = .resolution
         case "home-mic-alert":
             model.setMicrophone(.on)
         case "home-location-alert", "home-location-restricted-alert", "home-location-services-off-alert",

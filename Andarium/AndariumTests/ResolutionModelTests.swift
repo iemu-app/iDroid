@@ -146,15 +146,6 @@ struct ResolutionModelTests {
         #expect(model.displayCutoutArgument(isMac: false) == nil)
     }
 
-    @Test func aReleaseWithTheEdgesHelperIsToldTheShapeByTheHelperAlone() {
-        let model = model(native: 3)
-        model.hardwareModel = "iPhone19,2"
-        model.chosenScale = .native
-        #expect(model.displayCutoutArgument(isMac: false) != nil)
-        model.system.displayEdges = 1
-        #expect(model.displayCutoutArgument(isMac: false) == nil)
-    }
-
     @Test func thePreviewStatesAScreenAndADisplayTheWindowDoesNotOverride() {
         let model = model(native: 3)
         model.statedNativeScale = 2.3

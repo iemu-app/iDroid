@@ -58,8 +58,6 @@ final class AndariumHostingController<Content: View>: GuestHostingController<Con
     var inputsSource: (@MainActor () -> SceneUpdateInputs?)?
     private var phaseWatcher: PhaseWatcher?
     let foldReader = FoldSceneReader()
-    /// What the window says of its edges, for the whole-screen layout.
-    let screenReader = ScreenSceneReader()
     init(rootView: Content, model: AppModel) {
         self.model = model
         super.init(rootView: rootView)
@@ -95,8 +93,6 @@ final class AndariumHostingController<Content: View>: GuestHostingController<Con
         super.viewDidLoad()
         foldReader.hingeDidChange = { [weak self] in self?.updateFold() }
         foldReader.attach(to: view)
-        screenReader.probeDidLayout = { [weak self] in self?.updateFold() }
-        screenReader.attach(to: view)
     }
 
     /// Reads the folding display again and hands it to the model, which the
@@ -105,16 +101,11 @@ final class AndariumHostingController<Content: View>: GuestHostingController<Con
     /// the inner display changes whether the interface turns.
     private func updateFold() {
         let reading = foldReader.read(view)
-        if reading != model.fold {
-            let rotated = interfaceRotates
-            model.fold = reading
-            if interfaceRotates != rotated { setNeedsUpdateOfSupportedInterfaceOrientations() }
-            scheduleUpdate()
-        }
-        // The window's edges, which the whole-screen layout reads on every
-        // device; the folding display's reading is part of it.
-        let screen = screenReader.read(view, fold: reading)
-        if screen != model.screen { model.screen = screen }
+        guard reading != model.fold else { return }
+        let rotated = interfaceRotates
+        model.fold = reading
+        if interfaceRotates != rotated { setNeedsUpdateOfSupportedInterfaceOrientations() }
+        scheduleUpdate()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -177,12 +168,6 @@ final class AndariumHostingController<Content: View>: GuestHostingController<Con
             model.hostDrivesGuestRotation = SessionOrientationPolicy(
                 phase: inputs.phase, interfaceRotates: interfaceRotates).hostDrivesGuestRotation
             applyDeferral(inputs)
-            // The guest's display takes the strip the home indicator keeps
-            // only where a swipe from the bottom reaches it (`SessionPlan`).
-            // A moment's release of an edge does not resize it.
-            let defersBottom = SessionGestureDeferral.defersBottomEdge(
-                phase: inputs.phase, sceneSize: inputs.sceneSize, screenSize: inputs.screenSize)
-            if model.sessionDefersBottomEdge != defersBottom { model.sessionDefersBottomEdge = defersBottom }
             // One call per turn, whatever the number of layouts and geometry
             // updates that scheduled it.
             model.driver?.sceneGeometryDidChange()

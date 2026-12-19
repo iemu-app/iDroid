@@ -2311,7 +2311,7 @@
       }
     },
     "120 Hz" : {
-      "comment" : "The title of the row in the Display sheet, below the resolutions, that asks for a 120 Hz display at the next start, offered on a screen that can show more than 60 frames a second. It also ends the words of Home's Display row while it is on. The unit is kept by every language.",
+      "comment" : "The title of the row in the Resolution sheet, below the resolutions, that asks for a 120 Hz display at the next start, offered on a screen that can show more than 60 frames a second. It also ends the words of Home's Resolution row while it is on. The unit is kept by every language.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -4779,41 +4779,6 @@
         }
       }
     },
-    "Android reaches every edge of the screen." : {
-      "comment" : "The line under the Whole screen choice of Screen area, on a display with no camera cutout (an iPad, the folding phone's inner display).",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يصل Android إلى كل حواف الشاشة."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android llega a todos los bordes de la pantalla."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidは画面の端まで表示されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android延伸到屏幕的每一边。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android延伸至螢幕的每一邊。"
-          }
-        }
-      }
-    },
     "Android refused to power off (%lld)." : {
       "localizations" : {
         "ar" : {
@@ -4950,76 +4915,6 @@
         }
       }
     },
-    "Android stays clear of the bar at the bottom." : {
-      "comment" : "The line under the Safe area choice of Screen area, on a display with no camera cutout (an iPad, the folding phone's inner display).",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يتجنب Android الشريط السفلي."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android deja libre el espacio de la barra inferior."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidは下部のバーを避けて表示されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android避开底部横条。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android避開底部橫條。"
-          }
-        }
-      }
-    },
-    "Android stays clear of the camera and the bar at the bottom." : {
-      "comment" : "The line under the Safe area choice of Screen area, on a display with a camera cutout. Android is the virtual machine's system.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يتجنب Android الكاميرا والشريط السفلي."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android deja libre el espacio de la cámara y de la barra inferior."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidはカメラと下部のバーを避けて表示されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android避开摄像头和底部横条。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android避開相機和底部橫條。"
-          }
-        }
-      }
-    },
     "Android stays in a small window" : {
       "comment" : "The line under \"Picture in Picture\" in the \"When you leave\" menu.",
       "localizations" : {
@@ -5051,41 +4946,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android顯示在小視窗中"
-          }
-        }
-      }
-    },
-    "Android takes every edge and is told where the camera is." : {
-      "comment" : "The line under the Whole screen choice of Screen area, on a display with a camera cutout.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يمتد Android إلى كل حواف الشاشة مع إعلامه بموضع الكاميرا."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android ocupa toda la pantalla y recibe la posición de la cámara."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidは画面の端まで使い、カメラの位置を伝えられます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android使用屏幕的每一边，并获知摄像头的位置。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android使用螢幕的每一邊，並得知相機的位置。"
           }
         }
       }
@@ -5528,41 +5388,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android的螢幕閱讀器已開啟"
-          }
-        }
-      }
-    },
-    "Android’s status bar stays below the camera." : {
-      "comment" : "The line under the Extend to bottom choice of Screen area, on a display with a camera cutout.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يبقى شريط الحالة في Android أسفل الكاميرا."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La barra de estado de Android se mantiene debajo de la cámara."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidのステータスバーはカメラの下に表示されます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android的状态栏保持在摄像头下方。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android的狀態列維持在相機下方。"
           }
         }
       }
@@ -7220,7 +7045,7 @@
       }
     },
     "Change" : {
-      "comment" : "Button on the Display row that opens the screen area and resolution choices.",
+      "comment" : "Button on the Resolution row that opens the list of resolutions.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -7254,37 +7079,37 @@
         }
       }
     },
-    "Change display settings" : {
-      "comment" : "What VoiceOver says for the Change button of the Display row.",
+    "Change resolution" : {
+      "comment" : "What VoiceOver says for the Change button of the Resolution row.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تغيير إعدادات العرض"
+            "value" : "تغيير الدقة"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cambiar los ajustes de pantalla"
+            "value" : "Cambiar la resolución"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "画面表示を変更"
+            "value" : "解像度を変更"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更改显示设置"
+            "value" : "更改分辨率"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更改顯示設定"
+            "value" : "更改解析度"
           }
         }
       }
@@ -7873,41 +7698,6 @@
         }
       }
     },
-    "Clipboard" : {
-      "comment" : "The row under Capabilities that copies text between the virtual machine's clipboard and this device's.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الحافظة"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Portapapeles"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クリップボード"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "剪贴板"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "剪貼板"
-          }
-        }
-      }
-    },
     "Close" : {
       "localizations" : {
         "ar" : {
@@ -8245,76 +8035,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已拷貝"
-          }
-        }
-      }
-    },
-    "Copied on this device" : {
-      "comment" : "Caption on the card over Android that offers to send the text just copied on this device to Android. The system’s own Paste button is beside it. A short phrase, no full stop.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تم النسخ على هذا الجهاز"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Texto copiado"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このデバイスでコピー"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此设备已拷贝"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此裝置已拷貝"
-          }
-        }
-      }
-    },
-    "Copied to Android." : {
-      "comment" : "Short notice over Android after the Paste button on the card sent this device’s text to Android’s clipboard. A one-line sentence.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تم النسخ إلى Android."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copiado en Android."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidにコピーしました。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已拷贝到Android。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已拷貝到Android。"
           }
         }
       }
@@ -8689,41 +8409,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法打開此檔案夾"
-          }
-        }
-      }
-    },
-    "Couldn’t paste into Android." : {
-      "comment" : "Short notice over Android when a paste from this device could not be made. A one-line sentence.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تعذر اللصق في Android."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo pegar en Android."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidにペーストできませんでした。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法粘贴到Android。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法貼上到Android。"
           }
         }
       }
@@ -10033,41 +9718,6 @@
         }
       }
     },
-    "Display" : {
-      "comment" : "Title of the Home row and of its sheet, where the screen area and the screen resolution of the virtual machine are chosen. Applies at the next start.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "العرض"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pantalla"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面表示"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示"
-          }
-        }
-      }
-    },
     "Display rotation unavailable" : {
       "localizations" : {
         "ar" : {
@@ -11027,41 +10677,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "إعادة ضبط المصنع…"
-          }
-        }
-      }
-    },
-    "Extend to bottom" : {
-      "comment" : "A choice of Screen area: the virtual machine's display is carried down to the bottom edge of the screen, the bar at the bottom where the home indicator is included, and stays clear of the camera.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الامتداد إلى الأسفل"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Extender hasta abajo"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下端まで"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "延伸到底部"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "延伸至底部"
           }
         }
       }
@@ -15520,41 +15135,6 @@
         }
       }
     },
-    "Needs a newer Android version." : {
-      "comment" : "The line under the Whole screen choice of Screen area while the installed Android release cannot be told where the camera is; the choice is dimmed.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يتطلب إصدار Android أحدث."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Requiere una versión más reciente de Android."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しいバージョンのAndroidが必要です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要更新版本的Android。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要較新版本的Android。"
-          }
-        }
-      }
-    },
     "New" : {
       "localizations" : {
         "ar" : {
@@ -19727,7 +19307,7 @@
       }
     },
     "Resolution" : {
-      "comment" : "Heading over the screen resolution choices in the Display sheet. Applies at the next start.",
+      "comment" : "Title of the row and sheet where the screen resolution of the virtual machine is chosen. Applies at the next start.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -20344,41 +19924,6 @@
         }
       }
     },
-    "Safe area" : {
-      "comment" : "A choice of Screen area: the virtual machine's display keeps to the area the system keeps safe, clear of the camera, the rounded corners and the bar at the bottom where the home indicator is.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "المنطقة الآمنة"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Área segura"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セーフエリア"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安全区域"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安全區域"
-          }
-        }
-      }
-    },
     "Same" : {
       "localizations" : {
         "ar" : {
@@ -20478,41 +20023,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "بحث"
-          }
-        }
-      }
-    },
-    "Screen area" : {
-      "comment" : "Heading over the screen area choices in the Display sheet: how much of the screen the virtual machine's display takes. Applies at the next start.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "منطقة الشاشة"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Área de pantalla"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面の範囲"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "屏幕区域"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "螢幕範圍"
           }
         }
       }
@@ -20822,41 +20332,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在傳送第%1$lld部分，共%2$lld部分…"
-          }
-        }
-      }
-    },
-    "Sends the text to Android’s clipboard." : {
-      "comment" : "VoiceOver hint of the system Paste button on the card that offers a copy made on this device.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يرسل النص إلى الحافظة في Android."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Envía el texto al portapapeles de Android."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "テキストをAndroidのクリップボードに送信します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将文本发送到Android的剪贴板。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將文字傳送到Android的剪貼板。"
           }
         }
       }
@@ -21686,7 +21161,7 @@
       }
     },
     "Smoother motion, more battery use." : {
-      "comment" : "The note under the 120 Hz row in the Display sheet: what it does and what it costs, in one short line. The sheet opens only while Android is stopped and its footer says a change takes effect at the next start, so the note says nothing of a restart.",
+      "comment" : "The note under the 120 Hz row in the Resolution sheet: what it does and what it costs, in one short line. The sheet opens only while Android is stopped and a change applies at the next start, so the note says nothing of a restart.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -24468,41 +23943,6 @@
         }
       }
     },
-    "Takes effect at the next start." : {
-      "comment" : "Note at the bottom of the Display sheet.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يسري عند البدء التالي."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se aplica en el próximo inicio."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "次回の起動から有効です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次启动时生效。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次啟動時生效。"
-          }
-        }
-      }
-    },
     "Tap Add to Home Screen" : {
       "localizations" : {
         "ar" : {
@@ -24636,41 +24076,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "تعذر تثبيت تطبيق Magisk. صلاحيات Root قيد التشغيل، لكن لا يمكن منحها لأي تطبيق إلى أن يتم تثبيته. سيعيد ⁨%@⁩ المحاولة عند البدء التالي."
-          }
-        }
-      }
-    },
-    "Text copied on this device. Paste is at the top of the screen." : {
-      "comment" : "What VoiceOver says when the card with the system Paste button comes up over Android after a copy on this device. Paste is the name of the system’s button.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تم نسخ النص على هذا الجهاز. زر «لصق» في أعلى الشاشة."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Texto copiado en este dispositivo. Pegar está en la parte superior de la pantalla."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このデバイスでテキストをコピーしました。“ペースト”は画面の上部にあります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已在此设备上拷贝文本。“粘贴”按钮在屏幕顶部。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已在此裝置上拷貝文字。「貼上」按鈕在螢幕頂端。"
           }
         }
       }
@@ -30596,41 +30001,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離開時"
-          }
-        }
-      }
-    },
-    "Whole screen" : {
-      "comment" : "A choice of Screen area: the virtual machine's display takes every edge of the screen, and Android is told where the camera, the bar at the bottom and the rounded corners are.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الشاشة بالكامل"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pantalla completa"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全画面"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全屏"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全螢幕"
           }
         }
       }

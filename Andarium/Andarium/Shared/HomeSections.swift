@@ -201,14 +201,14 @@ struct RowDivider: View {
 
 /// The guest's system in one section, as rows of one shape: CPU and
 /// memory states the vCPUs and RAM, with Edit opening the sheet that changes
-/// them; Display states the guest's resolution and how much of the screen it
-/// takes, with Change opening their choices (`DisplayRow`), and on a tablet PC
-/// mode follows it (`LauncherDesktopRow`); Storage states what the guest's data
+/// them; Resolution states the guest's display, with Change opening its
+/// choices (`ResolutionRow`), and on a tablet PC mode follows it
+/// (`LauncherDesktopRow`); Storage states what the guest's data
 /// takes; Snapshots states how many there are and the space they use, with
 /// Manage opening them. Where the install has virtual machines to choose from,
 /// the Profiles row takes the place of Snapshots (`ProfilesRow`), with its
 /// notes beneath the section, and stands there before a guest exists too.
-/// Before a guest exists CPU and memory and Display are the choices Start sets
+/// Before a guest exists CPU and memory and Resolution are the choices Start sets
 /// it up with (`AppModel.choices`), and there is no Storage or Snapshots yet.
 struct SystemSection: View {
     @Environment(AppModel.self) private var model
@@ -224,7 +224,7 @@ struct SystemSection: View {
                 )
             )
             RowDivider()
-            DisplayRow()
+            ResolutionRow()
             if LauncherDesktopRow.offered(model) {
                 RowDivider()
                 LauncherDesktopRow()
@@ -885,7 +885,7 @@ extension View {
 /// (`JitStatusGroup`), and where StikDebug can be opened its panel has the
 /// control that asks StikDebug to attach (`AppModel.jitTurnOnOffered`); its note
 /// says that JIT is experimental, in every state. AOT has no row: the
-/// translated libraries are always on. "120 Hz" is in the Display sheet.
+/// translated libraries are always on. "120 Hz" is in the Resolution sheet.
 struct HomePerformanceSection: View {
     @Environment(AppModel.self) private var model
     #if !NO_JIT

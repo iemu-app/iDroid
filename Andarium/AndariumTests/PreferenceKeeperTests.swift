@@ -257,66 +257,6 @@ struct PreferenceKeeperTests {
         }
     }
 
-    @Test func theScreenAreaChoiceIsWrittenWhenMadeAndASecondSessionReadsIt() async throws {
-        try await withDefaults { defaults in
-            let model = model()
-            #expect(model.screenArea == ScreenAreaPreference.defaultArea)
-            #expect(model.screenAreaToKeep == ScreenAreaPreference.defaultArea)
-            let keeper = PreferenceKeeper(model: model, defaults: defaults)
-            keeper.start()
-
-            // Each pick differs from the one before it, the default's own among them: it is written once another
-            // value was stored.
-            for area in [ScreenArea.safeArea, .bottom, .whole, .safeArea] {
-                #expect(area != model.screenArea)
-                model.screenArea = area
-                try await written(by: keeper)
-                #expect(ScreenAreaPreference(defaults: defaults).area == area)
-                // The value itself is stored: a missing key reads as the default, the whole screen, so a keeper that
-                // removed the key would pass the reads of this loop when the pick is the default.
-                #expect(defaults.string(forKey: ScreenAreaPreference.key) == area.rawValue)
-                // A new session starts as the person left it.
-                let next = ScreenAreaPreference(defaults: defaults).launch(automated: false)
-                #expect(next.area == area && next.keepsChanges)
-            }
-        }
-    }
-
-    /// An install that never chose keeps no value of its own, so it follows the default as it is.
-    @Test func anUnrelatedChangeWritesNoValueOfTheScreenArea() async throws {
-        try await withDefaults { defaults in
-            let model = model()
-            let keeper = PreferenceKeeper(model: model, defaults: defaults)
-            keeper.start()
-
-            model.session.showStats = true
-            try await written(by: keeper)
-            #expect(defaults.object(forKey: ScreenAreaPreference.key) == nil)
-        }
-    }
-
-    @Test func aLaunchThatDecidedTheScreenAreaLeavesTheStoredChoice() async {
-        await withDefaults { defaults in
-            let stored = ScreenArea.safeArea
-            ScreenAreaPreference(defaults: defaults).keep(stored)
-            let model = model()
-            model.screenArea = ScreenAreaPreference.defaultArea
-            model.screenAreaDecidedByLaunch = true
-            #expect(model.screenAreaToKeep == nil)
-            let keeper = PreferenceKeeper(model: model, defaults: defaults)
-            keeper.start()
-
-            model.screenArea = stored
-            model.screenArea = ScreenAreaPreference.defaultArea
-            model.session.showStats = true
-            await keeper.pending?.value
-            keeper.keep()
-            #expect(
-                ScreenAreaPreference(defaults: defaults).area == stored,
-                "a harness launch replaced the person's choice")
-        }
-    }
-
     /// The opacity is written only once the person has chosen: a fresh model
     /// writes nothing, whatever else changes, so a later change of the default
     /// reaches whoever never chose. A choice is written clamped, and the write

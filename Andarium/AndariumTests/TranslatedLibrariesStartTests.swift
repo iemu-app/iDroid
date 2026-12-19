@@ -31,7 +31,7 @@ struct TranslatedLibrariesStartTests {
         model.jitAvailable = jit
         model.translatedLibrariesAvailable = carried
         if highRefresh {
-            // A screen that shows 120 frames a second is offered "120 Hz" (in the Display sheet).
+            // A screen that shows 120 frames a second is offered "120 Hz" (in the Resolution sheet).
             model.statedNativeScale = 3
             model.statedDisplayPoints = CGSize(width: 402, height: 778)
             model.screenDidChange(nativeScale: 3, maximumFramesPerSecond: 120)
@@ -103,7 +103,7 @@ struct TranslatedLibrariesStartTests {
         defer { lease.give() }
         // JIT's status alone has no switch, and the framework adds none.
         _ = try await hosted(fixture(carried: true).model, switches: 0, in: lease)
-        // "120 Hz", offered, is in the Display sheet and not here: still no
+        // "120 Hz", offered, is in the Resolution sheet and not here: still no
         // switch, and nothing is labelled as the libraries.
         let controller = try await hosted(fixture(carried: true, highRefresh: true).model, switches: 0, in: lease)
         let all = labels(in: controller.view)

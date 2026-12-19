@@ -328,21 +328,6 @@ final class LiveRuntime: RuntimeDriver {
     private var observers: [NSObjectProtocol] = []
     /// Writes what the person sets, for the next launch.
     private let preferences: PreferenceKeeper
-    /// What Android is told of the screen's edges (`EdgesRuntime`), over the
-    /// guest's own adb shell.
-    private(set) lazy var edges: EdgesRuntime = {
-        let runtime = EdgesRuntime(model: model!, shell: { [weak self] command, limit in
-            guard let self else { throw CancellationError() }
-            return try await self.runtimeShell(command, limit: limit)
-        })
-        runtime.heldChanged = { [weak self] held in self?.tellNextBoot(held) }
-        return runtime
-    }()
-    /// The shape the runtime's next boot is told (`tellNextBoot`): what a restart in place begins with, so that the
-    /// guest does not shrink across the reboot. Nil is none.
-    private(set) var toldToNextBoot: EdgesPayload?
-    /// Hands the runtime the value its next boot carries (API 53); a test replaces it.
-    var nextBootEdgesSink: (String?) -> Void = { _ = kernarium_runtime_loader_set_android_display_edges($0) }
 
     private var pending: PendingRun? { didSet { publishSnapshotActivity() } }
     /// Which start the preparation in hand belongs to: a start the person
@@ -736,22 +721,13 @@ final class LiveRuntime: RuntimeDriver {
         // Removing the guest screen can lay it out once more. A completed
         // run must not take ownership of that retired view again.
         guard pending != nil || launching else { return }
-        if self.view !== view { view.resizeDidEnd = { [weak self] in self?.handNextBootItsValue() } }
         self.view = view
         if pending != nil, self.geometry == nil {
             model?.startTimeline?.reach(.layout, at: clock.seconds)
         }
         self.geometry = geometry
         hostServices.attach(view)
-        // A resize that is under way reports the sizes it passes through; the size it ends at is handed on then.
-        if !view.umlGuestResizeInProgress { handNextBootItsValue() }
         startIfReady()
-    }
-
-    /// The next boot's value is made from the display's size as well as from the shape Android holds: it follows a
-    /// rotation or a resize of the window that leaves the shape as it is.
-    private func handNextBootItsValue() {
-        if model?.releaseTakesEdgesAtBoot == true { tellNextBoot(edges.link.held) }
     }
 
     private func startIfReady() {
@@ -1088,16 +1064,6 @@ final class LiveRuntime: RuntimeDriver {
         reachedBootCompleted = false
         androidIsGoingDown = false
         normalRun = run.mode == .normal
-        // What Android is told of the screen's shape at this boot: the shape the start decided, for the size the
-        // guest's display has now, where the scene still needs it. Nothing Android was told in an earlier run
-        // stands, and the person's dismissal of the notice was for that run.
-        let edgesTold = model?.edgesBootTelling(width: Int(width), height: Int(height))
-        toldToNextBoot = edgesTold?.payload
-        edges.begin(told: edgesTold?.payload)
-        model?.edgesBootToldAtStart = edgesTold != nil
-        // A boot that was told the shape is not complete until Android says so: a relaunch that follows a crash
-        // finds the file and tells none (`AppModel.edgesBootMarker`).
-        let edgesMarkerToArm = edgesTold == nil ? nil : model?.edgesBootMarker
         beginPartialSweep()
         beginAudioHardening()
         // The 120 Hz display is asked for at the start, for the size it boots
@@ -1205,7 +1171,6 @@ final class LiveRuntime: RuntimeDriver {
                 Task { @MainActor in self.finished(result: 0) }
                 return
             }
-            edgesMarkerToArm?.arm()
             #if DEBUG
             if let runOverride {
                 let result = runOverride()
@@ -1222,7 +1187,7 @@ final class LiveRuntime: RuntimeDriver {
                 sessionRecordPath: sessionRecordPath, hostFeatures: hostFeatures, cameraMode: cameraMode,
                 cameraPath: cameraPath, extras: extras, rootBoot: rootBoot, kernelSU: kernelSU,
                 sharedStoragePath: sharedStoragePath, displayCutout: displayCutout, networkMode: networkMode,
-                safeBoot: safeBoot, edgesValue: edgesTold?.value, stylus: stylusRequested, timeline: timeline,
+                safeBoot: safeBoot, stylus: stylusRequested, timeline: timeline,
                 clock: clock
             )
             stop.end()
@@ -1238,11 +1203,8 @@ final class LiveRuntime: RuntimeDriver {
         processorCount: UInt32, adbKeyLine: String?, timeZone: String?, sessionRecordPath: String?,
         hostFeatures: UInt32, cameraMode: UInt32, cameraPath: String?, extras: StartExtras, rootBoot: Bool,
         kernelSU: UInt32, sharedStoragePath: String?, displayCutout: String?, networkMode: UInt32,
-        safeBoot: Bool, edgesValue: String?, stylus: Bool, timeline: StartTimeline?, clock: GuestRunClock
+        safeBoot: Bool, stylus: Bool, timeline: StartTimeline?, clock: GuestRunClock
     ) -> Int32 {
-        // The text lives until the run returns, which is as long as the runtime reads the request.
-        let edgesText = edgesValue.flatMap { strdup($0) }
-        defer { free(edgesText) }
         return dataFolderPath.withCString { dataFolder in
             releasePath.withCString { release in
                 metadataFolderPath.withCString { metadataFolder in
@@ -1311,8 +1273,6 @@ final class LiveRuntime: RuntimeDriver {
                                 request.android_host_media_path = shared
                                 // The shape of the screens the display can cover.
                                 request.android_display_cutout = cutout
-                                // The shape of the screen's edges the run's first boot is told (API 53), or none.
-                                request.android_display_edges = UnsafePointer(edgesText)
                                 // How Android reaches the network.
                                 request.network_mode = networkMode
                                 return withUnsafePointer(to: &request) {
@@ -1783,13 +1743,12 @@ final class LiveRuntime: RuntimeDriver {
     #endif
 
     /// init accepted a request to power off or restart (`ConsoleScanner.shutdownStartedCount`): its adb goes first, so
-    /// what runs into its end is no failure of the run's own. The screen's shape is asked no more (`EdgesRuntime`) and
-    /// the display's rotation, which asks the same shell, is not set or reported on (`rotation`). The restart that
-    /// follows, the run's end, or Android completing its boot again begins anew.
+    /// what runs into its end is no failure of the run's own. The display's rotation, which asks the guest's shell, is
+    /// not set or reported on (`rotation`). The restart that follows, the run's end, or Android completing its boot
+    /// again begins anew.
     func androidGoingDown() {
         guard runActive, !androidIsGoingDown else { return }
         androidIsGoingDown = true
-        edges.androidGoingDown()
         updateGuestRotation()
     }
 
@@ -1855,10 +1814,6 @@ final class LiveRuntime: RuntimeDriver {
             writeSpeechDefaultIfEligible()
             // First, so that the command is on its way before a player makes a track.
             audioHardening?.guestBooted(shell: audioHardeningShell())
-            // Android's completion is the end of what a told boot owed (`AppModel.edgesBootMarker`): a boot that
-            // told nothing leaves what an earlier boot owes alone.
-            if model.edgesBootToldAtStart { model.edgesBootMarker?.disarm() }
-            edges.androidIsUp()
             partialSweep?.guestBooted()
             updateThermal()
             updateGuestRotation()
@@ -1870,21 +1825,6 @@ final class LiveRuntime: RuntimeDriver {
         for milestone in milestones where model.bootTracker.reach(milestone, atSeconds: seconds) {
             print("Andarium: boot reached \(milestone) at \(seconds) s")
         }
-    }
-
-    /// Gives the runtime the value that the guest's next boot in this run carries (API 53): what Android is taken
-    /// to hold, for the guest display's size now, or none where it is unknown, forgotten or failed, or the release
-    /// does not take the shape at boot. A race with the restart's composition is harmless: the framework checks the
-    /// size against its display's, and the exchange after boot checks the rest.
-    func tellNextBoot(_ held: EdgesPayload?) {
-        guard runActive else { return }
-        var value: String?
-        if model?.releaseTakesEdgesAtBoot == true, let held, let geometry {
-            let size = GuestInputCoordinateSpace.boundedDisplaySize(geometry.pixelSize)
-            value = EdgesBootValue.value(for: held, width: Int(size.width.rounded(.down)), height: Int(size.height.rounded(.down)))
-        }
-        toldToNextBoot = value == nil ? nil : held
-        nextBootEdgesSink(value)
     }
 
     func guestRestarted(_ event: GuestRestartEvent) {
@@ -1901,10 +1841,6 @@ final class LiveRuntime: RuntimeDriver {
         reachedBootCompleted = false
         applyScreen()
         androidIsGoingDown = false
-        // The boot that follows is told what Android held (`tellNextBoot`), so the guest keeps its area across it.
-        edges.begin(told: toldToNextBoot)
-        model.edgesBootToldAtStart = edges.link.outcome == .boot
-        if model.edgesBootToldAtStart { model.edgesBootMarker?.arm() }
         console?.restarted()
         // No import outlives the restart (the browser stops its transfer
         // below and the guest's adb connections end with it), so the files of
@@ -1945,7 +1881,6 @@ final class LiveRuntime: RuntimeDriver {
         partialSweep?.runEnded()
         partialSweep = nil
         endAudioHardening()
-        edges.end()
         normalRun = false
         runActive = false
         inputRunReady = false
@@ -2855,7 +2790,6 @@ final class LiveRuntime: RuntimeDriver {
         }
         guard let model else { return }
         model.applicationActive = true
-        edges.foreground()
         // A Picture in Picture window that is still up has done its work.
         pause.didBecomeActive()
         // Whether the guest is awake is the pause's to say, after its edges.

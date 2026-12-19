@@ -11,7 +11,7 @@ import UIKit
 /// Home's Performance section as the application draws it and VoiceOver reads
 /// it: JIT's status with its note, where a build can have it, and the section
 /// when at least one row is there, whatever the screen shows ("120 Hz" is in
-/// the Display sheet, `DisplaySheetTests`). AOT has no row, whether the build
+/// the Resolution sheet, `ResolutionScreenTests`). AOT has no row, whether the build
 /// carries the translated libraries or not. SwiftUI publishes its
 /// accessibility elements only while application accessibility is on (the
 /// Simulator preference `ApplicationAccessibilityEnabled`, as `Kernarium/
@@ -74,7 +74,7 @@ struct HomePerformanceTests {
         return found
     }
 
-    /// What the Display sheet's row of 120 Hz reads as, which no row of this
+    /// What the Resolution sheet's row of 120 Hz reads as, which no row of this
     /// section does.
     private var refreshLabel: String { "\(footnote), 120 Hz" }
 
@@ -222,7 +222,7 @@ struct HomePerformanceTests {
 
     /// The rows the section draws are what decides whether it is drawn: no
     /// row leaves no section, heading included, on a screen that shows 120 Hz
-    /// as on one that does not (the 120 Hz row is the Display sheet's).
+    /// as on one that does not (the 120 Hz row is the Resolution sheet's).
     @Test func withNoRowThereIsNoSection() async throws {
         #expect(HomePerformanceSection.rows(jitAvailable: true, offersJit: true) == [.jit])
         #expect(HomePerformanceSection.rows(jitAvailable: false, offersJit: true).isEmpty)
@@ -261,7 +261,7 @@ struct HomePerformanceTests {
         defer { lease.give() }
         let model = model(highRefresh: true, jit: true)
         let all = try await labels(of: SystemSection(), model: model, expecting: "Edit system", in: lease)
-        #expect(all.contains { $0.hasPrefix("Display") }, "\(all)")
+        #expect(all.contains { $0.hasPrefix("Resolution") }, "\(all)")
         #expect(!all.contains { $0.contains("120 Hz") }, "Virtual machine still has the row: \(all)")
     }
 

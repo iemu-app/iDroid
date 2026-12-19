@@ -2,7 +2,7 @@
 import XCTest
 
 /// Home's Performance section in the Simulator preview: JIT's status and its
-/// note under one heading, no "120 Hz" switch (it is in the Display sheet,
+/// note under one heading, no "120 Hz" switch (it is in the Resolution sheet,
 /// `DisplayUITests`), no heading at all in a build with no JIT, and no AOT
 /// control, whichever state JIT is in. The translated libraries are always on.
 final class PerformanceUITests: XCTestCase {
@@ -87,7 +87,7 @@ final class PerformanceUITests: XCTestCase {
 
     @MainActor
     func testTheSectionHoldsJitsStatusAndItsNoteUnderOneHeadingAndNoAotGroup() {
-        // At 1.5 every Simulator's display is offered 120 Hz in the Display sheet; Home's
+        // At 1.5 every Simulator's display is offered 120 Hz in the Resolution sheet; Home's
         // section has no row of it either way.
         let app = launch("home-performance", ["-displayScale", "1.5"])
         let jit = app.descendants(matching: .any)["home-jit-status"].firstMatch
@@ -111,7 +111,7 @@ final class PerformanceUITests: XCTestCase {
     @MainActor
     func testABuildWithNoJitHasNoPerformanceSection() {
         let app = launch("home-no-performance", ["-displayScale", "1.5"])
-        XCTAssertTrue(app.buttons["home-display-change"].waitForExistence(timeout: 20), "Home did not open")
+        XCTAssertTrue(app.buttons["home-resolution-change"].waitForExistence(timeout: 20), "Home did not open")
         XCTAssertFalse(app.staticTexts["Performance"].exists, "an empty Performance heading is on Home")
         XCTAssertFalse(app.descendants(matching: .any)["home-jit-status"].exists, "the JIT status is on Home")
         XCTAssertFalse(app.switches["home-high-refresh-switch"].exists, "Home has the 120 Hz switch")

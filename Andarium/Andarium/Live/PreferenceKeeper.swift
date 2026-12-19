@@ -4,10 +4,9 @@ import AndariumCore
 import Foundation
 import Observation
 
-/// Keeps what the person sets across launches: the Display sheet's "120 Hz"
-/// row, the display options chosen on Home, the screen area of its Display
-/// sheet, and Settings' "Show on screen", "Use the pointer as touch", "Side
-/// keys opacity when idle" and "When hot".
+/// Keeps what the person sets across launches: the Resolution sheet's "120 Hz"
+/// row, the display options chosen on Home, and Settings' "Show on screen",
+/// "Use the pointer as touch", "Side keys opacity when idle" and "When hot".
 /// Each is written when it changes. A value the launch decided for its own run
 /// is not written, so a harness launch never replaces what the person stored
 /// (`AppModel.displayOptionsToKeep`, `showStatsToKeep`).
@@ -39,10 +38,6 @@ final class PreferenceKeeper {
         if let opacity = model.sideKeysIdleOpacityToKeep, keys.idleOpacity != opacity { keys.keep(opacity) }
         if let on = model.heatLimitToKeep { HeatLimitPreference(defaults: defaults).keep(on) }
         if let on = model.highRefreshToKeep { HighRefreshPreference(defaults: defaults).keep(on) }
-        // Only a value that differs from what is read is written, so an install that never
-        // chose keeps no value and follows the default (`ScreenAreaPreference.defaultArea`).
-        let screenArea = ScreenAreaPreference(defaults: defaults)
-        if let area = model.screenAreaToKeep, screenArea.area != area { screenArea.keep(area) }
     }
 
     private func observe() {
@@ -51,7 +46,6 @@ final class PreferenceKeeper {
             _ = model.sideKeysIdleOpacityToKeep
             _ = (model.displayOptionsToKeep, model.showStatsToKeep, model.pointerAsTouchToKeep, model.heatLimitToKeep)
             _ = model.highRefreshToKeep
-            _ = model.screenAreaToKeep
         } onChange: { [weak self] in
             // The model belongs to the main actor, so the change begins there;
             // the write waits until it has been made.

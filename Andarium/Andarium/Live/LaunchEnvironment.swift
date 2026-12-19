@@ -18,7 +18,6 @@ extension LaunchOverrides {
         case .stats: "ANDARIUM_STATS"
         case .instance: "ANDARIUM_GUEST_INSTANCE"
         case .followsOrientation: "ANDARIUM_FOLLOW_ORIENTATION"
-        case .screenArea: "ANDARIUM_SCREEN_AREA"
         }
     }
 
@@ -62,7 +61,7 @@ nonisolated enum HeatLimitLaunch {
     }
 }
 
-/// The state of the Display sheet's "120 Hz" a harness launch states for its
+/// The state of the Resolution sheet's "120 Hz" a harness launch states for its
 /// run (`ANDARIUM_HIGH_REFRESH`): "1" asks for the 120 Hz display at the start
 /// of Android, where the screen can show it, and "0" does not, whatever the
 /// person chose; anything else is no setting. The stored choice stays as it is

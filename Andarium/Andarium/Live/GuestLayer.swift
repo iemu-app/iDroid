@@ -14,13 +14,10 @@ struct GuestLayer: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let area = model.guestArea
+        let area = model.sessionPlan?.guest
         // Until the view is in a scene, the scene is taken to be a window,
         // which is the system's own default.
         let coversScreen = model.sceneCoversScreen
-        // A normal run in a scene that covers its screen draws the guest over
-        // the whole screen (`AppModel.sessionCoversScreen`), and so does any
-        // area that places it in window coordinates.
         let fills = area != nil || model.sessionCoversScreen
         ZStack {
             // Home states the resolution the guest will get, which is this
@@ -30,12 +27,10 @@ struct GuestLayer: View {
             if showsGuest {
                 // On a display that folds the plan places the guest in window
                 // coordinates: the whole screen, the safe area of a window, or
-                // the upper half while the device stands; on any other display
-                // the screen area's rectangle does, once the rule gives the
-                // guest more than the safe area (`AppModel.guestArea`). The
-                // view keeps its place in the tree whatever the display, so a
-                // reading that arrives late never replaces it; while neither
-                // places the guest the frame and the offset are none.
+                // the upper half while the device stands. The view keeps its
+                // place in the tree whatever the display, so a reading that
+                // arrives late never replaces it; on any other display the
+                // frame and the offset are none.
                 GeometryReader { geo in
                     let centre = CGPoint(x: geo.frame(in: .global).midX, y: geo.frame(in: .global).midY)
                     ZStack {

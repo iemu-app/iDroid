@@ -40,9 +40,9 @@ struct FoldSessionOverlay: View {
                     )
                     .readingDirection(readingDirection)
                     // The keys keep to the plan's frame for them: the session's
-                    // safe area, whatever the guest takes, but on the cover
-                    // under Whole screen, from the start of a run, the display's
-                    // own edge (`SessionPlan.keysFrame`).
+                    // safe area, whatever the guest takes, but on the cover the
+                    // guest covers, the display's own edge
+                    // (`SessionPlan.keysFrame`).
                     .frame(width: plan.keysFrame.width, height: plan.keysFrame.height)
                     .offset(x: plan.keysFrame.minX - origin.x, y: plan.keysFrame.minY - origin.y)
                     .transition(.opacity)

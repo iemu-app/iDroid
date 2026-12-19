@@ -710,76 +710,6 @@
         }
       }
     },
-    "Android kept to the safe area" : {
-      "comment" : "Title of the session notice: Android did not take the whole screen of the device and kept to the area the system keeps safe. Android is the virtual machine's system.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "بقي Android ضمن المنطقة الآمنة"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android se mantuvo dentro del área segura"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidはセーフエリア内にとどまりました"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android保持在安全区域内"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android維持在安全區域內"
-          }
-        }
-      }
-    },
-    "Android may be partly covered" : {
-      "comment" : "Title of the session notice for the option that extends Android to the bottom of the screen: Android could not be told where the screen's corners and the bar at the bottom are, so some of its content may sit under them. Android is the virtual machine's system.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "قد يكون Android مغطى جزئيًا"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android puede estar parcialmente cubierto"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Androidの一部が隠れることがあります"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android可能被部分遮住"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Android可能被部分遮住"
-          }
-        }
-      }
-    },
     "Android ran out of graphics memory" : {
       "localizations" : {
         "ar" : {
@@ -1724,41 +1654,6 @@
         }
       }
     },
-    "It couldn’t take the whole screen this time. Restart Android to try again." : {
-      "comment" : "The sentence of the session notice that Android kept to the safe area: the whole-screen option could not be applied in this run.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تعذر على Android استخدام الشاشة بالكامل هذه المرة. يمكن إعادة تشغيل Android للمحاولة من جديد."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta vez, Android no pudo ocupar toda la pantalla. Reinícialo y vuelve a intentarlo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今回は画面全体を使用できませんでした。もう一度試すには、Androidを再起動してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这次无法使用整个屏幕。请重新启动Android后再试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這次無法使用整個螢幕。請重新啟動Android後再試一次。"
-          }
-        }
-      }
-    },
     "It last ran with a newer %@. Install a newer version, or erase the virtual machine to start over." : {
       "comment" : "The argument is the app's name.",
       "localizations" : {
@@ -2107,41 +2002,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在GitHub上打開側載說明。"
-          }
-        }
-      }
-    },
-    "Parts may sit under the corners or the bottom bar. Restart Android to try again." : {
-      "comment" : "The sentence of the session notice that Android may be partly covered: Android could not be told the screen's corners and the bar at the bottom in this run.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "قد تقع بعض الأجزاء تحت الزوايا أو الشريط السفلي. يمكن إعادة تشغيل Android للمحاولة من جديد."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las esquinas o la barra inferior pueden tapar parte de la pantalla de Android. Reinicia Android y vuelve a intentarlo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画面の角や下部のバーに一部が隠れることがあります。もう一度試すには、Androidを再起動してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分内容可能被屏幕圆角或底部横条遮住。请重新启动Android后再试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分內容可能被螢幕圓角或底部橫條遮住。請重新啟動Android後再試一次。"
           }
         }
       }

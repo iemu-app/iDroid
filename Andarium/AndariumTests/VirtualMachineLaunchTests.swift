@@ -290,9 +290,6 @@ final class VirtualMachineLaunchTests {
         // The runtime ends its sessions into the virtual machine's folder, and the start record beside it.
         let runtime = try #require(model.driver as? LiveRuntime)
         #expect(runtime.sessionRecord == work.directory.appendingPathComponent(BugReportAttachments.sessionRecord))
-        // The marker of a boot that told the edges, and did not complete, is the virtual machine's too.
-        let edges = try #require(model.edgesBootMarker)
-        #expect(edges.url == work.directory.appendingPathComponent("edges-boot.json"))
         // A second model for the same launch finds the cache where it is.
         let cache = hub.store
         _ = named.makeModel()

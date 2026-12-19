@@ -318,9 +318,9 @@ xcodebuild test -project Andarium/Andarium.xcodeproj -scheme Andarium \
   production app. Each Swift test file's header documents its coverage and any
   opt-in switch (`ANDARIUM_*`, passed through `xcodebuild test` as
   `TEST_RUNNER_ANDARIUM_*`; such as `AdbOverVsockTests`,
-  `RetinaMemoryTests`, `MotionOverVsockTests`, `EdgesGuestTests`,
+  `RetinaMemoryTests`, `MotionOverVsockTests`,
   `CameraGuestTests`, `KeyboardMouseGuestTests`, `MediaBackgroundGuestTests`,
-  `HousingTableDriftTests`, and `AccessibilityBridgeGuestTests`, which also
+  and `AccessibilityBridgeGuestTests`, which also
   needs the `tests/integration/android/a11y` probe). Helper APKs such as `AndariumStorageTests` are
   signed with the AOSP test key, never a release key.
 - Tooling CTests (`ctest -N -L tooling`) cover privacy manifests, touch

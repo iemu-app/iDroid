@@ -416,15 +416,14 @@ struct WhatsNewCatalogTests {
                 == WhatsNewRequirement(device: .pad, feature: .addToHomeScreen))
         let mail = try decode(notes(entry: entry + #", "requirement": {"feature": "sendFeedback"}"#))
         #expect(mail.first?.entries.first?.requirement == WhatsNewRequirement(feature: .sendFeedback))
-        let area = try decode(notes(entry: entry + #", "requirement": {"feature": "screenArea"}"#))
-        #expect(area.first?.entries.first?.requirement == WhatsNewRequirement(feature: .screenArea))
         let jit = try decode(notes(entry: entry + #", "requirement": {"feature": "jit"}"#))
         #expect(jit.first?.entries.first?.requirement == WhatsNewRequirement(feature: .jit))
         let update = try decode(notes(entry: entry + #", "requirement": {"feature": "updateNotice"}"#))
         #expect(update.first?.entries.first?.requirement == WhatsNewRequirement(feature: .updateNotice))
         // A word that is not a feature, and one that no longer is, refuse the notes.
         for feature in [
-            #""Pad""#, #""120Hz""#, #""highRefresh""#, #""""#, "3", "null", #"["addToHomeScreen"]"#, "true",
+            #""Pad""#, #""120Hz""#, #""highRefresh""#, #""screenArea""#, #""""#, "3", "null", #"["addToHomeScreen"]"#,
+            "true",
         ] {
             #expect(throws: (any Error).self, "\(feature)") {
                 try decode(notes(entry: entry + #", "requirement": {"feature": \#(feature)}"#))
@@ -488,11 +487,11 @@ struct WhatsNewCatalogTests {
         #expect(!releases.flatMap(\.entries).contains { $0.requirement?.feature == .jit })
         let update = try #require(releases.flatMap(\.entries).first { $0.id == "update-notice" })
         #expect(update.requirement == WhatsNewRequirement(feature: .updateNotice))
-        // With the file, the entry is where it was: after Screen area, before Keep media playing.
+        // With the file, the entry is where it was: first, before Keep media playing.
         let current = try #require(bundledNotes().first { $0.build == 19 })
         let ids = current.entries.map(\.id)
         let jit = try #require(ids.firstIndex(of: "jit"))
-        #expect(ids[jit - 1] == "screen-area" && ids[jit + 1] == "keep-media-playing")
+        #expect(jit == 0 && ids[jit + 1] == "keep-media-playing")
     }
 
     /// Build 19 (version 1.2) offers the two background modes (Keep media
@@ -505,7 +504,7 @@ struct WhatsNewCatalogTests {
         #expect(current.version.hasPrefix("1.2"))
         #expect(
             current.entries.map(\.id) == [
-                "screen-area", "jit", "keep-media-playing", "picture-in-picture", "send-feedback", "build-19-fixes",
+                "jit", "keep-media-playing", "picture-in-picture", "send-feedback", "build-19-fixes",
             ])
         let media = try #require(current.entries.first { $0.id == "keep-media-playing" })
         #expect(media.title == "Keep media playing" && media.symbol == "music.note")
@@ -523,15 +522,15 @@ struct WhatsNewCatalogTests {
 
     /// Build 20 (version 1.3) names the features the fork ships, and the JIT's status follows Apple Pencil where
     /// the JIT's file is bundled and is not in the file of every build. The 1.1 note about 120 Hz sends people to
-    /// Display, where the switch is.
-    @Test func versionOnePointThreeNamesItsFeaturesAndPointsHighRefreshAtDisplay() throws {
+    /// Resolution, where the switch is.
+    @Test func versionOnePointThreeNamesItsFeaturesAndPointsHighRefreshAtResolution() throws {
         let current = try #require(bundledNotes().first { $0.build == 20 })
         #expect(current.version == "1.3 (20)")
-        #expect(current.entries.map(\.id) == ["profiles", "display", "host-speech", "apple-pencil", "jit-status"])
+        #expect(current.entries.map(\.id) == ["profiles", "host-speech", "apple-pencil", "jit-status"])
         let everyBuild = try WhatsNewCatalog.decode(Data(contentsOf: notesFile()))
         #expect(
             try #require(everyBuild.first { $0.build == 20 }).entries.map(\.id) == [
-                "profiles", "display", "host-speech", "apple-pencil",
+                "profiles", "host-speech", "apple-pencil",
             ])
         // The speech engine's entry is asked of the Android release, so a release without the engine shows none.
         let speech = try #require(current.entries.first { $0.id == "host-speech" })
@@ -540,7 +539,7 @@ struct WhatsNewCatalogTests {
         #expect(speech.requirement?.isShown(by: { _ in false }) == false)
         let highRefresh = try #require(
             bundledNotes().first { $0.build == 16 }?.entries.first { $0.id == "high-refresh" })
-        #expect(highRefresh.text?.hasSuffix("turn it on in Display on Home.") == true)
+        #expect(highRefresh.text?.hasSuffix("turn it on in Resolution on Home.") == true)
     }
 
     /// Build 19 (version 1.2) is shipped without Bluetooth LE, so nothing in the notes shipped through that build

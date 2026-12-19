@@ -16,7 +16,6 @@
   },
   {
     "build": 19,
-    "after": "screen-area",
     "entries": [
       {
         "id": "jit",

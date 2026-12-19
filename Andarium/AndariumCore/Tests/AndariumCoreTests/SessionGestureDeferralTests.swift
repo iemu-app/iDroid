@@ -18,12 +18,6 @@ struct SessionGestureDeferralTests {
         }
     }
 
-    // MARK: The bottom edge, for the guest's display
-
-    private func defersBottom(_ phase: Phase, size: CGSize? = nil) -> Bool {
-        SessionGestureDeferral.defersBottomEdge(phase: phase, sceneSize: size ?? screen, screenSize: screen)
-    }
-
     @Test func aReleasedEdgeIsNotDeferred() {
         let edges = SessionGestureDeferral(
             phase: .running(.normal), sceneSize: screen, screenSize: screen, released: .bottom)
@@ -69,28 +63,5 @@ struct SessionGestureDeferralTests {
         #expect(ScreenEdges.bottom.rawValue == 4)
         #expect(ScreenEdges.right.rawValue == 8)
         #expect(ScreenEdges.all.rawValue == 15)
-    }
-
-    @Test func homeAndTheBootSayItForTheNormalRunTheyLeadTo() {
-        for phase in [Phase.home, .booting(.normal), .booting(.firstStart), .booting(.upgrade), .booting(.restart),
-                      .running(.normal), .failed] {
-            #expect(defersBottom(phase), "\(phase)")
-        }
-    }
-
-    @Test func aWindowThatDoesNotFillTheScreenDefersNothingInAnyPhase() {
-        let window = CGSize(width: 600, height: 900)
-        for phase in [Phase.home, .booting(.normal), .running(.normal), .failed] {
-            #expect(!defersBottom(phase, size: window), "\(phase)")
-        }
-    }
-
-    /// A run says what its own deferral does, and Home and the boot say the same for the run they lead to.
-    @Test func theBottomEdgeIsDeferredExactlyWhereARunDefersIt() {
-        let window = CGSize(width: 600, height: 900)
-        for size in [screen, window] {
-            let edges = SessionGestureDeferral(phase: .running(.normal), sceneSize: size, screenSize: screen).deferredEdges
-            #expect(defersBottom(.running(.normal), size: size) == (edges?.contains(.bottom) ?? false), "\(size)")
-        }
     }
 }

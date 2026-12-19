@@ -49,7 +49,7 @@ struct SessionView: View {
                     if model.session.showStats {
                         StatsOverlay(memoryMiB: model.guest?.memoryMiB ?? Limits.defaultMemoryRangeMiB.lowerBound)
                             .transition(.move(edge: .top).combined(with: .opacity))
-                            .padding(.top, StatsPlacement.capsuleTop(lift: model.hudLift))
+                            .padding(.top, StatsPlacement.top)
                             .allowsHitTesting(false)
                     }
                 }

@@ -138,10 +138,8 @@ struct Readout {
 }
 
 /// Where the statistics capsule sits over a running session, and the notices
-/// that make room for it. Distances are in points from the top safe-area edge,
-/// raised by `lift` where the guest has the whole display and the capsule hangs
-/// below the sensor housing (`AppModel.hudLift`); the numbers and the rule are
-/// `HudPlacement`'s.
+/// that make room for it. Distances are in points from the top safe-area edge;
+/// the numbers are `HudPlacement`'s.
 enum StatsPlacement {
     /// The capsule's distance below the top safe-area edge.
     static let top = HudPlacement.capsuleTop
@@ -153,14 +151,9 @@ enum StatsPlacement {
     /// capsule is hidden.
     static let noticeTopAlone = HudPlacement.noticeTopAlone
 
-    /// The capsule's distance below the top safe-area edge.
-    static func capsuleTop(lift: CGFloat = 0) -> CGFloat {
-        HudPlacement.capsuleTop(lift: lift)
-    }
-
     /// The first notice's distance below the top safe-area edge.
-    static func noticeTop(statsShowing: Bool, lift: CGFloat = 0) -> CGFloat {
-        HudPlacement.noticeTop(statsShowing: statsShowing, lift: lift)
+    static func noticeTop(statsShowing: Bool) -> CGFloat {
+        HudPlacement.noticeTop(statsShowing: statsShowing)
     }
 }
 

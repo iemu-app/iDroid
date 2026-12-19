@@ -290,11 +290,6 @@ public enum WhatsNewFeature: String, Hashable, Decodable, Sendable, CaseIterable
     /// Send feedback, in Info on Home and in Settings: only a build that names
     /// a receiver for the mail has it.
     case sendFeedback
-    /// Screen area, in Home's Display sheet: a Mac, a Vision Pro and an
-    /// iPhone with a home button do not have it. Its rule waits for the
-    /// scene's first reading of the screen, so the notes ask it each time
-    /// they are drawn.
-    case screenArea
     /// The JIT, whose status and Turn on JIT are on Home: a build without it
     /// (the AltStore configuration) has no entry about it.
     case jit
@@ -312,7 +307,7 @@ public enum WhatsNewFeature: String, Hashable, Decodable, Sendable, CaseIterable
     public var decidedByBuild: Bool {
         switch self {
         case .jit, .updateNotice, .hostSpeech: true
-        case .addToHomeScreen, .sendFeedback, .screenArea: false
+        case .addToHomeScreen, .sendFeedback: false
         }
     }
 }

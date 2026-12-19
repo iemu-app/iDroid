@@ -20,16 +20,6 @@ extension SessionGestureDeferral {
         self.init(
             isActive: phase == .running(.normal), sceneSize: sceneSize, screenSize: screenSize, released: released)
     }
-
-    /// Whether a run that `phase` leads to defers the bottom edge's system
-    /// gesture in a scene of `sceneSize` on a screen of `screenSize`. Home, the
-    /// boot of a start and a failed run say it for the normal run; a run says
-    /// it for itself. The same answer from Home to the run, so the guest's
-    /// display is not resized when the run begins.
-    public static func defersBottomEdge(phase: Phase, sceneSize: CGSize, screenSize: CGSize) -> Bool {
-        let run = SessionGestureDeferral(phase: .running(.normal), sceneSize: sceneSize, screenSize: screenSize)
-        return run.deferredEdges?.contains(.bottom) ?? false
-    }
 }
 
 /// The swipes from the bottom edge, which give that edge to the system for a
