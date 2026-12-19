@@ -591,9 +591,9 @@ def vsock_policy_fixture(
     verifier: Path, variant: str | None, *, speech_profile: bool = True
 ) -> dict[str, str]:
     """The vsock part of the policy a target-files fixture carries: the platform's vsock rules and the setters of
-    service.adb.listen_addrs as the reviewed lists give them, the property's label, and the relays the host
-    reaches over vsock (the clipboard's stream relay and, with the speech profile, the speech relay) with the
-    platform grants they inherit and their file and property labels. A variant breaks one thing, in the way the
+    service.adb.listen_addrs as the reviewed lists give them, the property's label, and the relay the host
+    reaches over vsock (the speech relay, with the speech profile) with the platform grants it inherits and its
+    file labels. A variant breaks one thing, in the way the
     verifier's check must catch. The lists come from the verifier, so that the fixture is the baseline the
     check accepts and the variants differ from it by one defect."""
     global _VSOCK_TOOL
@@ -623,21 +623,6 @@ def vsock_policy_fixture(
         else ("service.adb.listen_addrs  u:object_r:system_prop:s0 exact string\n")
     )
     file_context = ""
-    ext += (
-        "(typeattributeset domain (kernarium_stream_relay))\n"
-        "(typeattributeset coredomain (kernarium_stream_relay))\n"
-        "(typeattributeset unconstrained_vsock_violators (kernarium_stream_relay))\n"
-        "(typeattributeset property_type (ctl_kernarium_clipboard_prop))\n"
-        "(allow kernarium_stream_relay self (vsock_socket (create bind listen accept read write shutdown getopt)))\n"
-        "(allow system_server kernarium_clipboard_socket (sock_file (write)))\n"
-        "(allow system_server kernarium_stream_relay (unix_stream_socket (connectto)))\n"
-    )
-    if variant == "clipboard-shell-connect":
-        ext += "(allow shell kernarium_stream_relay (unix_stream_socket (connectto)))\n"
-    if variant == "clipboard-relay-binder":
-        ext += "(allow kernarium_stream_relay servicemanager (binder (call)))\n"
-    if variant == "clipboard-system-server-vsock":
-        ext += "(allow system_server kernarium_stream_relay (vsock_socket (getopt)))\n"
     if variant == "system-server-vsock":
         ext += "(allow system_server self (vsock_socket (getopt)))\n"
     speech_vsock = "create bind listen accept read write"
@@ -761,17 +746,9 @@ def vsock_policy_fixture(
     if variant == "relay-camera-repeated-outside-vendor":
         ext += camera_rule
     sepolicy = verifier.parents[1] / "overlay/sepolicy/system_ext/private"
-    property_context += (
-        "\n".join(
-            line
-            for line in (sepolicy / "property_contexts").read_text().splitlines()
-            if "kernarium_clipboard" in line
-        )
-        + "\n"
+    relay_labels = (
+        ("kernarium_speech",) if speech_profile and variant != "speech-relay-no-policy" else ()
     )
-    relay_labels = ("kernarium_stream_relay", "kernarium_clipboard")
-    if speech_profile and variant != "speech-relay-no-policy":
-        relay_labels += ("kernarium_speech",)
     file_context += (
         "\n".join(
             line
@@ -1228,25 +1205,16 @@ def speech_apk_fixture(binary_xml, variant: str | None, *, page: bool) -> bytes:
 
 
 def relay_service_fixture(verifier: Path, variant: str | None) -> dict[str, bytes]:
-    """The relays' files in a target-files fixture: the clipboard's stream relay and the speech relay with their
-    init scripts, as overlay/clipboard and overlay/speech_relay build them. A variant breaks one thing, in the way
-    the verifier's checks must catch."""
+    """The speech relay's files in a target-files fixture: the relay and its init script, as overlay/speech_relay
+    builds them. A variant breaks one thing, in the way the verifier's checks must catch."""
     speech_rc = (verifier.parents[1] / "overlay/speech_relay/kernarium_speech.rc").read_bytes()
     if variant == "speech-relay-no-peer-app":
         speech_rc = speech_rc.replace(b" --peer-app", b"")
     if variant == "speech-relay-no-owner":
         speech_rc = speech_rc.replace(b" --peer-user-zero", b"")
     return {
-        "SYSTEM_EXT/bin/kernarium_stream_relay": synthetic_aarch64_elf(),
         "SYSTEM_EXT/bin/kernarium_speech_relay": synthetic_aarch64_elf(),
         "SYSTEM_EXT/etc/init/kernarium_speech.rc": speech_rc,
-        "SYSTEM_EXT/etc/init/kernarium_clipboard.rc": (
-            verifier.parents[1] / "overlay/clipboard/kernarium_clipboard.rc"
-        )
-        .read_bytes()
-        .replace(b"on property:ro.boot.kernarium.clipboard=1", b"on boot")
-        if variant == "clipboard-starts-unconditionally"
-        else (verifier.parents[1] / "overlay/clipboard/kernarium_clipboard.rc").read_bytes(),
     }
 
 
@@ -4759,14 +4727,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             archive.writestr(f"{artifact}.vdex", b"vdex")
                 for apk in plain_apks:
                     archive.writestr(apk, application_payload(apk))
-                # The relays: the clipboard's and, with the speech profile, the speech relay.
-                for entry, payload in relay_service_fixture(
-                    verifier, relay_service_variant
-                ).items():
-                    if speech_profile or entry not in {
-                        "SYSTEM_EXT/bin/kernarium_speech_relay",
-                        "SYSTEM_EXT/etc/init/kernarium_speech.rc",
-                    }:
+                # The speech relay, with the speech profile.
+                if speech_profile:
+                    for entry, payload in relay_service_fixture(
+                        verifier, relay_service_variant
+                    ).items():
                         archive.writestr(entry, payload)
                 # The icon renderer: its own manifest, and its line of the package signing table.
                 for entry, payload in icons["entries"].items():
@@ -19640,7 +19605,6 @@ def verify_safe_mode(android_root: Path) -> None:
     if common.BOOT_OPTION_ENTRIES != {
         "safe_mode": verifier.SAFE_MODE_RC,
         "bluetooth": verifier.BLUETOOTH_BINARY,
-        "clipboard": verifier.CLIP_INIT_RC,
     }:
         fail("release_common names a boot option for another file than the verifier requires")
 

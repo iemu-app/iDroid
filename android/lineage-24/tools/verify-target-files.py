@@ -492,8 +492,6 @@ REQUIRED_ENTRIES = {
     "VENDOR/build.prop",
     # The network setup tool's netlink library (Cuttlefish's).
     "VENDOR/lib64/cuttlefish_net.so",
-    "SYSTEM_EXT/bin/kernarium_stream_relay",
-    "SYSTEM_EXT/etc/init/kernarium_clipboard.rc",
     # The application that draws the launcher applications' icons for kernarium_apps (overlay/app_icons).
     "SYSTEM_EXT/app/KernariumIcons/KernariumIcons.apk",
     SPEECH_APK,
@@ -7271,15 +7269,6 @@ def property_label(name: str, contexts: list[str]) -> str | None:
     return best[1] if best else None
 
 
-def property_entry_is_exact(name: str, contexts: list[str]) -> bool:
-    """Whether the property contexts have an entry for exactly this name that is marked exact: without the marker
-    the entry is a prefix and labels every longer name too."""
-    return any(
-        fields[:1] == [name] and property_match_is_exact(fields)
-        for fields in (line.split() for line in contexts if not line.lstrip().startswith("#"))
-    )
-
-
 @functools.lru_cache(maxsize=16)
 def cil_attribute_sets(
     policy: bytes, exact: bool = False
@@ -7439,29 +7428,19 @@ def cil_allows_file_read(policies: tuple[bytes, ...], domain: str, label: str) -
     )
 
 
-# The relays the host reaches over vsock beside the reviewed daemons, each in a domain of its own: the clipboard's
-# stream relay (kernarium_stream_relay, started by kernarium_clipboard.rc for a host that offers the clipboard),
-# and the speech relay with the speech profile. What keeps an adb shell or an installed application from reaching
-# the host through them is that none of them can make a vsock socket or listen on one, or reach a relay's sockets.
-CLIP_RELAY = "kernarium_stream_relay"
-CLIP_SERVICE = "kernarium_clipboard"
-CLIP_BINARY = "/system_ext/bin/kernarium_stream_relay"
-CLIP_SOCKET = "/dev/socket/kernarium_clipboard"
-CLIP_SOCKET_TYPE = "kernarium_clipboard_socket"
-CLIP_INIT_RC = "SYSTEM_EXT/etc/init/kernarium_clipboard.rc"
-CLIP_BOOT_PROP = "ro.boot.kernarium.clipboard"
-CLIP_VSOCK_REQUIRED = frozenset(
-    {"create", "bind", "listen", "accept", "read", "write", "shutdown", "getopt"}
-)
-CLIP_VSOCK_ALLOWED = CLIP_VSOCK_REQUIRED | {"getattr", "setopt"}
-# The platform's aiseal_use(system_server) grant in system/sepolicy/private/system_server.te.
-CLIP_AISEAL_PLATFORM_VSOCK_GRANT = (
+# The relays the host reaches over vsock beside the reviewed daemons, each in a domain of its own: the speech
+# relay with the speech profile. What keeps an adb shell or an installed application from reaching the host
+# through them is that none of them can make a vsock socket or listen on one, or reach a relay's sockets.
+# The system server holds no vsock right of its own beyond the platform's, which reach no host service: its
+# grant on the virtualization manager's sockets and the aiseal_use(system_server) grant in
+# system/sepolicy/private/system_server.te.
+AISEAL_PLATFORM_VSOCK_GRANT = (
     b"system_server",
     b"aisealhostservice",
     frozenset({"read", "write", "getattr", "getopt"}),
 )
-# Inherited character-device grants from system/sepolicy/private/domain.te.
-CLIP_PLATFORM_DOMAIN_DEVICES = {
+# The character-device grants every relay inherits from system/sepolicy/private/domain.te.
+RELAY_PLATFORM_DOMAIN_DEVICES = {
     **dict.fromkeys(
         ("owntty_device", "null_device", "zero_device", "ptmx_device", "random_device"),
         frozenset(
@@ -7485,7 +7464,7 @@ CLIP_PLATFORM_DOMAIN_DEVICES = {
     ),
     "pmsg_device": frozenset({"write", "lock", "append", "map", "open"}),
 }
-# The vsock relays (the clipboard's and the speech relay) are plain daemons: they hold no right in these
+# The vsock relays (the speech relay) are plain daemons: they hold no right in these
 # classes, whatever attribute or set expression grants it, and the platform grants none of them to every domain.
 SMS_DAEMON_NO_GRANT_CLASSES = frozenset(
     {
@@ -8148,11 +8127,11 @@ def check_vsock_policy(
     speech_profile: bool,
 ) -> None:
     """Of the types that may create, bind or listen on a vsock socket exactly the reviewed ones and the relays
-    of the image's profile (the clipboard's, and the speech relay with the speech profile) may, whatever
-    attribute grants it, and exactly those listen; no adb shell or ordinary application domain makes one; the
-    shell cannot move adbd's own listener; and the clipboard and speech relays hold what their own checks
-    review. Every grant counts, through attributes and set expressions. The policies start with platform and
-    vendor, in that order."""
+    of the image's profile (the speech relay with the speech profile) may, whatever attribute grants it, and
+    exactly those listen; no adb shell or ordinary application domain makes one; the shell cannot move adbd's
+    own listener; the system server holds only the platform's vsock rights; and the speech relay holds what
+    its own check reviews. Every grant counts, through attributes and set expressions. The policies start with
+    platform and vendor, in that order."""
     sets = CilSets(policies)
     if not sets.members("appdomain") or not sets.members("coredomain"):
         fail(
@@ -8176,7 +8155,7 @@ def check_vsock_policy(
             if rule_class == wanted
         ]
 
-    profile_relays = {CLIP_RELAY}
+    profile_relays: set[str] = set()
     if speech_profile:
         profile_relays.add(SPEECH_RELAY)
     elif (
@@ -8245,106 +8224,25 @@ def check_vsock_policy(
     if setters & ((set(sets.members("appdomain")) | {"shell"}) - {"system_app"}):
         fail(f"an adb shell or an application may set {ADB_LISTEN_ADDRS_PROPERTY}")
 
-    check_clipboard_policy(contexts, policies, sets, rules_of, file_contexts, build_variant)
-    if speech_profile:
-        check_speech_relay_policy(policies, sets, rules_of, file_contexts, build_variant)
-
-
-def check_clipboard_policy(
-    contexts: list[str],
-    policies: tuple[bytes, ...],
-    sets: CilSets,
-    rules_of: Callable[[str], list[SmsRule]],
-    file_contexts: bytes,
-    build_variant: str,
-) -> None:
-    """SP11. Check effective socket grants, including grants through attributes."""
-    for path, label in ((CLIP_BINARY, CLIP_RELAY + "_exec"), (CLIP_SOCKET, CLIP_SOCKET_TYPE)):
-        if file_context_label(file_contexts, path) != f"u:object_r:{label}:s0":
-            fail(f"clipboard file contexts must label {path} as {label}")
-    if (
-        CLIP_RELAY not in sets.members("coredomain")
-        or CLIP_RELAY not in sets.members("unconstrained_vsock_violators")
-        or CLIP_RELAY in sets.members("appdomain")
-    ):
-        fail("clipboard relay must be a plain core domain with direct vsock access")
-    if property_label(CLIP_BOOT_PROP, contexts) != "bootloader_prop":
-        fail("clipboard boot property lacks its platform-readable label")
-    for key in (
-        f"ctl.{CLIP_SERVICE}",
-        *(
-            f"ctl.{action}${CLIP_SERVICE}"
-            for action in ("start", "stop", "restart", "oneshot_on", "oneshot_off")
-        ),
-    ):
-        label = "ctl_kernarium_clipboard_prop"
-        if property_label(key, contexts) != label or not property_entry_is_exact(key, contexts):
-            fail(f"clipboard service control lacks its exact label for {key}")
-        for rule in rules_of("property_service"):
-            if (
-                rule.targets
-                and label in rule.targets
-                and "set" in rule.permissions
-                and rule.sources - {"init"}
-            ):
-                fail(f"only init may control the clipboard relay through {key}")
-
-    required = set()
     for rule in rules_of("vsock_socket"):
-        targets = rule.targets
         if "system_server" in rule.sources and not (
             rule.from_platform
             and rule.sources == {"system_server"}
             and (
                 (
-                    targets == {"priv_app_all_virtualizationmanager"}
+                    rule.targets == {"priv_app_all_virtualizationmanager"}
                     and rule.permissions <= {"getopt", "read", "write"}
                 )
                 or (
-                    targets == {"aisealhostservice"}
-                    and (rule.source, rule.target, rule.permissions)
-                    == CLIP_AISEAL_PLATFORM_VSOCK_GRANT
+                    rule.targets == {"aisealhostservice"}
+                    and (rule.source, rule.target, rule.permissions) == AISEAL_PLATFORM_VSOCK_GRANT
                 )
             )
         ):
             fail("system_server holds an unexpected vsock right")
-        if CLIP_RELAY in rule.sources:
-            if (
-                targets is not None and targets != {CLIP_RELAY}
-            ) or rule.permissions - CLIP_VSOCK_ALLOWED:
-                fail("clipboard relay holds unexpected vsock rights")
-            required.update(rule.permissions)
-        if (
-            targets
-            and CLIP_RELAY in targets
-            and rule.sources - {CLIP_RELAY}
-            and not (
-                rule.from_platform
-                and (rule.source, rule.target, rule.permissions) == SMS_PLATFORM_VSOCK_GRANT
-            )
-        ):
-            fail("another domain holds rights on the clipboard relay's vsock socket")
-    if CLIP_VSOCK_REQUIRED - required:
-        fail("clipboard relay lacks required vsock rights")
-    for object_class in ("sock_file", "unix_stream_socket"):
-        target, permissions = (
-            (CLIP_SOCKET_TYPE, {"write", "append"})
-            if object_class == "sock_file"
-            else (CLIP_RELAY, {"connectto"})
-        )
-        sources = set().union(
-            *(
-                rule.sources
-                for rule in rules_of(object_class)
-                if rule.targets and target in rule.targets and rule.permissions & permissions
-            )
-        )
-        if sources != {"system_server"}:
-            fail(
-                f"clipboard relay {object_class} client must be only system_server: {sorted(sources)}"
-            )
 
-    check_relay_grants(CLIP_RELAY, "clipboard", rules_of, build_variant)
+    if speech_profile:
+        check_speech_relay_policy(policies, sets, rules_of, file_contexts, build_variant)
 
 
 def check_relay_grants(
@@ -8377,7 +8275,7 @@ def check_relay_grants(
                 if (
                     rule.source == b"domain"
                     and rule.targets == {device}
-                    and rule.permissions == CLIP_PLATFORM_DOMAIN_DEVICES.get(device)
+                    and rule.permissions == RELAY_PLATFORM_DOMAIN_DEVICES.get(device)
                 ):
                     continue
                 reviewed = SMS_BINDER_DEVICES
@@ -8583,48 +8481,6 @@ def check_speech_relay_init(
             for fields in commands
         ):
             fail(f"{name} declares a second speech relay")
-
-
-def check_clipboard_init(payload: str) -> None:
-    """Section 3.6. Pin the listener profile, its socket and its only startup action."""
-    lines = [" ".join(line.split("#", 1)[0].split()) for line in payload.splitlines()]
-    lines = [line for line in lines if line]
-    expected = [
-        f"service {CLIP_SERVICE} {CLIP_BINARY} 5562 {CLIP_SERVICE} - 1 44 393264",
-        "class main",
-        "user nobody",
-        "group nobody",
-        "disabled",
-        f"socket {CLIP_SERVICE} stream 0660 system system u:r:{CLIP_RELAY}:s0",
-        f"on property:{CLIP_BOOT_PROP}=1",
-        f"start {CLIP_SERVICE}",
-    ]
-    if lines != expected:
-        fail("clipboard relay init service or boot trigger differs from the reviewed block")
-
-
-def check_clipboard_service_files(
-    archive: zipfile.ZipFile, infos: dict[str, zipfile.ZipInfo]
-) -> None:
-    for name, info in infos.items():
-        if "/etc/init/" not in name or not name.endswith(".rc"):
-            continue
-        payload = read_small(archive, info).decode("utf-8", errors="strict")
-        if name == CLIP_INIT_RC:
-            check_clipboard_init(payload)
-            continue
-        for fields in init_commands(payload):
-            direct = fields[0] in {"start", "exec_start", "restart", "enable"} and fields[1:] == [
-                CLIP_SERVICE
-            ]
-            control = (
-                len(fields) == 3
-                and fields[0] == "setprop"
-                and fields[1] in {"ctl.start", "ctl.restart", "ctl.interface_start"}
-                and fields[2] == CLIP_SERVICE
-            )
-            if CLIP_BINARY in fields or direct or control:
-                fail(f"{name} starts a second clipboard relay or bypasses its boot trigger")
 
 
 def check_adbd_launch_policy(contexts: list[str], policies: tuple[bytes, ...]) -> None:
@@ -10300,7 +10156,6 @@ def main() -> None:
         check_bluetooth(archive, infos)
         check_camera(archive, infos)
         check_gamepad_relay(archive, infos)
-        check_clipboard_service_files(archive, infos)
         check_speech_relay_init(archive, infos, speech_profile)
         check_cas_hal(archive, infos)
         check_audio_hal(archive, infos)

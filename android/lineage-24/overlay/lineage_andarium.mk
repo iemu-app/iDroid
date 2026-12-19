@@ -746,13 +746,6 @@ PRODUCT_PACKAGES += kernarium_gamepad
 # results. It requests MANAGE_APP_OPS_MODES itself (route p0034), which
 # TeleService otherwise brings to their shared uid.
 PRODUCT_PACKAGES += TelephonyProvider
-PRODUCT_PACKAGES += kernarium_stream_relay
-
-# The overlay manager of the framework (route p0007) takes the shape of the
-# screen the host states at boot (androidboot.kernarium.edges), so that the
-# system comes up in its final area; the property marks an image that does,
-# which the release manifest records as the boot option "edges".
-PRODUCT_SYSTEM_EXT_PROPERTIES += ro.kernarium.display_edges_boot=1
 
 # The host's voices speak for Android through this text-to-speech engine and its
 # relay; the speech property names the host wire protocol major.

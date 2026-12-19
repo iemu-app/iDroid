@@ -131,24 +131,6 @@ def read_properties(archive: zipfile.ZipFile, member: str) -> dict[str, str]:
 SYSTEM_EXT_PROPERTIES = "SYSTEM_EXT/etc/build.prop"
 
 
-# The property the product sets for an image whose overlay manager takes the shape of the screen that the host states at boot
-# (SYSTEM_EXT_PROPERTIES); the manifest names it as the boot option "edges".
-DISPLAY_EDGES_BOOT_PROPERTY = "ro.kernarium.display_edges_boot"
-
-
-def display_edges_boot(archive: zipfile.ZipFile) -> bool:
-    """Whether the image's overlay manager takes the boot shape, from the system_ext properties the product sets.
-    The property is 1 or absent."""
-    text = None
-    if SYSTEM_EXT_PROPERTIES in archive.namelist():
-        text = read_properties(archive, SYSTEM_EXT_PROPERTIES).get(DISPLAY_EDGES_BOOT_PROPERTY)
-    if text is None:
-        return False
-    if text != "1":
-        fail(f"the image's {DISPLAY_EDGES_BOOT_PROPERTY} is not 1: {text}")
-    return True
-
-
 # The media bridge's reader tool, and the property that names the protocol version it speaks (SYSTEM_EXT_PROPERTIES).
 MEDIA_BRIDGE_COMMAND = "SYSTEM_EXT/bin/kernarium_media"
 
@@ -631,10 +613,7 @@ def main() -> None:
         # safe-mode argument into Android's safe mode and the Bluetooth HAL that init
         # starts for a host that offers Bluetooth, and the manifest names each option
         # only because the file that makes the image take it is in the image.
-        boot_options = boot_options_of(
-            archive.namelist(),
-            {DISPLAY_EDGES_BOOT_PROPERTY: "1"} if display_edges_boot(archive) else None,
-        )
+        boot_options = boot_options_of(archive.namelist())
         # The ABIs the image enables, in its own preference order.
         abi_list = [
             abi.strip()

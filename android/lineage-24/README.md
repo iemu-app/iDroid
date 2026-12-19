@@ -234,20 +234,6 @@ For a 120 Hz host display, the launch passes
 `androidboot.kernarium.high_refresh=1` and exposes a single 120 Hz EDID mode;
 Android renders at the mode rate and steps down per content or thermal cap.
 
-### Display edges
-
-Images with `ro.kernarium.display_edges_boot=1`
-(manifest boot option `edges`) accept `androidboot.kernarium.edges=<value>`
-(`1/<W>x<H>/<top>/<bottom>/<rt>/<rb>/<pad>`), applied in
-`OverlayManagerService` (`p0007`) before the launcher starts with a crash-loop
-guard (`/data/system/kernarium_edges_boot`, status in
-`sys.kernarium.edges.boot`), and `p0010` updates Launcher3 taskbar insets when
-a cutout changes. Launcher3 extends its swipe region by the cutout safe inset
-on the gesture edge, and SystemUI's back gesture ends above the bottom one
-(`p0007`). `p0007` also makes `CutoutSpecification` treat malformed cutout
-paths as no cutout instead of crashing `system_server`, and syncs fabricated
-overlay files in `Idmap2Service` before enabling them.
-
 ### Speech engine
 
 `android.kernarium.speech` appears as **iOS voices** and is available during
@@ -259,6 +245,15 @@ protocol major through `ro.kernarium.speech` and the release manifest's
 `android.speech`. The [wire fixture](../../tests/unit/andarium/fixtures/speech-golden-frames.txt)
 pins the protocol. The engine's settings button in Android opens a read-only
 page that describes it.
+
+The relay is built from the stream relay (`overlay/stream_relay/`), which pairs
+one guest UNIX socket with one host vsock stream; its init entry gives the port,
+the socket, the frame profile and the peer. Without options the peer is
+`system_server`; `--peer-type` selects the peer's SELinux type at any MLS level,
+`--peer-app` with that type accepts application UIDs and `--peer-user-zero`
+only those of Android user 0, and `--hold-host` keeps the newest host connection
+while waiting for a guest peer without a replacement deadline. The speech relay
+uses all four.
 
 Without eSpeak NG there is no fallback for unsupported languages, an
 unavailable host or unfinished speech. Deadlines use guest uptime, and the
@@ -322,25 +317,6 @@ so Android holds the hardware privacy toggle without showing an unblock prompt
 sizes, crop/zoom, idle stream shutdown, Exif, and RAW metadata. Smoke test:
 `tests/integration/android/run_android_camera.py` (`android-camera`,
 `android-camera-restart`).
-
-### Clipboard
-
-The clipboard bridge starts when the boot argument
-`androidboot.kernarium.clipboard=1` is present. Releases with the relay's
-init service advertise the `clipboard` boot option. The framework monitor
-(`p0007`) bridges literal text and HTML for the eligible foreground full
-user and uses Android's clipboard propagation rules for profiles.
-
-The relay (`overlay/clipboard/`, built from the stream relay in
-`overlay/stream_relay/`) pairs system_server with host CID 2 on
-vsock port 5562. The target-files verifier checks the startup condition,
-socket labels and SELinux grants. Rooted guests are outside the protection.
-
-The relay's optional `--peer-type` selects the peer's SELinux type at any MLS
-level, `--peer-app` with that type accepts application UIDs from any Android
-user, and `--hold-host` keeps the newest host connection while waiting for a
-guest peer without a replacement deadline. The clipboard uses none of these
-options.
 
 ### Networking
 
@@ -753,7 +729,9 @@ the status bar does, so its clock and icons stay in the same band. The launchers
 a release's command line, and the verifier refuses an image whose build
 properties or init scripts set the property or whose `services.jar` lacks the
 topic. Status bar content keeps `rounded_corner_content_padding` from the
-screen's edges (`overlay/overlay`).
+screen's edges (`overlay/overlay`). `p0007` also makes `CutoutSpecification`
+read a malformed cutout path as no cutout instead of crashing `system_server`,
+and syncs a fabricated overlay's files in `Idmap2Service` before enabling it.
 
 `third_party/mesa-venus/` pins upstream Mesa, the guest Vulkan series
 ([`../../tools/rootfs/vulkan/`](../../tools/rootfs/vulkan/README.md)), and the

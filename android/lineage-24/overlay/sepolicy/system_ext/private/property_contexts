@@ -30,17 +30,3 @@ sys.kernarium.reclaim_apps    u:object_r:kernarium_reclaim_apps_prop:s0 exact in
 # its install (route p0007). The platform lists each pm.dexopt. property it knows;
 # any other is future_pm_prop, which init does not set.
 pm.dexopt.after-install    u:object_r:exported_pm_prop:s0 exact string
-
-# The shape of the host's screen at boot (overlay manager, route p0007; kernarium_edges_boot.te): the host's value and
-# what came of it.
-ro.boot.kernarium.edges    u:object_r:kernarium_edges_boot_prop:s0 exact string
-sys.kernarium.edges.boot    u:object_r:kernarium_edges_boot_state_prop:s0 exact string
-
-# The immutable boot flag uses the platform's read access for system_server and SystemUI.
-ro.boot.kernarium.clipboard  u:object_r:bootloader_prop:s0 exact bool
-ctl.kernarium_clipboard  u:object_r:ctl_kernarium_clipboard_prop:s0 exact
-ctl.start$kernarium_clipboard  u:object_r:ctl_kernarium_clipboard_prop:s0 exact
-ctl.stop$kernarium_clipboard  u:object_r:ctl_kernarium_clipboard_prop:s0 exact
-ctl.restart$kernarium_clipboard  u:object_r:ctl_kernarium_clipboard_prop:s0 exact
-ctl.oneshot_on$kernarium_clipboard  u:object_r:ctl_kernarium_clipboard_prop:s0 exact
-ctl.oneshot_off$kernarium_clipboard  u:object_r:ctl_kernarium_clipboard_prop:s0 exact
