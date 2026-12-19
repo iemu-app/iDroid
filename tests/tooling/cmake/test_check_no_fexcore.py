@@ -518,7 +518,22 @@ def main() -> int:
             "link": app_with(root, "link", Clean=clean),
             "link-directory": app_with(root, "link-directory", Clean=clean),
             "link-text": app_with(root, "link-text", Clean=clean),
+            "guest-elf": app_with(root, "guest-elf", Clean=clean),
+            "guest-planted": app_with(root, "guest-planted", Clean=clean),
+            "elf-beside-guest": app_with(root, "elf-beside-guest", Clean=clean),
         }
+        # The guest's files of an application: its ELF objects are the guest's
+        # own, and a binary nm reads there is still checked. Outside that folder
+        # an ELF object fails, even under a folder of the same name deeper in.
+        seeds = unreadable["guest-elf"] / "andarium-system" / "seeds" / "files" / "adb"
+        seeds.mkdir(parents=True)
+        shutil.copyfile(elf, seeds / "ksud")
+        shutil.copyfile(elf, seeds.parent / "libguest.so")
+        (unreadable["guest-planted"] / "andarium-system").mkdir()
+        shutil.copyfile(planted, unreadable["guest-planted"] / "andarium-system" / "Planted")
+        deeper = unreadable["elf-beside-guest"] / "Frameworks" / "andarium-system"
+        deeper.mkdir(parents=True)
+        shutil.copyfile(elf, deeper / "Elf.o")
         (unreadable["link"] / "Link").symlink_to(planted)
         (unreadable["link-directory"] / "Frameworks").symlink_to(unreadable["thin"])
         (unreadable["link-text"] / "Notes").symlink_to(unreadable["link-text"] / "Info.plist")
@@ -1506,6 +1521,24 @@ def main() -> int:
             (
                 "ELF object beside a clean binary",
                 [unreadable["elf"]],
+                1,
+                "Elf.o: is an ELF object",
+            ),
+            (
+                "ELF objects in the guest's files of an application",
+                [unreadable["guest-elf"]],
+                0,
+                "no FEXCore in 1 binaries",
+            ),
+            (
+                "FEXCore in the guest's files of an application",
+                [unreadable["guest-planted"]],
+                1,
+                "Planted: names 1 FEXCore symbol",
+            ),
+            (
+                "ELF object under a folder named like the guest's files, not in the application",
+                [unreadable["elf-beside-guest"]],
                 1,
                 "Elf.o: is an ELF object",
             ),

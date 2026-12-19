@@ -78,11 +78,18 @@ MAGICS = (
 # Containers that hold code and that the check does not read: a thin archive
 # keeps its members outside the file, so neither nm nor the allocation-name
 # scan reaches them here. A package that holds one fails, with its path.
+ELF_OBJECT = "an ELF object"
 UNREAD = (
     (b"!<thin>\n", "a thin archive"),
-    (b"\x7fELF", "an ELF object"),
+    (b"\x7fELF", ELF_OBJECT),
     (b"\x00asm", "a WebAssembly module"),
 )
+# The folder of an application bundle that holds the Android guest's own files
+# (Andarium's andarium-system: the system image and the seeds the host places
+# in the guest's /data). Its ELF objects are the guest's programs and
+# libraries, which the guest runs and iOS never loads, so they are not
+# failures; a binary nm reads there is checked like any other.
+GUEST_FILES = "andarium-system"
 # The names FEXCore gives its code and backend mappings.
 MARKERS = (b"FEXMemJIT", b"FEXMem_CPUBackend")
 NM_TIMEOUT_SECONDS = 300
@@ -129,11 +136,23 @@ def binaries(root: Path) -> tuple[list[Path], list[str]]:
         what = container(path)
         if what is None:
             continue
+        if what == ELF_OBJECT and guest_file(path):
+            continue
         if what:
             failures.append(f"{path}: is {what}, which the check does not read")
         else:
             found.append(path)
     return found, failures
+
+
+def guest_file(path: Path) -> bool:
+    """Whether PATH is in the guest's files of an application bundle
+    (GUEST_FILES directly inside a .app directory)."""
+    parts = path.parts
+    return any(
+        outer.endswith(".app") and inner == GUEST_FILES
+        for outer, inner in zip(parts, parts[1:])
+    )
 
 
 def hides_code(link: Path) -> bool:
