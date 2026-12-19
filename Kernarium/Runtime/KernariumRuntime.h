@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 54U
+#define KERNARIUM_RUNTIME_API_VERSION 55U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -967,6 +967,19 @@ typedef int (*kernarium_runtime_shared_storage_changed_function)(
     const char* const* paths,
     uint32_t count);
 
+/* Holds the process's audio session active while none of the guest's streams
+ * needs it (nonzero), or lets it go (zero) (runtime API 55). The runtime
+ * deactivates the session once the guest's last stream gives it back
+ * (darwin/device/audio/README.md), and an inactive session drops the
+ * application from the system's Now Playing, so that remote commands, Play
+ * among them, no longer reach it: an application that is still Now Playing
+ * for the guest holds it. The hold activates nothing; clearing it deactivates
+ * a session it kept, unless a stream has taken the session since. The hold is
+ * the process's, whether or not a guest runs, and outlives a run: the
+ * application clears it when its reason ends. Returns 0; does nothing on
+ * macOS. It may wait for the session, so call it away from the main thread. */
+typedef int (*kernarium_runtime_set_audio_session_hold_function)(int on);
+
 /* The host's location, offered to an Android guest as a GNSS receiver
  * (darwin/device/gnss/README.md). A flag says which optional field is valid;
  * a field without its flag is left out of the guest's stream, never written
@@ -1610,6 +1623,7 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_set_camera_mode_function set_camera_mode;
     kernarium_runtime_connect_guest_socket_function connect_guest_socket;
     kernarium_runtime_shared_storage_changed_function shared_storage_changed;
+    kernarium_runtime_set_audio_session_hold_function set_audio_session_hold;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

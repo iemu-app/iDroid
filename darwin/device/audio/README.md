@@ -86,6 +86,14 @@ releases, prepares and starts its stream at once, and a session given back in
 between may not be given again while the app is not frontmost. A reset gives
 the session back at once.
 
+The session is deactivated, with a line on stderr, once neither the output nor
+the microphone needs it, unless the application holds it (`hold()` in
+`audio_session.hpp`; the runtime's `set_audio_session_hold`): an inactive
+session drops the application from the system's Now Playing, so an application
+holds it while it is still Now Playing for a running guest. The hold activates
+nothing; clearing it deactivates a session it kept through the last release,
+unless a stream has taken the session since.
+
 An engine made on an output route that was lost (the app spent time in the
 background) never starts again, so the sink replaces it. A start with no route,
 or with a session the system will not activate yet, plays muted and starts a
@@ -179,6 +187,7 @@ tests make no sound. `host` is the default.
 `virtio-sound-protocol`, `virtio-sound-microphone` (over fakes, never opening
 the microphone or showing a prompt), `audio-mute-clock`, `audio-output-cycle`,
 `audio-session-category` (the session's category and options),
+`audio-session-hold` (when the application's hold keeps the session active),
 `guest-virtio-sound-suspend` (a guest suspended under a playing and a paused
 stream, see [`../../../kernel/common/README.md`](../../../kernel/common/README.md))
 and `guest-virtio-sound-delay` (a guest's `snd_pcm_delay()` against when its
