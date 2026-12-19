@@ -2320,7 +2320,7 @@
         "requires_framework": "KosmicKrisp"
       },
       "src/kosmickrisp/vulkan/kk_cmd_draw.c": {
-        "sha256": "c5b608674b16bb99756c30b047e726db21ff49d0a0f0c96dc4773441f8ea6a9c",
+        "sha256": "d577b3a13d5add308c7ea490792007dc65b3b3a0eac9b2a3dbb8751b40c885f9",
         "bytes": [
           0,
           223
@@ -4037,7 +4037,7 @@
     },
     "virglrenderer": {
       "server/render_client.c": {
-        "sha256": "6caaeeee1473251150aad40af0137a3072fbd933d5b96915365c52da0d044942",
+        "sha256": "c1fe6cd8fa6a4e637fab53e51972fd9fe54d4a0d3714c7c37d0f29d2340497c2",
         "bytes": [
           0,
           67
