@@ -245,7 +245,8 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         default=DEFAULT_ADB_PORT,
         help=(
             "the TCP port the guest's adbd listens on, which the guest's "
-            "host sockets put on the Mac's loopback (default: 5555)"
+            "host sockets (host mode) or a port forward (tproxy mode) put "
+            "on the Mac's loopback (default: 5555)"
         ),
     )
     parser.add_argument(
@@ -586,9 +587,16 @@ def emulator_command(
         *(["--android-safe-mode"] if getattr(options, "safe_mode", False) else []),
         # The guest reaches the Mac's network through host sockets, and its
         # listeners stay on the Mac's loopback, since this launcher turns ADB
-        # authorization off.
+        # authorization off. With its own stack (tproxy) nothing outside
+        # reaches it but a port forward: adbd's port is forwarded from the
+        # same port of the Mac's loopback.
         "--host-sockets",
         f"--network-mode={getattr(options, 'network_mode', 'host')}",
+        *(
+            [f"--port-forward=tcp:{options.adb_port}:{options.adb_port}"]
+            if getattr(options, "network_mode", "host") == "tproxy"
+            else []
+        ),
         f"androidboot.kernarium.adb_port={options.adb_port}",
         "--gpu",
         f"--gpu-display={options.display}",

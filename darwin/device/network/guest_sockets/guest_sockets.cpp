@@ -177,36 +177,11 @@ int GuestSockets::connect(uml::platform::UniqueDescriptor descriptor,
 			  const darwin_uml_hsock_address &peer,
 			  std::chrono::milliseconds timeout) noexcept
 {
+	if (type != DARWIN_UML_HSOCK_STREAM && type != DARWIN_UML_HSOCK_DGRAM)
+		return -linux_errno::einval;
 	if (peer.family != DARWIN_UML_HSOCK_INET &&
 	    peer.family != DARWIN_UML_HSOCK_INET6)
 		return -linux_errno::eafnosupport;
-	return open(std::move(descriptor),
-		    {.uid = uid, .type = type, .peer = peer}, timeout);
-}
-
-int GuestSockets::inbound(uml::platform::UniqueDescriptor descriptor,
-			  std::uint32_t type, const darwin_uml_hsock_address &source,
-			  std::uint16_t port, std::chrono::milliseconds timeout) noexcept
-{
-	if (source.family != DARWIN_UML_HSOCK_INET &&
-	    source.family != DARWIN_UML_HSOCK_INET6)
-		return -linux_errno::eafnosupport;
-	if (port == 0 || source.port == 0)
-		return -linux_errno::einval;
-	struct darwin_uml_gsock_request request{.type = type,
-		.flags = DARWIN_UML_GSOCK_INBOUND, .source = source};
-	request.peer.family = source.family;
-	request.peer.port = htons(port);
-	return open(std::move(descriptor), request, timeout);
-}
-
-int GuestSockets::open(uml::platform::UniqueDescriptor descriptor,
-		       const struct darwin_uml_gsock_request &request,
-		       std::chrono::milliseconds timeout) noexcept
-{
-	const std::uint32_t type = request.type;
-	if (type != DARWIN_UML_HSOCK_STREAM && type != DARWIN_UML_HSOCK_DGRAM)
-		return -linux_errno::einval;
 	if (descriptor.get() < 0)
 		return -linux_errno::ebadf;
 	if (!uml::platform::configureDescriptor(descriptor.get(),
@@ -224,7 +199,7 @@ int GuestSockets::open(uml::platform::UniqueDescriptor descriptor,
 			return -linux_errno::enomem;
 		}
 		entry->descriptor = std::move(descriptor);
-		entry->request = request;
+		entry->request = {.uid = uid, .type = type, .peer = peer};
 		entry->stream = type == DARWIN_UML_HSOCK_STREAM;
 		socket = next_identifier_++;
 		if (next_identifier_ <= 0)

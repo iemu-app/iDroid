@@ -102,3 +102,19 @@ if(TARGET uml_network_device)
         LABELS network
     )
 endif()
+
+# Port forwards into a guest's own network: the saved list's rules and the
+# run's host socket table driven as the kernel's proxy drives it, with clients
+# on this machine's loopback.
+if(TARGET uml_network_device)
+    add_executable(uml_port_forwards_tests port_forwards_tests.cpp)
+    target_include_directories(
+        uml_port_forwards_tests
+        PRIVATE ${PROJECT_SOURCE_DIR}/darwin/device/network
+    )
+    target_link_libraries(uml_port_forwards_tests PRIVATE UML::NetworkDevice UML::RunRouting)
+    uml_add_unit_test(NAME network-port-forwards
+        COMMAND uml_port_forwards_tests
+        LABELS network
+    )
+endif()

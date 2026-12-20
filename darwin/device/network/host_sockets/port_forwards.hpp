@@ -5,6 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace uml::network {
@@ -13,10 +16,11 @@ namespace uml::network {
  * The application's port forwards (runtime API 63) for a guest whose network
  * is its own Linux stack: a TCP connection or a UDP datagram that reaches
  * host_port of this device (its loopback, or every interface when external)
- * becomes an inbound guest socket (guest_sockets.hpp), which enters the guest
- * through hostnet0 to guest_port of the guest's address from the peer's own
- * address, as the network's packets do. A caller above the device layer uses
- * it, so it names no type of the bridge.
+ * is handed to the run's host sockets (host_sockets.hpp) for the kernel's
+ * proxy, which carries it into the guest through hostnet0 to guest_port of
+ * the guest's address from the peer's own address, as the network's packets
+ * enter. A caller above the device layer uses it, so it names no type of the
+ * bridge.
  */
 struct GuestPortForward final {
 	std::uint64_t id{};
@@ -45,15 +49,17 @@ struct GuestPortForwardState final {
  * The forwards are saved whether or not they are served. They are served
  * while serve(true) holds (a run whose guest has its own network), the switch
  * for all is on and the forward's own is on. Each served forward holds one
- * TCP listener and one UDP socket per protocol. Darwin binds a port below
- * 1024 on the loopback only for a privileged process, so a forward for this
- * device alone on such a port holds the wildcard instead and resets the
- * connections, and drops the datagrams, of peers off the loopback. One
- * thread waits in a kqueue
- * on them and wakes for nothing else. A TCP connection is handed whole to the
- * run's guest sockets, so it outlives a change of its forward. A UDP peer gets
- * a datagram socket pair of its own, which ends after `datagram_idle` with no
- * traffic, at a change of its forward and when serving ends.
+ * TCP listener and one UDP socket per protocol. macOS (not iOS) binds a
+ * port below 1024 on the loopback only for a privileged process, so there a
+ * forward for this device alone on such a port holds the wildcard instead
+ * and resets the connections, and drops the datagrams, of peers off the
+ * loopback. One
+ * thread waits in a kqueue on them and wakes for nothing else. A TCP
+ * connection is handed whole to the run's host sockets, so it outlives a
+ * change of its forward; one that comes between runs is closed. A UDP peer
+ * gets a datagram socket pair of its own, whose other end the run's host
+ * sockets take; it ends after `datagram_idle` with no traffic, at a change of
+ * its forward, when serving ends and when the guest's side has gone.
  *
  * Every method returns zero or a negated Darwin errno and never waits for the
  * guest.
@@ -63,20 +69,19 @@ public:
 	static constexpr std::uint8_t tcp = 1;
 	static constexpr std::uint8_t udp = 2;
 	static constexpr std::size_t limit = 16;
-	/* TCP on this port is ADB over network's. */
-	static constexpr std::uint16_t reserved_port = 5555;
+	/* The application's ADB over network listens on this TCP port. */
+	static constexpr std::uint16_t adb_port = 5555;
 
 	struct Options final {
-		std::chrono::milliseconds connect_timeout{30'000};
 		std::chrono::seconds datagram_idle{90};
 		/* UDP peers of one forward; a new one past it replaces the
 		 * one quiet the longest. */
 		std::size_t datagram_peers{64};
-		/* Guest connects under way at once; a connection past it is
-		 * closed. */
-		std::size_t pending_connects{64};
-		/* Called before each guest socket opens, off the forwards'
-		 * lock, to wake a guest that is paused. */
+		/* A TCP host port no forward may take, or zero. */
+		std::uint16_t reserved_port{adb_port};
+		/* Called before each connection or peer is handed in, to wake
+		 * a guest that is paused. It must not wait: the forwards'
+		 * lock is held. */
 		void (*wake)() noexcept{};
 	};
 
@@ -112,5 +117,11 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 };
+
+/* --port-forward=PROTOCOLS:HOSTPORT:GUESTPORT of the macOS launchers, where
+ * PROTOCOLS is tcp, udp or tcp+udp: a forward for this device alone, on and
+ * numbered `id`. */
+[[nodiscard]] std::optional<GuestPortForward> parse_port_forward(
+	std::string_view text, std::uint64_t id, std::string &error);
 
 } // namespace uml::network

@@ -876,8 +876,9 @@ public:
 			virtual_jetsam = ::uml::runtime::start_virtual_jetsam_watch(
 				gadget_cache_budget);
 		/* The run's host sockets live until its route is withdrawn: the
-		 * guard below outlives the route scope declared after it. */
-		std::unique_ptr<uml::network::HostSockets> host_sockets;
+		 * guard below outlives the route scope declared after it. The
+		 * port forwards may hold them a moment longer. */
+		std::shared_ptr<uml::network::HostSockets> host_sockets;
 		std::unique_ptr<uml::network::HostNetwork> host_network;
 		/* The address a guest in host or tproxy mode is told its name
 		 * server is; the host sockets answer it, so it is never sent
@@ -891,7 +892,7 @@ public:
 						prepared.host_sockets_reach_network};
 				if (prepared.host_network)
 					policy.name_server = mirrored_name_server;
-				host_sockets = std::make_unique<
+				host_sockets = std::make_shared<
 					uml::network::HostSockets>(policy);
 				const uml::platform::ScopedGuestTimerBlock
 					timer_block{"host sockets"};
@@ -966,6 +967,7 @@ public:
 			uml::network::GuestSockets *guest;
 			~HostServicesPublication()
 			{
+				uml::network::HostSockets::publish(nullptr);
 				uml::network::GuestSockets::publish(nullptr);
 				/* A caller still waiting on a connect hears
 				 * that the run ended. */
@@ -981,6 +983,7 @@ public:
 		network_context_.set_host_network(host_network.get());
 		network_context_.set_guest_sockets(guest_sockets.get());
 		uml::network::GuestSockets::publish(guest_sockets);
+		uml::network::HostSockets::publish(host_sockets);
 		network_context_.set_host_directories(host_directories.get());
 		/* One opaque route publishes CPU and network endpoints under one lock,
 		 * emplaced at kernel entry after every fallible preparation step. Its

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace kernarium::network {
 
@@ -45,21 +44,6 @@ inline constexpr std::string_view bootPrefix {"androidboot.kernarium.net_mode="}
 [[nodiscard]] inline std::string bootArgument(std::uint32_t mode)
 {
     return std::string {bootPrefix} + std::string {modeName(mode)};
-}
-
-/* The kernel argument that keeps the tproxy proxy from listening on the host
- * for the guest's TCP listeners. The application's virtual network is reached
- * from outside through its port forwards alone, which the runtime serves in
- * that mode; the other modes have no proxy. A launch with ADB over TCP leaves
- * it out: its test driver reaches adbd through the proxy's listener. */
-inline constexpr std::string_view proxyListenersOff {"darwin_net.proxy_listeners=0"};
-
-/* The kernel arguments a mode adds to the run, beyond the emulator's own. */
-[[nodiscard]] inline std::vector<std::string> kernelArguments(std::uint32_t mode)
-{
-    if (mode == KERNARIUM_RUNTIME_NETWORK_TPROXY)
-        return {std::string {proxyListenersOff}};
-    return {};
 }
 
 } // namespace kernarium::network

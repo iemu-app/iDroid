@@ -265,6 +265,14 @@ extern "C" int darwin_uml_hsock_arm(int socket, unsigned int ready)
 	});
 }
 
+extern "C" int darwin_uml_hsock_inbound(struct darwin_uml_hsock_inbound *inbound,
+					unsigned int capacity)
+{
+	return with_host_sockets([&](auto &sockets) {
+		return sockets.take_inbound(inbound, capacity);
+	});
+}
+
 extern "C" long darwin_uml_hsock_receive_error(
 	int socket, struct darwin_uml_hsock_error *error, void *buffer,
 	unsigned long capacity)

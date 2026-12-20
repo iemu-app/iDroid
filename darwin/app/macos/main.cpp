@@ -15,6 +15,7 @@
 #include "audio_codec/protocol.hpp"
 #include "audio_codec/service.hpp"
 #include "network/guest_sockets/forwarder.hpp"
+#include "network/host_sockets/port_forwards.hpp"
 #include "vsock/forwarder.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
@@ -69,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
@@ -493,6 +495,10 @@ struct PreparedArguments {
 	 * guest TCP sockets of a Linux user (darwin/README.md, "Guest
 	 * sockets"), for tests of the guest's per-user rules. */
 	std::vector<uml::network::GuestSocketForward> guest_socket_forwards;
+	/* --port-forward=: this device's ports that reach ports of a tproxy
+	 * guest through its own network, as the iOS application's forwards
+	 * do. */
+	std::vector<uml::network::GuestPortForward> port_forwards;
 	/* --stats=<ms>: print one line of the running guest's statistics every
 	 * interval, from the calls the iOS applications make; 0 prints none. */
 	std::uint32_t stats_interval_ms {};
@@ -532,7 +538,7 @@ struct PreparedArguments {
 				camera_profile, camera_layout_auto, camera_tier,
 				camera_calibration_directory, console_socket,
 				serial_socket, no_network, net_forwards, app_forwards, net_mac,
-				vsock_forwards, guest_socket_forwards,
+				vsock_forwards, guest_socket_forwards, port_forwards,
 				audio_codec) ==
 			std::tie(other.gpu, other.gpu_budget, other.audio,
 				 other.audio_output, other.audio_input_host,
@@ -545,7 +551,7 @@ struct PreparedArguments {
 				 other.no_network, other.net_forwards, other.app_forwards,
 				 other.net_mac,
 				 other.vsock_forwards, other.guest_socket_forwards,
-				 other.audio_codec);
+				 other.port_forwards, other.audio_codec);
 	}
 };
 
@@ -959,6 +965,13 @@ PreparedArguments prepare_host_arguments(
 			if (!forward)
 				throw std::invalid_argument(error);
 			prepared.guest_socket_forwards.push_back(*forward);
+		} else if (valued("--port-forward=")) {
+			std::string error;
+			const auto forward = uml::network::parse_port_forward(
+				value, prepared.port_forwards.size() + 1, error);
+			if (!forward)
+				throw std::invalid_argument(error);
+			prepared.port_forwards.push_back(*forward);
 		} else if (
 			   parse_host_integer(
 				   argument, "--gpu-width=", prepared.gpu.width) ||
@@ -1708,6 +1721,7 @@ public:
 			network_->shutdown();
 		vsock_forwarder_.reset();
 		guest_socket_forwarder_.reset();
+		port_forwards_.reset();
 		services_.stop();
 		if (gpu_service_)
 			gpu_service_->stop();
@@ -1718,6 +1732,45 @@ public:
 	}
 
 private:
+	/* The forwards serve every boot of the launch; a forward refused its
+	 * port ends the launch before the guest starts. */
+	[[nodiscard]] bool start_port_forwards()
+	{
+		if (uml::emulator::stated_network_mode(prepared_.kernel) !=
+		    uml::emulator::NetworkMode::tproxy) {
+			std::fputs("--port-forward needs --network-mode=tproxy\n",
+				   stderr);
+			return false;
+		}
+		try {
+			port_forwards_ = std::make_unique<
+				uml::network::GuestPortForwards>(
+				uml::network::GuestPortForwards::Options{
+					.reserved_port = 0});
+		} catch (const std::exception &error) {
+			std::fprintf(stderr, "Unable to start the port forwards: %s\n",
+				     error.what());
+			return false;
+		}
+		port_forwards_->serve(true);
+		for (const auto &forward : prepared_.port_forwards) {
+			uml::network::GuestPortForwardState state{};
+			const int result =
+				port_forwards_->change(nullptr, &forward, &state);
+			if (result != 0) {
+				std::fprintf(stderr,
+					"Unable to forward port %u: %s\n",
+					static_cast<unsigned>(forward.host_port),
+					std::strerror(-result));
+				return false;
+			}
+			std::fprintf(stderr, "port forward 127.0.0.1:%u -> guest %u\n",
+				static_cast<unsigned>(forward.host_port),
+				static_cast<unsigned>(forward.guest_port));
+		}
+		return true;
+	}
+
 	void stop_boot() noexcept
 	{
 		if (vsock_forwarder_)
@@ -1941,6 +1994,9 @@ private:
 					static_cast<unsigned>(forward.host_port),
 					static_cast<unsigned>(forward.uid));
 		}
+		if (!prepared_.port_forwards.empty() && !information_only_ &&
+		    !port_forwards_ && !start_port_forwards())
+			return false;
 		if (prepared_.camera != CameraSource::none && !information_only_ &&
 		    !start_camera(kernel))
 			return false;
@@ -2398,6 +2454,8 @@ private:
 	 * each connection reaches the guest sockets of the run under way. */
 	std::unique_ptr<uml::network::GuestSocketForwarder>
 		guest_socket_forwarder_;
+	/* The forwards of --port-forward=, the launch's too. */
+	std::unique_ptr<uml::network::GuestPortForwards> port_forwards_;
 #if UML_APP_EDGE_TEST
 	/* After the GPU service it works on, so it ends before it. */
 	std::unique_ptr<uml::app::BackgroundEdgeControl> edge_control_;

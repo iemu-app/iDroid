@@ -263,13 +263,36 @@ proxy terminates each TCP connection once the host's connect succeeds (a
 refused connect resets the guest's, an unreachable destination answers with
 ICMP) and carries each UDP flow and ping on a host socket; replies enter
 through `hostnet0`, so the guest's own routing, firewall, tun devices and
-WireGuard apply. A guest TCP listener on `hostnet0`'s address or any gets a
-host listener on the same port, whose connections enter from the peer's
-address (the router's for a peer on the host's loopback), unless
-`darwin_net.proxy_listeners=0`, which the iOS runtime passes unless a test
-driver's adb reaches adbd over TCP. Other IP protocols,
-multicast and broadcast do not leave the guest, and the host's own services
-are reachable only through the address of another of its interfaces.
+WireGuard apply. Nothing outside reaches a guest listener but a port forward
+(below). Other IP protocols, multicast and broadcast do not leave the guest,
+and the host's own services are reachable only through the address of
+another of its interfaces.
+
+### Port forwards
+
+`network/host_sockets/port_forwards` holds the forwards of a tproxy guest:
+the iOS application's (runtime API 63), kept for the process and served while
+a run uses tproxy mode, and the macOS launchers'
+`--port-forward=PROTOCOLS:HOSTPORT:GUESTPORT` (PROTOCOLS `tcp`, `udp` or
+`tcp+udp`, on the host's loopback, repeatable). Each forward that is on holds a
+TCP listener and a UDP socket on its host port (the loopback address, or the
+wildcard when it is open to other devices), and one thread waits in a kqueue
+on them. macOS (not iOS) binds a port below 1024 on one address only for a
+privileged process, so there a forward for this device alone on such a port
+holds the wildcard and resets the connections, and drops the datagrams, of
+peers off the loopback. An accepted connection, and each UDP peer's own datagram socket
+pair (which ends after 90 seconds without traffic), enters the run's host
+socket table and is queued with the forward's guest port
+(`darwin_uml_hsock_inbound`, bridge ABI 39; its event comes as the socket
+`DARWIN_UML_HSOCK_INBOUND_QUEUE`'s). The proxy takes each as a flow the other
+way round: its transparent socket, bound to the peer's address (the router's
+for a peer on the host's loopback or at the guest's own address), connects or
+sends to the guest's port, so the packets pass the guest's PREROUTING (a DNAT
+rule) and INPUT as the network's do, the listening socket sees the peer's
+address and the guest's answers return on the same flow. The host and guest
+ports may differ. In host mode a guest service listens on the host itself, so
+the forwards are kept and not served. `network-port-forwards` checks the host
+side.
 
 ### Guest sockets
 
@@ -289,38 +312,13 @@ socket and a host descriptor: what the descriptor delivers is sent, what the
 socket receives is written to it, and an end of stream on either side shuts
 the other's sending side. Nothing in guest userspace takes part.
 
-An inbound guest socket (`DARWIN_UML_GSOCK_INBOUND`, bridge ABI 38) is no
-user's: it carries a peer of the host into the guest. In tproxy mode the proxy
-creates it in its own namespace, transparent and bound to the peer's address
-(the router's for a peer on the host's loopback), and connects it to a port of
-the guest's address, so its packets enter through `hostnet0` and pass the
-guest's PREROUTING (a DNAT rule) and INPUT as the network's do, and the
-listening socket sees the peer's address. A UDP answer to such a peer goes
-back to that socket. Without the proxy the request is refused with
-`ENETUNREACH`.
-
 `kernarium_runtime_api.connect_guest_socket` (runtime API 66) returns one end
 of a Unix socket pair (a stream for TCP, datagrams for UDP) connected through
 such a socket, or a negated Darwin errno. The macOS launchers take
 `--guest-socket-forward=HOSTPORT,UID,ADDRESS,PORT`, repeatable: each
 connection to 127.0.0.1:HOSTPORT becomes a guest TCP connection of UID to
 ADDRESS (an IPv4 or IPv6 literal) and PORT, for tests of per-user rules.
-
-The application's port forwards (runtime API 63,
-`network/guest_sockets/port_forwards`) are kept for the process and served
-while a run uses tproxy mode. Each forward that is on holds a TCP listener and
-a UDP socket on its host port (the loopback address, or the wildcard when it
-is open to other devices), and one thread waits in a kqueue on them. An
-accepted connection, and each UDP peer through a datagram socket pair of its
-own (which ends after 90 seconds without traffic), becomes an inbound guest
-socket from that peer to the forward's port of the guest's address; the host
-and guest ports may differ. Darwin binds a port below 1024 on the loopback only
-for a privileged process, so a forward for this device alone on such a port
-holds the wildcard and resets the connections, and drops the datagrams, of
-peers off the loopback. The runtime turns the proxy's listeners off in that
-mode, so the forwards are the only way in. In host mode a guest service listens
-on the host itself, so the forwards are kept and not served. `network-guest-sockets` checks the host
-side, the forwards included.
+`network-guest-sockets` checks the host side.
 
 ### Host directories
 

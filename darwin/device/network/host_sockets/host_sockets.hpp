@@ -35,6 +35,11 @@ class HostResolver;
  * sending to its port 53 is answered by the host's resolver (mDNSResponder)
  * over a Unix socket pair, and a TCP connection to any other of its ports
  * is refused.
+ *
+ * A port forward (port_forwards.hpp) enters the sockets it takes for the
+ * guest's own network here and queues them for the kernel's proxy, which
+ * carries each into the guest as a flow from its peer (darwin_uml_hsock_
+ * inbound() in uml_darwin_network.h).
  */
 struct HostSocketPolicy final {
 	/* A guest listener bound to 0.0.0.0 or :: listens on the host's
@@ -52,6 +57,11 @@ public:
 
 	HostSockets(const HostSockets &) = delete;
 	HostSockets &operator=(const HostSockets &) = delete;
+
+	/* A started run's table, which the port forwards reach from their
+	 * own thread; none between runs. */
+	[[nodiscard]] static std::shared_ptr<HostSockets> active() noexcept;
+	static void publish(std::shared_ptr<HostSockets> sockets) noexcept;
 
 	/* Creates the kqueue and the notification pipe and starts the thread.
 	 * Call it with the guest timer blocked, as for any host thread. */
@@ -84,6 +94,21 @@ public:
 	int pending(int socket) noexcept;
 	int poll(int socket) noexcept;
 	int arm(int socket, unsigned int ready) noexcept;
+
+	/* The inbound sockets the kernel has not taken yet, at most. */
+	static constexpr std::size_t inbound_limit = 256;
+	/* Enters `descriptor`, a connection (DARWIN_UML_HSOCK_STREAM) or a
+	 * datagram socket of one peer (_DGRAM) that a port forward took from
+	 * `peer`, and queues it for the kernel to carry to the guest's `port`
+	 * (network byte order). Returns the socket's identifier, or a negated
+	 * errno (-ENOBUFS when the queue is full, -ENODEV when the table is
+	 * stopped) after closing the descriptor. */
+	int queue_inbound(uml::platform::UniqueDescriptor descriptor, int type,
+			  const darwin_uml_hsock_address &peer,
+			  std::uint16_t port) noexcept;
+	/* darwin_uml_hsock_inbound(). */
+	int take_inbound(struct darwin_uml_hsock_inbound *inbound,
+			 unsigned int capacity) noexcept;
 
 	[[nodiscard]] std::size_t open_sockets() const noexcept;
 
@@ -185,6 +210,10 @@ private:
 	std::vector<darwin_uml_hsock_event> pending_;
 	std::unordered_map<int, std::size_t> pending_index_;
 	bool notified_{};
+	/* Queued for the kernel, under events_mutex_. */
+	std::deque<struct darwin_uml_hsock_inbound> inbound_;
+	/* Between start() and stop(): inbound sockets enter. */
+	std::atomic<bool> accepting_{};
 	std::thread worker_;
 	bool started_{};
 };

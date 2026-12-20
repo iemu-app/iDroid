@@ -188,7 +188,26 @@ void copy_options(int from, int to) noexcept
 
 } // namespace
 
+namespace {
+
+std::mutex active_mutex;
+std::shared_ptr<HostSockets> active_sockets;
+
+} // namespace
+
 HostSockets::HostSockets(HostSocketPolicy policy) noexcept : policy_{policy} {}
+
+std::shared_ptr<HostSockets> HostSockets::active() noexcept
+{
+	const std::lock_guard lock{active_mutex};
+	return active_sockets;
+}
+
+void HostSockets::publish(std::shared_ptr<HostSockets> sockets) noexcept
+{
+	const std::lock_guard lock{active_mutex};
+	active_sockets = std::move(sockets);
+}
 
 HostSockets::~HostSockets() { stop(); }
 
@@ -229,11 +248,13 @@ int HostSockets::start()
 	notify_write_ = std::move(write_end);
 	worker_ = std::thread{[this] { run(); }};
 	started_ = true;
+	accepting_ = true;
 	return 0;
 }
 
 void HostSockets::stop() noexcept
 {
+	accepting_ = false;
 	if (started_) {
 		struct kevent stop{};
 		EV_SET(&stop, stop_event, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
@@ -254,6 +275,7 @@ void HostSockets::stop() noexcept
 		const std::lock_guard lock{events_mutex_};
 		pending_.clear();
 		pending_index_.clear();
+		inbound_.clear();
 		notified_ = false;
 	}
 	queue_.reset();
@@ -352,6 +374,68 @@ int HostSockets::events(darwin_uml_hsock_event *events,
 		}
 		notified_ = false;
 	}
+	return static_cast<int>(count);
+}
+
+int HostSockets::queue_inbound(uml::platform::UniqueDescriptor descriptor,
+				int type, const darwin_uml_hsock_address &peer,
+				std::uint16_t port) noexcept
+{
+	const int kind = darwin_type(type);
+	const int domain = darwin_family(peer.family);
+	if (kind < 0 || domain < 0 || descriptor.get() < 0)
+		return -linux_errno::einval;
+	if (!accepting_.load(std::memory_order_acquire))
+		return -linux_errno::enodev;
+	{
+		const std::lock_guard lock{events_mutex_};
+		if (inbound_.size() >= inbound_limit)
+			return -linux_errno::enobufs;
+	}
+	if (!configure(descriptor.get()))
+		return failure();
+	std::shared_ptr<Entry> entry;
+	try {
+		entry = std::make_shared<Entry>();
+	} catch (...) {
+		return -linux_errno::enomem;
+	}
+	entry->descriptor = std::move(descriptor);
+	entry->family = domain;
+	entry->type = kind;
+	entry->wildcard = false;
+	/* Its traffic is the forward's peer's, never the resolver's. */
+	entry->used = true;
+	const int socket = insert(std::move(entry));
+	if (socket < 0)
+		return socket;
+	{
+		const std::lock_guard lock{events_mutex_};
+		try {
+			inbound_.push_back({.socket = socket,
+					    .type = static_cast<std::uint32_t>(type),
+					    .peer = peer,
+					    .port = port});
+		} catch (...) {
+			(void)close(socket);
+			return -linux_errno::enomem;
+		}
+	}
+	post(DARWIN_UML_HSOCK_INBOUND_QUEUE, DARWIN_UML_HSOCK_READABLE);
+	return socket;
+}
+
+int HostSockets::take_inbound(struct darwin_uml_hsock_inbound *inbound,
+			      unsigned int capacity) noexcept
+{
+	if (inbound == nullptr && capacity != 0)
+		return -linux_errno::efault;
+	const std::lock_guard lock{events_mutex_};
+	const std::size_t count =
+		std::min<std::size_t>(capacity, inbound_.size());
+	std::copy_n(inbound_.begin(), count, inbound);
+	inbound_.erase(inbound_.begin(),
+		       inbound_.begin() + static_cast<std::ptrdiff_t>(count));
 	return static_cast<int>(count);
 }
 

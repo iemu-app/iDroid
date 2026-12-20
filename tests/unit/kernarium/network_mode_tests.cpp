@@ -53,15 +53,6 @@ void theArgumentsCarryTheWord()
         kernarium_net::kNetModeProperty);
 }
 
-void onlyTheVirtualNetworkTurnsTheProxyListenersOff()
-{
-    using kernarium::network::kernelArguments;
-    const auto tproxy = kernelArguments(KERNARIUM_RUNTIME_NETWORK_TPROXY);
-    require(tproxy.size() == 1U && tproxy.front() == "darwin_net.proxy_listeners=0");
-    require(kernelArguments(KERNARIUM_RUNTIME_NETWORK_HOST).empty());
-    require(kernelArguments(KERNARIUM_RUNTIME_NETWORK_NONE).empty());
-}
-
 void aBootThatNamesNoKnownModeIsHost()
 {
     using kernarium_net::ResolveNetMode;
@@ -81,8 +72,6 @@ int main()
         {"every-runtime-mode-is-a-guest-mode", everyRuntimeModeIsAGuestMode},
         {"an-unknown-mode-has-no-word", anUnknownModeHasNoWord},
         {"the-arguments-carry-the-word", theArgumentsCarryTheWord},
-        {"only-the-virtual-network-turns-the-proxy-listeners-off",
-         onlyTheVirtualNetworkTurnsTheProxyListenersOff},
         {"a-boot-that-names-no-known-mode-is-host",
          aBootThatNamesNoKnownModeIsHost},
     };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "port_forwards.hpp"
 
-#include "guest_sockets.hpp"
+#include "host_sockets.hpp"
 #include "platform/descriptor.hpp"
 #include "platform/guest_timer_mask.hpp"
 
@@ -15,8 +15,8 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -48,14 +48,15 @@ constexpr std::uintptr_t sweep_timer = 2;
 	return protocol == GuestPortForwards::tcp ? "TCP" : "UDP";
 }
 
-[[nodiscard]] bool valid(const GuestPortForward &forward) noexcept
+[[nodiscard]] bool valid(const GuestPortForward &forward,
+			 std::uint16_t reserved) noexcept
 {
 	return forward.id != 0 && forward.host_port != 0 &&
 		forward.guest_port != 0 && forward.protocols != 0 &&
 		(forward.protocols &
 		 ~(GuestPortForwards::tcp | GuestPortForwards::udp)) == 0 &&
 		forward.enabled <= 1 && forward.external <= 1 &&
-		(forward.host_port != GuestPortForwards::reserved_port ||
+		(reserved == 0 || forward.host_port != reserved ||
 		 (forward.protocols & GuestPortForwards::tcp) == 0);
 }
 
@@ -86,7 +87,7 @@ constexpr std::uintptr_t sweep_timer = 2;
 	if (::bind(probe.get(), reinterpret_cast<const sockaddr *>(&local),
 		   sizeof(local)) == 0)
 		return 0;
-	/* Darwin refuses an ordinary process a port below 1024 on one address
+	/* macOS refuses an ordinary process a port below 1024 on one address
 	 * before it looks for a holder, which only a privileged process can be
 	 * there: the probe finds none. */
 	return errno == EACCES && address.s_addr != htonl(INADDR_ANY) ? 0 : errno;
@@ -135,14 +136,58 @@ constexpr std::uintptr_t sweep_timer = 2;
 	return (ntohl(peer.sin_addr.s_addr) >> 24) == IN_LOOPBACKNET;
 }
 
-/* Darwin binds a port below 1024 on a single address only for a privileged
- * process, and on the wildcard for any. */
+/* macOS binds a port below 1024 on a single address only for a privileged
+ * process, and on the wildcard for any; iOS binds it for any. */
 [[nodiscard]] bool privileged(std::uint16_t port) noexcept
 {
 	return port < IPPORT_RESERVED;
 }
 
+[[nodiscard]] std::optional<std::uint16_t> parse_port(std::string_view text) noexcept
+{
+	unsigned value = 0;
+	const auto *end = text.data() + text.size();
+	const auto [stop, error] = std::from_chars(text.data(), end, value);
+	if (error != std::errc{} || stop != end || value == 0 || value > 65535)
+		return std::nullopt;
+	return static_cast<std::uint16_t>(value);
+}
+
 } // namespace
+
+std::optional<GuestPortForward> parse_port_forward(std::string_view text,
+						   std::uint64_t id,
+						   std::string &error)
+{
+	const auto first = text.find(':');
+	const auto second = first == std::string_view::npos ?
+		std::string_view::npos : text.find(':', first + 1);
+	if (second == std::string_view::npos) {
+		error = "--port-forward takes PROTOCOLS:HOSTPORT:GUESTPORT";
+		return std::nullopt;
+	}
+	const auto protocols = text.substr(0, first);
+	GuestPortForward forward{.id = id, .enabled = 1};
+	if (protocols == "tcp")
+		forward.protocols = GuestPortForwards::tcp;
+	else if (protocols == "udp")
+		forward.protocols = GuestPortForwards::udp;
+	else if (protocols == "tcp+udp")
+		forward.protocols = GuestPortForwards::tcp | GuestPortForwards::udp;
+	if (forward.protocols == 0) {
+		error = "--port-forward protocols are tcp, udp or tcp+udp";
+		return std::nullopt;
+	}
+	const auto host = parse_port(text.substr(first + 1, second - first - 1));
+	const auto guest = parse_port(text.substr(second + 1));
+	if (!host || !guest) {
+		error = "--port-forward ports are 1 to 65535";
+		return std::nullopt;
+	}
+	forward.host_port = *host;
+	forward.guest_port = *guest;
+	return forward;
+}
 
 struct GuestPortForwards::Impl final {
 	enum class Kind : std::uint8_t { stream, datagram, peer };
@@ -234,7 +279,7 @@ struct GuestPortForwards::Impl final {
 	{
 		if ((before == nullptr && after == nullptr) ||
 		    (before != nullptr && before->id == 0) ||
-		    (after != nullptr && !valid(*after)) ||
+		    (after != nullptr && !valid(*after, options.reserved_port)) ||
 		    (before != nullptr && after != nullptr &&
 		     before->id != after->id))
 			return -EINVAL;
@@ -256,9 +301,9 @@ struct GuestPortForwards::Impl final {
 			if ((other.protocols & after->protocols) != 0 &&
 			    other.host_port == after->host_port)
 				return -EADDRINUSE;
-			/* A peer of two UDP forwards to one guest port would have
-			 * two inbound sockets of one address and port: the guest's
-			 * answer could not tell which forward it answers. */
+			/* A peer of two UDP forwards to one guest port would be
+			 * two flows of one address and port: the guest's answer
+			 * could not tell which forward it answers. */
 			if ((other.protocols & after->protocols & udp) != 0 &&
 			    other.guest_port == after->guest_port)
 				return -EADDRINUSE;
@@ -440,57 +485,34 @@ struct GuestPortForwards::Impl final {
 			  healthy(record.datagram.get(), record, false)));
 	}
 
-	/* Hands `descriptor`, the connection or datagrams of `from`, to the
-	 * run's guest sockets, which carry it into the guest through hostnet0
-	 * to the forward's guest port, from `from`'s address; the connect waits
-	 * on a thread of its own. */
-	void open_guest_locked(UniqueDescriptor descriptor, bool stream,
-			       const GuestPortForward &forward,
-			       const sockaddr_in &from) noexcept
+	/* Hands `descriptor`, the connection or datagram socket of `from`, to
+	 * the run's host sockets, whose kernel carries it into the guest
+	 * through hostnet0 to the forward's guest port, from `from`'s address.
+	 * False, with the descriptor closed, when there is no run to take it. */
+	bool hand_in_locked(UniqueDescriptor descriptor, bool stream,
+			    const GuestPortForward &forward,
+			    const sockaddr_in &from) noexcept
 	{
-		auto sockets = GuestSockets::active();
+		const auto sockets = HostSockets::active();
 		if (sockets == nullptr)
-			return;
-		if (pending->load(std::memory_order_relaxed) >= options.pending_connects) {
-			std::fprintf(stderr,
-				"Port forward of %s port %u: too many connects under way\n",
-				protocol_name(stream ? tcp : udp),
-				static_cast<unsigned>(forward.host_port));
-			return;
-		}
-		darwin_uml_hsock_address source{};
-		source.family = DARWIN_UML_HSOCK_INET;
-		source.port = from.sin_port;
-		std::memcpy(source.address, &from.sin_addr, sizeof(from.sin_addr));
-		pending->fetch_add(1, std::memory_order_relaxed);
-		try {
-			const uml::platform::ScopedGuestTimerBlock block{
-				"port forward connect"};
-			std::thread{[sockets = std::move(sockets), source,
-				     descriptor = std::move(descriptor), stream,
-				     timeout = options.connect_timeout,
-				     wake = options.wake, counter = pending,
-				     host_port = forward.host_port,
-				     guest_port = forward.guest_port]() mutable {
-				if (wake != nullptr)
-					wake();
-				const int result = sockets->inbound(std::move(descriptor),
-					stream ? DARWIN_UML_HSOCK_STREAM :
-						 DARWIN_UML_HSOCK_DGRAM,
-					source, guest_port, timeout);
-				if (result != 0)
-					std::fprintf(stderr,
-						"Port forward of %s port %u to %u: "
-						"guest error %d\n",
-						protocol_name(stream ? tcp : udp),
-						static_cast<unsigned>(host_port),
-						static_cast<unsigned>(guest_port),
-						-result);
-				counter->fetch_sub(1, std::memory_order_relaxed);
-			}}.detach();
-		} catch (...) {
-			pending->fetch_sub(1, std::memory_order_relaxed);
-		}
+			return false;
+		if (options.wake != nullptr)
+			options.wake();
+		darwin_uml_hsock_address peer{};
+		peer.family = DARWIN_UML_HSOCK_INET;
+		peer.port = from.sin_port;
+		std::memcpy(peer.address, &from.sin_addr, sizeof(from.sin_addr));
+		const int socket = sockets->queue_inbound(std::move(descriptor),
+			stream ? DARWIN_UML_HSOCK_STREAM : DARWIN_UML_HSOCK_DGRAM,
+			peer, htons(forward.guest_port));
+		if (socket >= 0)
+			return true;
+		std::fprintf(stderr,
+			"Port forward of %s port %u to %u: not handed in (%d)\n",
+			protocol_name(stream ? tcp : udp),
+			static_cast<unsigned>(forward.host_port),
+			static_cast<unsigned>(forward.guest_port), -socket);
+		return false;
 	}
 
 	void accept_locked(Record &record) noexcept
@@ -514,8 +536,8 @@ struct GuestPortForwards::Impl final {
 						   SO_LINGER, &reset, sizeof(reset));
 				continue;
 			}
-			open_guest_locked(std::move(connection), true,
-					  record.state.forward, from);
+			(void)hand_in_locked(std::move(connection), true,
+					     record.state.forward, from);
 		}
 	}
 
@@ -559,8 +581,8 @@ struct GuestPortForwards::Impl final {
 		sweeping = false;
 	}
 
-	/* A peer's own datagram socket pair, whose other end becomes a guest
-	 * socket; the peer quiet the longest makes room. */
+	/* A peer's own datagram socket pair, whose other end the run's host
+	 * sockets take; the peer quiet the longest makes room. */
 	[[nodiscard]] Peer *add_peer_locked(Record &record,
 					    const sockaddr_in &from) noexcept
 	{
@@ -600,8 +622,11 @@ struct GuestPortForwards::Impl final {
 			return nullptr;
 		}
 		arm_sweep_locked();
-		open_guest_locked(std::move(guest), false, record.state.forward,
-				  from);
+		if (!hand_in_locked(std::move(guest), false, record.state.forward,
+				    from)) {
+			drop_peer_locked(record, token);
+			return nullptr;
+		}
 		return &record.peers.back();
 	}
 
@@ -627,15 +652,19 @@ struct GuestPortForwards::Impl final {
 			Peer *peer = found == record.peers.end() ?
 				add_peer_locked(record, from) :
 				&*found;
-			if (peer == nullptr)
-				continue;
-			peer->last = Clock::now();
 			/* A full pair drops the datagram, as a full link would; any
-			 * other error is a guest socket that has gone. */
-			if (::send(peer->local.get(), buffer.data(),
-				   static_cast<std::size_t>(got), 0) < 0 &&
-			    errno != EAGAIN && errno != ENOBUFS && errno != EINTR)
+			 * other error is a flow the guest's side has closed, which a
+			 * new pair replaces once. */
+			for (int attempt = 0; peer != nullptr && attempt < 2; ++attempt) {
+				peer->last = Clock::now();
+				if (::send(peer->local.get(), buffer.data(),
+					   static_cast<std::size_t>(got), 0) >= 0 ||
+				    errno == EAGAIN || errno == ENOBUFS || errno == EINTR)
+					break;
 				drop_peer_locked(record, peer->token);
+				peer = attempt == 0 ? add_peer_locked(record, from) :
+						      nullptr;
+			}
 		}
 	}
 
@@ -719,8 +748,6 @@ struct GuestPortForwards::Impl final {
 	std::uint64_t next_token{1};
 	bool sweeping{};
 	UniqueDescriptor queue;
-	std::shared_ptr<std::atomic<std::size_t>> pending{
-		std::make_shared<std::atomic<std::size_t>>(0)};
 	std::vector<std::uint8_t> buffer = std::vector<std::uint8_t>(datagram_size);
 	std::thread worker;
 };

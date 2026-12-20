@@ -305,6 +305,9 @@ class BootAndroidTests(unittest.TestCase):
             Path("/e"),
         )
         self.assertIn("--network-mode=tproxy", proxied)
+        # Nothing reaches a tproxy guest's adbd but a forward of its port.
+        self.assertIn("--port-forward=tcp:5555:5555", proxied)
+        self.assertFalse(any(argument.startswith("--port-forward") for argument in command))
         with self.assertRaises(SystemExit):
             boot_android.parse_arguments(["--network-mode", "null"])
 

@@ -55,7 +55,7 @@
 #include "audio_codec/protocol.hpp"
 #include "audio_codec/service.hpp"
 #include "network/guest_sockets/guest_socket_open.hpp"
-#include "network/guest_sockets/port_forwards.hpp"
+#include "network/host_sockets/port_forwards.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
 #include "audio/protocol.hpp"
@@ -1020,12 +1020,23 @@ private:
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
 /* A connection to a forward wakes a guest that is paused, as a guest socket
- * the application opens does. */
+ * the application opens does. The wake can wait on the guest's console, so it
+ * leaves the forwards' thread, and one wake in flight covers the connections
+ * that come meanwhile. */
+std::atomic_bool portForwardWakeInFlight;
+
 void wakeForPortForward() noexcept
 {
-    std::lock_guard lock(emulatorLifecycleMutex);
-    if (activeEmulator != nullptr)
-        uml_emulator_wake(activeEmulator);
+    if (portForwardWakeInFlight.exchange(true))
+        return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        {
+            std::lock_guard lock(emulatorLifecycleMutex);
+            if (activeEmulator != nullptr)
+                uml_emulator_wake(activeEmulator);
+        }
+        portForwardWakeInFlight.store(false);
+    });
 }
 
 /* The application's port forwards, kept for the process: a run's end and the
@@ -1038,6 +1049,30 @@ uml::network::GuestPortForwards& portForwards()
     return *forwards;
 }
 
+/* A launch with ADB over TCP (adbTcpPort, nonzero) has a test driver reach
+ * adbd's TCP port at the same port of this device's loopback. With the
+ * guest's own network that is a forward of its own, which the application's
+ * list never shows. */
+uml::network::GuestPortForwards& adbPortForward()
+{
+    static auto* const forwards = [] {
+        auto* engine = new uml::network::GuestPortForwards(
+            uml::network::GuestPortForwards::Options {
+                .reserved_port = 0, .wake = wakeForPortForward});
+        const auto port = static_cast<std::uint16_t>(adbTcpPort());
+        const uml::network::GuestPortForward adb {
+            .id = 1,
+            .host_port = port,
+            .guest_port = port,
+            .protocols = uml::network::GuestPortForwards::tcp,
+            .enabled = 1,
+        };
+        (void)engine->change(nullptr, &adb, nullptr);
+        return engine;
+    }();
+    return *forwards;
+}
+
 /* A run whose guest has its own network (KERNARIUM_RUNTIME_NETWORK_TPROXY)
  * serves the forwards from its start to its end, across Android's restarts.
  * With the host's network a guest service listens on this device itself, and
@@ -1047,14 +1082,20 @@ public:
     explicit PortForwardsServed(std::uint32_t networkMode)
         : serving_ {networkMode == KERNARIUM_RUNTIME_NETWORK_TPROXY}
     {
-        if (serving_)
-            portForwards().serve(true);
+        if (!serving_)
+            return;
+        portForwards().serve(true);
+        if (adbTcpPort() != 0)
+            adbPortForward().serve(true);
     }
 
     ~PortForwardsServed()
     {
-        if (serving_)
-            portForwards().serve(false);
+        if (!serving_)
+            return;
+        if (adbTcpPort() != 0)
+            adbPortForward().serve(false);
+        portForwards().serve(false);
     }
 
     PortForwardsServed(const PortForwardsServed&) = delete;
@@ -2386,13 +2427,6 @@ private:
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         arguments.emplace_back(
             kernarium::network::optionArgument(request_.networkMode));
-        /* A test driver's adb reaches adbd's TCP port through the proxy's
-         * listener on loopback, so such a launch keeps the listeners. */
-        if (!listenersStayOnLoopback) {
-            for (auto& argument :
-                 kernarium::network::kernelArguments(request_.networkMode))
-                arguments.emplace_back(std::move(argument));
-        }
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* Android tags heap pointers, so the guest must run with the top byte
