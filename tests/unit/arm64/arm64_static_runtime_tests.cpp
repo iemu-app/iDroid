@@ -11,6 +11,8 @@
 #include "scratch_backing.hpp"
 #include "require.hpp"
 #include "runtime_test_route.hpp"
+#include "cpu/arm64/jit/jit_cache_geometry.hpp"
+#include "jit_test_support.hpp"
 
 #include <algorithm>
 #include <array>
@@ -798,8 +800,11 @@ int answer_quick_system_call(darwin_uml_quick_system_call *call)
 /* From bridge ABI 37 the kernel may answer a system call at the SVC: the run
  * goes on with the answer's result and stores, and ends for a call the kernel
  * declines, for an answer whose store would fault, and for any call of a
- * stepping run, which the kernel is not asked about. */
-static void uml_static_quick_system_calls()
+ * stepping run, which the kernel is not asked about. Both engines' entries
+ * run it: the answer is asked for inside their shared block loop. */
+using GuestEntry = decltype(&darwin_uml_static_enter_guest);
+
+static void uml_static_quick_system_calls(GuestEntry entry)
 {
 	constexpr unsigned long generation = 139;
 	constexpr std::uint64_t base = 0x2'8000;
@@ -835,7 +840,7 @@ static void uml_static_quick_system_calls()
 	registers.pc = base;
 	registers.x[1] = data + 8;
 	quick_calls_asked = 0;
-	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+	require(entry(&registers, &fp, sizeof(fp),
 		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
 	require(registers.pc == base + 36);
 	require(registers.x[8] == 93);
@@ -851,7 +856,7 @@ static void uml_static_quick_system_calls()
 	registers.pc = base;
 	registers.x[1] = unmapped;
 	quick_calls_asked = 0;
-	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+	require(entry(&registers, &fp, sizeof(fp),
 		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
 	require(registers.pc == base + 24);
 	require(registers.x[8] == 113);
@@ -866,7 +871,7 @@ static void uml_static_quick_system_calls()
 	registers.x[0] = 7;
 	registers.pstate = pstate_ss;
 	quick_calls_asked = 0;
-	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+	require(entry(&registers, &fp, sizeof(fp),
 		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
 	require(registers.pc == base + 8);
 	require(registers.x[0] == 7);
@@ -877,7 +882,7 @@ static void uml_static_quick_system_calls()
 	registers = {};
 	registers.pc = base;
 	quick_calls_asked = 0;
-	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+	require(entry(&registers, &fp, sizeof(fp),
 		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
 	require(registers.pc == base + 8);
 	require(registers.x[8] == 172);
@@ -886,7 +891,7 @@ static void uml_static_quick_system_calls()
 }
 
 /* An AArch32 task's answer sets R0 to the result's low 32 bits. */
-static void uml_static_aarch32_quick_system_calls()
+static void uml_static_aarch32_quick_system_calls(GuestEntry entry)
 {
 	constexpr unsigned long generation = 141;
 	constexpr std::uint64_t base = 0x2'c000;
@@ -910,7 +915,7 @@ static void uml_static_aarch32_quick_system_calls()
 	registers.pc = base;
 	registers.pstate = pstate_aarch32_user;
 	quick_calls_asked = 0;
-	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+	require(entry(&registers, &fp, sizeof(fp),
 		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
 	require(registers.pc == base + 20);
 	require(registers.x[7] == 1);
@@ -1503,8 +1508,8 @@ int main()
 	uml_static_permission_fault();
 	uml_static_illegal_instruction();
 	uml_static_aarch32_entry_runs();
-	uml_static_quick_system_calls();
-	uml_static_aarch32_quick_system_calls();
+	uml_static_quick_system_calls(darwin_uml_static_enter_guest);
+	uml_static_aarch32_quick_system_calls(darwin_uml_static_enter_guest);
 	uml_static_mapping_change_ranges();
 	uml_static_partial_uaccess_copy_preserves_sibling_writes();
 	uml_static_code_page_stamps_follow_physical_aliases();
@@ -1516,5 +1521,14 @@ int main()
 	uml_static_batch_targets_explicit_generation();
 	uml_static_walker_binding_is_per_thread();
 	uml_static_exception_return_ends_the_exclusive_record();
+	/* Last, because the JIT cache budget it sets stays for the process. */
+	if (uml::emulator::tests::jit_available()) {
+		const auto budget = uml::cpu::arm64::minimum_jit_cache_budget(1);
+		require(budget != 0 &&
+			uml::cpu::arm64::set_jit_cache_budget(budget, 1));
+		uml_static_quick_system_calls(darwin_uml_jit_enter_guest);
+		uml_static_aarch32_quick_system_calls(darwin_uml_jit_enter_guest);
+		std::puts("quick system calls: JIT passed");
+	}
 	return 0;
 }
