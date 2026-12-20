@@ -220,7 +220,7 @@ struct AppEntry {
         "settings-stats": "stats",
         "settings-side-keys": "sideKeys",
         "settings-feedback": "diagnostics",
-        "settings-port-forwarding": "developer",
+        "settings-port-forwarding": "network",
         "settings-adb": "developer", "settings-adb-no-address": "developer", "settings-adb-off": "developer",
         "settings-accessibility": "accessibility",
         "settings-performance": "stats", "settings-performance-menu": "stats", "settings-performance-off": "stats",
@@ -772,6 +772,8 @@ struct AppEntry {
         if defaults.bool(forKey: "portForwardExpire") { scripted.outcomeOverride = .expired }
         model.guest?.portForwards = forwards
         model.guest?.portForwardingOn = allOn
+        // Port forwarding is the virtual network's.
+        model.guest?.network = .transparentProxy
         model.scriptedPortForwarding = scripted
         model.refreshPortForwarding()
     }

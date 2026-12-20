@@ -3919,6 +3919,41 @@
         }
       }
     },
+    "Android can’t listen on a port that this device already uses." : {
+      "comment" : "A bullet under the Host network choice: a port another app of this device holds.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android no puede escuchar en un puerto que este dispositivo ya usa."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスですでに使われているポートでは、Androidは待ち受けできません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android无法监听iOS端已被占用的端口"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android無法監聽iOS端已被占用的連接埠"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لـ Android الاستماع على منفذ يستخدمه هذا الجهاز بالفعل."
+          }
+        }
+      }
+    },
     "Android didn’t accept %@’s key. Restart Android and try again." : {
       "localizations" : {
         "es" : {
@@ -4088,6 +4123,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android應用程式"
+          }
+        }
+      }
+    },
+    "Android can’t reach the internet or your local network." : {
+      "comment" : "The bullet under the No network choice.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android no puede acceder a internet ni a tu red local."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidはインターネットにもローカルネットワークにも接続できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android无法连接互联网或你的本地网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android無法連上網際網路或你的區域網路"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لـ Android الوصول إلى الإنترنت أو شبكتك المحلية."
           }
         }
       }
@@ -4740,6 +4810,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Android在小視窗中繼續執行。關閉即可暫停。"
+          }
+        }
+      }
+    },
+    "Android listening on 0.0.0.0 is this device listening on 0.0.0.0: other devices can connect directly." : {
+      "comment" : "A bullet under the Host network choice. 0.0.0.0 is the address that means every interface; keep it as is.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si Android escucha en 0.0.0.0, este dispositivo escucha en 0.0.0.0: otros dispositivos pueden conectarse directamente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Androidが0.0.0.0で待ち受けると、このデバイスが0.0.0.0で待ち受けることになり、ほかのデバイスから直接接続できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android监听0.0.0.0等于iOS监听0.0.0.0，外部可直接连接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android監聽0.0.0.0等於iOS監聽0.0.0.0，外面可直接連線"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استماع Android على 0.0.0.0 هو استماع هذا الجهاز على 0.0.0.0، فيمكن للأجهزة الأخرى الاتصال به مباشرةً."
           }
         }
       }
@@ -11958,6 +12063,41 @@
         }
       }
     },
+    "Host network" : {
+      "comment" : "A network choice: Android uses this device's own network stack, the default and the fastest.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Red del dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホストネットワーク"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主机网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主機網路"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شبكة الجهاز"
+          }
+        }
+      }
+    },
     "Hotter, and the battery drains faster" : {
       "comment" : "The line under the choice Full frame rate in the When hot menu: what it costs.",
       "localizations" : {
@@ -15651,40 +15791,6 @@
         }
       }
     },
-    "No network: Android can’t reach the internet or your local network." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sin red: Android no puede acceder a internet ni a tu red local."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ネットワークなし：Androidはインターネットにもローカルネットワークにも接続できません。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无网络：Android无法连接互联网或你的本地网络。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無網路：Android無法連上網際網路或你的區域網路。"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "بدون شبكة: لا يمكن لـ Android الوصول إلى الإنترنت أو شبكتك المحلية."
-          }
-        }
-      }
-    },
     "no reading yet" : {
       "comment" : "What VoiceOver says for a figure that has no value yet.",
       "localizations" : {
@@ -17187,6 +17293,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "يفتح صفحة ⁨%@⁩ في الاختصارات."
+          }
+        }
+      }
+    },
+    "Other devices connect only through port forwarding." : {
+      "comment" : "A bullet under the Virtual network choice; Port forwarding is the entry beneath the choice.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otros dispositivos solo se conectan mediante el reenvío de puertos."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのデバイスからはポート転送を通してのみ接続できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要使用端口转发才能让外部连接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要使用連接埠轉送才能讓外面連線"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتصل الأجهزة الأخرى إلا عبر إعادة توجيه المنافذ."
           }
         }
       }
@@ -21880,75 +22021,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "الشاشة المقسّمة على اليمين"
-          }
-        }
-      }
-    },
-    "Standard" : {
-      "comment" : "A network choice: Android uses this device's own connection, the default and the fastest.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Estándar"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "標準"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "标准"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "標準"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "قياسي"
-          }
-        }
-      }
-    },
-    "Standard: Android uses this device’s connection directly. The fastest choice." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Estándar: Android usa directamente la conexión de este dispositivo. Es la opción más rápida."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "標準：Androidはこのデバイスの接続をそのまま使用します。最も高速です。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "标准：Android直接使用此设备的网络连接。速度最快。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "標準：Android直接使用此裝置的網路連線。速度最快。"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "قياسي: يستخدم Android اتصال هذا الجهاز مباشرةً. وهو الخيار الأسرع."
           }
         }
       }
@@ -29246,6 +29318,76 @@
         }
       }
     },
+    "Uses Linux’s own network stack." : {
+      "comment" : "A bullet under the Virtual network choice.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa la pila de red de Linux."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linuxのネットワークスタックを使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Linux的网络堆栈"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Linux的網路堆疊"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم حزمة شبكة Linux."
+          }
+        }
+      }
+    },
+    "Uses this device’s own network stack directly." : {
+      "comment" : "A bullet under the Host network choice.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa directamente la pila de red de este dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスのネットワークスタックを直接使用します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接使用iOS主机的网络堆栈"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接使用iOS主機的網路堆疊"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم حزمة الشبكة الخاصة بهذا الجهاز مباشرةً."
+          }
+        }
+      }
+    },
     "Utilities" : {
       "comment" : "A folder of the App Library on the native Home, as iOS names it.",
       "localizations" : {
@@ -29277,75 +29419,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "الأدوات"
-          }
-        }
-      }
-    },
-    "VPN compatible" : {
-      "comment" : "A network choice: Android runs a network of its own, so VPN and firewall apps work in Android, a little slower.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Compatible con VPN"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN対応"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "兼容VPN"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "支援VPN"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "متوافق مع VPN"
-          }
-        }
-      }
-    },
-    "VPN compatible: Android runs a network of its own, so VPN and firewall apps work in Android. A little slower." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Compatible con VPN: Android ejecuta su propia red, por lo que las apps de VPN y de cortafuegos funcionan en Android. Es algo más lento."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN対応：Androidが独自のネットワークを使用するため、Android内でVPNやファイアウォールのアプリが動作します。少し遅くなります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "兼容VPN：Android使用自己的网络，因此VPN和防火墙应用可以在Android中运行。速度稍慢。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "支援VPN：Android使用自己的網路，因此VPN和防火牆應用程式可以在Android中運作。速度稍慢。"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "متوافق مع VPN: يشغّل Android شبكة خاصة به، لذا تعمل تطبيقات VPN وجدار الحماية في Android. أبطأ قليلًا."
           }
         }
       }
@@ -29416,6 +29489,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最多%lld個字元，不能包含換行或定位字元。"
+          }
+        }
+      }
+    },
+    "VPN apps don’t work in Android." : {
+      "comment" : "A bullet under the Host network choice.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las apps de VPN no funcionan en Android."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android内でVPNアプリは動作しません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android无法使用VPN软件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android無法使用VPN軟體"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تعمل تطبيقات VPN في Android."
+          }
+        }
+      }
+    },
+    "VPN apps work in Android." : {
+      "comment" : "A bullet under the Virtual network choice.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las apps de VPN funcionan en Android."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android内でVPNアプリが動作します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android可以使用VPN类软件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Android可以使用VPN類軟體"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعمل تطبيقات VPN في Android."
           }
         }
       }
@@ -29519,6 +29662,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "虛擬機器資料"
+          }
+        }
+      }
+    },
+    "Virtual network" : {
+      "comment" : "A network choice: Android runs Linux's own network stack, so VPN apps work in Android; other devices reach it through port forwarding.",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Red virtual"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想ネットワーク"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虚拟网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "虛擬網路"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شبكة افتراضية"
           }
         }
       }

@@ -1702,8 +1702,10 @@ struct LivePortForwardingTests {
     // MARK: Where the entry is offered
 
     @Test func theRealRuntimeCarriesPortForwardingAndSettingsOffersTheEntry() throws {
+        var guest = Guest.fresh(on: host)
+        guest.network = .transparentProxy
         let model = AppModel(
-            guest: Guest.fresh(on: host), host: host, system: system, capabilities: .device, createRequirementBytes: 1)
+            guest: guest, host: host, system: system, capabilities: .device, createRequirementBytes: 1)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let systemDirectory = try #require(Bundle.main.resourceURL).appendingPathComponent(SystemFolder.name)
         let release = try SystemFolder.release(in: systemDirectory)
@@ -1715,7 +1717,7 @@ struct LivePortForwardingTests {
         model.phase = .running(.normal)
         #expect(runtime.portForwarding is LivePortForwarding)
         #expect(model.offersPortForwarding)
-        model.phase = .home
+        model.guest?.network = .host
         #expect(!model.offersPortForwarding)
     }
 }

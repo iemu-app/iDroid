@@ -38,6 +38,7 @@ struct PortForwardingModelTests {
     ) -> (AppModel, StubDriver, ScriptedPortForwarding) {
         let stored = forwards ?? [web, ssh, game]
         var guest = Guest.fresh(on: host)
+        guest.network = .transparentProxy
         guest.portForwards = stored
         guest.portForwardingOn = allOn
         let model = AppModel(guest: guest, host: host, system: system, capabilities: .device, createRequirementBytes: 1)
@@ -67,7 +68,7 @@ struct PortForwardingModelTests {
 
     // MARK: Where the entry is offered
 
-    @Test func settingsOffersTheEntryInANormalRunWhoseRuntimeCarriesIt() {
+    @Test func theNetworkSectionOffersTheEntryWithTheVirtualNetwork() {
         let (model, driver, source) = running()
         #expect(model.offersPortForwarding)
         // The runtime's own route: the driver carries it, with nothing played in its place.
@@ -75,8 +76,35 @@ struct PortForwardingModelTests {
         #expect(!model.offersPortForwarding, "a driver without port forwarding offers none")
         driver.portForwarding = source
         #expect(model.offersPortForwarding)
+        model.setNetworkMode(.host)
+        #expect(!model.offersPortForwarding, "with the host's network a guest service listens on this device itself")
+        model.setNetworkMode(.none)
+        #expect(!model.offersPortForwarding, "with no network there is nothing to reach")
+        model.setNetworkMode(.transparentProxy)
+        model.phase = .booting(.normal)
+        #expect(!model.offersPortForwarding, "a start in progress is not interrupted")
         model.phase = .home
-        #expect(!model.offersPortForwarding)
+        #expect(model.offersPortForwarding, "on Home the forwards are the record the next run is handed")
+    }
+
+    @Test func onHomeAChangeIsTheRecordsAloneAndTheNextRunIsHandedIt() async throws {
+        let (model, driver, source) = running([ssh], phase: .home)
+        var added = PortForwardDraft()
+        added.androidPortText = "8080"
+        #expect(await model.addPortForward(added) == .applied)
+        let forward = try #require(model.portForwards.last)
+        #expect(model.portForwards.count == 2 && forward.on && forward.androidPort == 8080)
+        #expect(driver.savedGuest?.portForwards.count == 2, "the record is written")
+        await model.setPortForward(ssh.id, on: false)
+        #expect(model.portForward(ssh.id)?.on == false)
+        await model.setPortForwardingAll(on: false)
+        #expect(model.portForwardingAllOn == false)
+        #expect(await model.deletePortForward(forward.id))
+        #expect(model.portForwards.map(\.id) == [ssh.id])
+        #expect(source.requests.isEmpty, "no run is asked")
+        model.handPortForwardsToRuntime()
+        let handed = try #require(source.handed.last)
+        #expect(handed.forwards == model.portForwards && handed.on == false, "the next run is handed the record")
     }
 
     // MARK: Saving only what was applied

@@ -4,7 +4,8 @@ import AndariumCore
 import SwiftUI
 import UIKit
 
-/// Settings > Developer > Port forwarding: the entry's row, with how many
+/// Network > Port forwarding (on Home and in Settings, with the virtual
+/// network): the entry's row, with how many
 /// forwards are on and, under it, who can reach them.
 struct PortForwardingRow: View {
     @Environment(AppModel.self) private var model
@@ -41,6 +42,9 @@ struct PortForwardingRow: View {
                     .foregroundStyle(Color(.tertiaryLabel))
                     .accessibilityHidden(true)
             }
+            // On Home the plain button takes taps only where it draws: the
+            // whole row is the button, as a Settings row is.
+            .contentShape(Rectangle())
         }
         .accessibilityIdentifier("settings-port-forwarding")
         .task { model.portForwardingEntryAppeared() }

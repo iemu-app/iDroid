@@ -17,11 +17,28 @@ extension AppModel {
         return driver?.portForwarding
     }
 
-    /// Settings offers the entry: a normal run, whose runtime carries port
-    /// forwarding. Recovery has no network for it.
+    /// The Network section offers the entry: the guest's network is the
+    /// virtual one, which other devices reach only through a forward (with the
+    /// host's network a guest service listens on this device itself). On Home
+    /// the forwards are the record the next run is handed; while Android runs
+    /// a normal run, whose runtime carries port forwarding. Recovery has no
+    /// network for it, and a start in progress is not interrupted.
     var offersPortForwarding: Bool {
-        guard case .running(.normal) = phase else { return false }
-        return portForwardingSource != nil
+        guard guest != nil, networkMode == .transparentProxy else { return false }
+        switch phase {
+        case .home, .failed: return true
+        case .running(.normal): return portForwardingSource != nil
+        case .running, .booting: return false
+        }
+    }
+
+    /// No run holds the forwards: a change is the record's alone, handed to
+    /// the runtime when the next run starts (`handPortForwardsToRuntime`).
+    private var portForwardsAreTheRecords: Bool {
+        switch phase {
+        case .home, .failed: true
+        case .booting, .running: false
+        }
     }
 
     var portForwards: [PortForward] { guest?.portForwards ?? [] }
@@ -166,12 +183,18 @@ extension AppModel {
     /// restart, and the screen shows the record. The states are read afterwards,
     /// whatever the outcome, so the screens show the runtime's own list; a forward
     /// that is on and not yet listening after an applied change (a narrowing waits
-    /// for its loopback bind) is checked once, after the record is saved.
+    /// for its loopback bind) is checked once, after the record is saved. With
+    /// no run (Home), the change is the record's and is applied at once.
     private func sendPortForward(
         _ change: PortForwardRequest.Change, saving update: (inout Guest) -> Void
     ) async -> PortForwardOutcome? {
-        guard let source = portForwardingSource, guest != nil else { return nil }
-        guard !portForwardingRequestOut else { return nil }
+        guard guest != nil, !portForwardingRequestOut else { return nil }
+        if portForwardsAreTheRecords {
+            update(&guest!)
+            persistNow()
+            return .applied
+        }
+        guard let source = portForwardingSource else { return nil }
         portForwardingRequestOut = true
         let state = session.portForwarding
         state.busy = true

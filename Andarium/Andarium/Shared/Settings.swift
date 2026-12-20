@@ -57,9 +57,7 @@ struct SessionSettingsSheet: View {
                     if normalSession, model.guestOffersPCMode { pcMode }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
-                    if normalSession, model.capabilities.adbOverNetwork || model.offersPortForwarding {
-                        developer(session)
-                    }
+                    if normalSession, model.capabilities.adbOverNetwork { adbOverNetwork(session) }
                     if normalSession, model.capabilities.bugReport { diagnostics }
                     if normalSession, model.offersAccessibilityBridge {
                         accessibilityBridge(session)
@@ -289,7 +287,8 @@ struct SessionSettingsSheet: View {
 
     /// How Android reaches the network (`NetworkSection` on Home): the run
     /// keeps the network it started with, so the notes say a change waits for
-    /// the next start.
+    /// the next start. With the virtual network the entrance to port
+    /// forwarding follows the choice.
     private var network: some View {
         Section {
             NetworkMenu(identifier: "settings-network-mode") {
@@ -299,12 +298,11 @@ struct SessionSettingsSheet: View {
                 }
             }
             .accessibilityHint(NetworkModeWords.hint)
+            if model.offersPortForwarding { PortForwardingRow { portForwardingOpen = true } }
         } header: {
             Text(NetworkModeWords.sectionTitle)
         } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(NetworkModeWords.notes, id: \.self) { Text($0) }
-            }
+            NetworkNotes(mode: model.networkMode) { Text($0) }
         }
         .id("network")
     }
@@ -512,23 +510,6 @@ struct SessionSettingsSheet: View {
     }
 
     // MARK: Developer
-
-    /// ADB over network with its footer, and, as a group of its own under that
-    /// footer, the entrance to port forwarding, so the footer describes the
-    /// toggle alone.
-    @ViewBuilder
-    private func developer(_ session: SessionState) -> some View {
-        if model.capabilities.adbOverNetwork { adbOverNetwork(session) }
-        if model.offersPortForwarding {
-            Section {
-                PortForwardingRow { portForwardingOpen = true }
-            } header: {
-                // The group stands alone only where there is no ADB section above it.
-                if !model.capabilities.adbOverNetwork { Text("Developer") }
-            }
-            .id(model.capabilities.adbOverNetwork ? "port-forwarding" : "developer")
-        }
-    }
 
     /// The Developer section: ADB over network with its footer.
     private func adbOverNetwork(_ session: SessionState) -> some View {

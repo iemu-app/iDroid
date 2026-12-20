@@ -9,7 +9,7 @@ import UIKit
 
 /// The session's Settings starts with what a new person came for: Install APK
 /// and the file browser, in that order, above the statistics, Performance, the
-/// permissions, the developer options and the diagnostics, and ends with
+/// permissions, the network, the developer options and the diagnostics, and ends with
 /// Factory Reset. Each keeps its own condition; what is not offered leaves the
 /// view starting with what comes next.
 @MainActor
@@ -27,17 +27,20 @@ struct SettingsOrderTests {
         case stats = "CPU"
         case performance = "When hot"
         case permissions = "Microphone"
-        case developer = "ADB over network"
         case portForwarding = "Port forwarding"
+        case developer = "ADB over network"
         case diagnostics = "Create bug report"
         case factoryReset = "Factory Reset"
     }
 
     private func model(
-        capabilities: Capabilities = .device, browser: Bool = true, mode: StartMode = .normal, portForwarding: Bool = false
+        capabilities: Capabilities = .device, browser: Bool = true, mode: StartMode = .normal, portForwarding: Bool = false,
+        network: GuestNetworkMode = .transparentProxy
     ) -> AppModel {
+        var guest = Guest.fresh(on: host)
+        guest.network = network
         let model = AppModel(
-            guest: Guest.fresh(on: host), host: host,
+            guest: guest, host: host,
             system: SystemInfo(version: "17", release: "r2", kernel: "Linux 6.18", architecture: "arm64, 4 KiB pages", appVersion: "1"),
             capabilities: capabilities, createRequirementBytes: 1
         )
@@ -148,17 +151,18 @@ struct SettingsOrderTests {
         #expect(try await rows(of: model(capabilities: neither)) == rest)
     }
 
-    /// Port forwarding is the first row of the developer options' second group,
-    /// below ADB over network and above the diagnostics, and only where the
-    /// run's runtime carries it.
-    @Test func thePortForwardingEntryStandsBelowAdbOverNetworkWhereTheRuntimeCarriesIt() async throws {
+    /// Port forwarding follows the Network choice, above the developer options,
+    /// with the virtual network alone and only where the run's runtime carries it.
+    @Test func thePortForwardingEntryFollowsTheVirtualNetworkWhereTheRuntimeCarriesIt() async throws {
         let offered = try await rows(of: model(portForwarding: true))
         #expect(
-            offered == [.install, .files, .stats, .performance, .permissions, .developer, .portForwarding, .diagnostics, .factoryReset],
+            offered == [.install, .files, .stats, .performance, .permissions, .portForwarding, .developer, .diagnostics, .factoryReset],
             "Settings draws \(offered)")
         let none = try await rows(of: model())
         #expect(!none.contains(.portForwarding), "a runtime without port forwarding is offered none: \(none)")
-        // Without ADB over network the group still opens with the entry, under its own header.
+        let host = try await rows(of: model(portForwarding: true, network: .host))
+        #expect(!host.contains(.portForwarding), "the host's network has nothing to forward: \(host)")
+        // Without ADB over network the entry stays with the Network choice.
         var noAdb = Capabilities.device
         noAdb.adbOverNetwork = false
         let alone = try await rows(of: model(capabilities: noAdb, portForwarding: true))

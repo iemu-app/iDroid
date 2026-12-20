@@ -18,11 +18,13 @@ struct NetworkModeHostTests {
         #expect(LiveRuntime.networkBootMode(.standard) == 0)
     }
 
-    @Test func everyChoiceHasANameAndANote() {
+    @Test func everyChoiceHasANameAndItsOwnNotes() {
         for mode in GuestNetworkMode.allCases {
             #expect(!NetworkModeWords.name(mode).isEmpty)
-            #expect(NetworkModeWords.notes.contains(NetworkModeWords.note(mode)))
+            #expect(!NetworkModeWords.notes(mode).isEmpty)
+            #expect(!NetworkModeWords.notes(mode).contains(NetworkModeWords.nextStart))
         }
-        #expect(NetworkModeWords.notes.last == NetworkModeWords.nextStart)
+        #expect(Set(GuestNetworkMode.allCases.map(NetworkModeWords.name)).count == GuestNetworkMode.allCases.count)
+        #expect(NetworkModeWords.notes(.host) != NetworkModeWords.notes(.transparentProxy))
     }
 }
