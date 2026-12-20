@@ -283,6 +283,19 @@ template<typename Entry, bool PollCallback, typename Executor>
 
 			switch (event) {
 			case EngineEvent::system_call:
+				/* A call the hook completes is one more retired
+				 * instruction of the run, which goes on as after a
+				 * block. */
+				if (request.system_call != nullptr &&
+					!request.single_step &&
+					request.system_call(request.cpu, memory,
+						request.system_call_context)) {
+					if (retired < request.instruction_budget &&
+						!renewal_ends_run())
+						continue;
+					return finish(ExitReason::instruction_budget,
+						retired);
+				}
 				return finish(ExitReason::system_call, retired);
 			case EngineEvent::memory_fault:
 				return finish(ExitReason::memory_fault, retired,

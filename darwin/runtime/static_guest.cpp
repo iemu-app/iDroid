@@ -28,6 +28,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <span>
 
 namespace uml::emulator {
 
@@ -554,6 +556,54 @@ bool signal_return_boundary(arm64::CpuState &cpu, void *) noexcept
 	return prepare_signal_return(cpu);
 }
 
+/* The kernel's answerer of quick system calls, or null until it names one
+ * (darwin_uml_static_guest_quick_system_calls()). */
+std::atomic<darwin_uml_quick_system_call_handler> quick_system_call_handler{};
+
+/* The request's system-call hook (cpu/engine.hpp): the kernel answers the
+ * call, or the run ends for it. An AArch32 task's registers and addresses are
+ * 32 bits. */
+template<bool AArch32>
+bool quick_system_call(
+	arm64::CpuState &cpu, StaticGuestMemory &memory, void *) noexcept
+{
+	const auto handler =
+		quick_system_call_handler.load(std::memory_order_acquire);
+	if (handler == nullptr)
+		return false;
+	/* An SVC in streaming mode leaves it, which the kernel's system call
+	 * path does. */
+	if constexpr (!AArch32) {
+		if ((cpu.svcr & arm64::svcr_sm) != 0U)
+			return false;
+	}
+	constexpr std::uint64_t mask =
+		AArch32 ? std::uint64_t{0xffff'ffffU} : ~std::uint64_t{0};
+	darwin_uml_quick_system_call call;
+	call.number = cpu.registers[AArch32 ? 7 : 8] & mask;
+	for (std::size_t index = 0; index < std::size(call.arguments); ++index)
+		call.arguments[index] = cpu.registers[index] & mask;
+	call.aarch32 = AArch32 ? 1U : 0U;
+	call.store_count = 0;
+	if (handler(&call) != 1)
+		return false;
+	if (call.store_count > DARWIN_UML_QUICK_STORES)
+		return false;
+	const std::span stores{call.stores, call.store_count};
+	for (const auto &store : stores) {
+		if (store.size == 0 || store.size > DARWIN_UML_QUICK_STORE_BYTES ||
+			!memory.writable(store.address, store.size))
+			return false;
+	}
+	for (const auto &store : stores) {
+		if (!memory.write(store.address,
+			    std::as_bytes(std::span{store.bytes, store.size})))
+			return false;
+	}
+	cpu.registers[0] = call.result & mask;
+	return true;
+}
+
 /* Debug builds: the host is never in streaming mode, nor has ZA on, where
  * the runtime enters an engine or an engine returns to it. */
 void debug_check_host_streaming_state() noexcept
@@ -603,6 +653,7 @@ template<uml::cpu::EngineKind Kind>
 			.snapshot = interrupt.snapshot,
 			.stop = context.stop_token(),
 		},
+		.system_call = quick_system_call<true>,
 		.single_step = (registers.pstate & pstate_ss) != 0,
 	};
 	debug_check_host_streaming_state();
@@ -688,6 +739,7 @@ int run_common_guest(
 			.stop = context->stop_token(),
 		},
 		.boundary = signal_return_boundary,
+		.system_call = quick_system_call<false>,
 		.single_step = (mutable_registers.pstate & pstate_ss) != 0,
 	};
 	int event = DARWIN_UML_EVENT_FATAL;
@@ -771,6 +823,14 @@ extern "C" int darwin_uml_static_guest_interrupt_sequence(
 		 * token before execution can resume. */
 		return -1;
 	}
+}
+
+extern "C" int darwin_uml_static_guest_quick_system_calls(
+	darwin_uml_quick_system_call_handler handler)
+{
+	uml::emulator::quick_system_call_handler.store(
+		handler, std::memory_order_release);
+	return 0;
 }
 
 extern "C" int darwin_uml_jit_enter_guest(

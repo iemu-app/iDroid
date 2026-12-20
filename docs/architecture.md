@@ -237,6 +237,21 @@ Both engines complete `WFE`/`WFI` immediately and treat `SEV`/`SEVL` as NOPs
 (deliberately deviating from arm64 Linux's EL0 `WFI` `SIGILL`, so `AT_HWCAP`
 always advertises `EVTSTRM`).
 
+**Quick system calls.** A system call ends the engine's run, and the kernel
+handles it on the carrier before the next entry. From bridge ABI 37 the
+engines' shared block loop (`darwin/cpu/arm64/engine_execution.hpp`) first
+asks the kernel's answerer, which the kernel names with
+`darwin_uml_static_guest_quick_system_calls()`: the time reads
+(`clock_gettime`, `clock_getres`, `gettimeofday` for the timekeeper's clocks),
+`getcpu`, and the process and credential IDs, for A64 and AArch32 tasks
+(`arch/arm64/um/quick_syscall.c` in the kernel). An answer continues the run
+with its result and stores. The kernel declines whenever the ordinary path
+would do something observable around the call (syscall tracing or
+tracepoints, single step, audit rules, a seccomp filter whose action cache
+does not allow the call); the host declines in streaming mode, for a stepping
+run, and for an answer whose store would fault, which the ordinary call then
+takes. `abi.quick_syscalls` turns the answers off.
+
 ### SME and SVE
 
 The SME profile (`cpu/arm64/sme_profile.hpp`) runs at the host's streaming

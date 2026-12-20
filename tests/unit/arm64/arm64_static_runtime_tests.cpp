@@ -763,6 +763,163 @@ static void uml_static_aarch32_entry_runs()
 	require(darwin_uml_static_vm_destroy(generation) == 0);
 }
 
+/* The kernel's answerer of quick system calls, as a test names it: it answers
+ * getpid (172) with 4242, clock_gettime (113) with a 16-byte store to its
+ * second argument, and an AArch32 getpid (20) with a result whose high half
+ * the host must drop; every other call takes the ordinary path. */
+std::atomic_int quick_calls_asked{};
+constexpr std::array<std::uint8_t, 16> quick_store_pattern{
+	1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+
+int answer_quick_system_call(darwin_uml_quick_system_call *call)
+{
+	quick_calls_asked.fetch_add(1, std::memory_order_relaxed);
+	call->store_count = 0;
+	if (call->aarch32 != 0)
+		return call->number == 20 ?
+			(call->result = 0xffff'ffff'0000'1234ULL, 1) : 0;
+	switch (call->number) {
+	case 172:
+		call->result = 4242;
+		return 1;
+	case 113:
+		call->result = 0;
+		call->store_count = 1;
+		call->stores[0].address = call->arguments[1];
+		call->stores[0].size = quick_store_pattern.size();
+		std::memcpy(call->stores[0].bytes, quick_store_pattern.data(),
+			quick_store_pattern.size());
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* From bridge ABI 37 the kernel may answer a system call at the SVC: the run
+ * goes on with the answer's result and stores, and ends for a call the kernel
+ * declines, for an answer whose store would fault, and for any call of a
+ * stepping run, which the kernel is not asked about. */
+static void uml_static_quick_system_calls()
+{
+	constexpr unsigned long generation = 139;
+	constexpr std::uint64_t base = 0x2'8000;
+	constexpr std::uint64_t data = base + DARWIN_UML_GUEST_PAGE_SIZE;
+	constexpr std::uint64_t unmapped = base + 4 * DARWIN_UML_GUEST_PAGE_SIZE;
+	constexpr std::uint32_t pstate_ss = 0x0020'0000U;
+	ScratchBacking code{backing_name, DARWIN_UML_GUEST_PAGE_SIZE};
+	code.put32(0, 0xd280'1588U);  // movz x8, #172 (getpid)
+	code.put32(4, 0xd400'0001U);  // svc #0
+	code.put32(8, 0xaa00'03f3U);  // mov x19, x0
+	code.put32(12, 0xd280'0020U); // movz x0, #1
+	code.put32(16, 0xd280'0e28U); // movz x8, #113 (clock_gettime)
+	code.put32(20, 0xd400'0001U); // svc #0
+	code.put32(24, 0xaa00'03f4U); // mov x20, x0
+	code.put32(28, 0xd280'0ba8U); // movz x8, #93 (exit)
+	code.put32(32, 0xd400'0001U); // svc #0
+	ScratchBacking stored{backing_name, DARWIN_UML_GUEST_PAGE_SIZE};
+
+	require(darwin_uml_static_vm_activate(generation) == 0);
+	require(darwin_uml_static_vm_map(
+		reinterpret_cast<void *>(base), code.descriptor(), 0,
+		DARWIN_UML_GUEST_PAGE_SIZE, PROT_READ | PROT_EXEC, 1, 0) == 0);
+	require(darwin_uml_static_vm_map(
+		reinterpret_cast<void *>(data), stored.descriptor(), 0,
+		DARWIN_UML_GUEST_PAGE_SIZE, PROT_READ | PROT_WRITE, 0, 1) == 0);
+	require(darwin_uml_static_guest_quick_system_calls(
+		answer_quick_system_call) == 0);
+
+	/* Both answered calls run inside one entry; exit ends it. */
+	darwin_uml_guest_registers registers{};
+	uml::testing::GuestFpTail fp{};
+	unsigned long tls = 0;
+	registers.pc = base;
+	registers.x[1] = data + 8;
+	quick_calls_asked = 0;
+	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
+	require(registers.pc == base + 36);
+	require(registers.x[8] == 93);
+	require(registers.x[19] == 4242);
+	require(registers.x[20] == 0);
+	require(quick_calls_asked == 3);
+	std::array<std::uint8_t, 16> written{};
+	stored.get(8, std::as_writable_bytes(std::span{written}));
+	require(written == quick_store_pattern);
+
+	/* A store that would fault: the call ends the run, unchanged. */
+	registers = {};
+	registers.pc = base;
+	registers.x[1] = unmapped;
+	quick_calls_asked = 0;
+	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
+	require(registers.pc == base + 24);
+	require(registers.x[8] == 113);
+	require(registers.x[0] == 1);
+	require(registers.x[19] == 4242);
+	require(quick_calls_asked == 2);
+
+	/* A stepping run reports the SVC without asking. */
+	registers = {};
+	registers.pc = base + 4;
+	registers.x[8] = 172;
+	registers.x[0] = 7;
+	registers.pstate = pstate_ss;
+	quick_calls_asked = 0;
+	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
+	require(registers.pc == base + 8);
+	require(registers.x[0] == 7);
+	require(quick_calls_asked == 0);
+
+	/* With no answerer every call ends the run. */
+	require(darwin_uml_static_guest_quick_system_calls(nullptr) == 0);
+	registers = {};
+	registers.pc = base;
+	quick_calls_asked = 0;
+	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
+	require(registers.pc == base + 8);
+	require(registers.x[8] == 172);
+	require(quick_calls_asked == 0);
+	require(darwin_uml_static_vm_destroy(generation) == 0);
+}
+
+/* An AArch32 task's answer sets R0 to the result's low 32 bits. */
+static void uml_static_aarch32_quick_system_calls()
+{
+	constexpr unsigned long generation = 141;
+	constexpr std::uint64_t base = 0x2'c000;
+	constexpr std::uint32_t pstate_aarch32_user = 0x10U;
+	ScratchBacking code{backing_name, DARWIN_UML_GUEST_PAGE_SIZE};
+	code.put32(0, 0xe3a0'7014U);  // mov r7, #20 (getpid)
+	code.put32(4, 0xef00'0000U);  // svc #0
+	code.put32(8, 0xe1a0'4000U);  // mov r4, r0
+	code.put32(12, 0xe3a0'7001U); // mov r7, #1 (exit)
+	code.put32(16, 0xef00'0000U); // svc #0
+
+	require(darwin_uml_static_vm_activate(generation) == 0);
+	require(darwin_uml_static_vm_map(
+		reinterpret_cast<void *>(base), code.descriptor(), 0,
+		DARWIN_UML_GUEST_PAGE_SIZE, PROT_READ | PROT_EXEC, 1, 0) == 0);
+	require(darwin_uml_static_guest_quick_system_calls(
+		answer_quick_system_call) == 0);
+	darwin_uml_guest_registers registers{};
+	uml::testing::GuestFpTail fp{};
+	unsigned long tls = 0;
+	registers.pc = base;
+	registers.pstate = pstate_aarch32_user;
+	quick_calls_asked = 0;
+	require(darwin_uml_static_enter_guest(&registers, &fp, sizeof(fp),
+		generation, &tls) == DARWIN_UML_EVENT_SYSCALL);
+	require(registers.pc == base + 20);
+	require(registers.x[7] == 1);
+	require(registers.x[4] == 0x1234);
+	require(quick_calls_asked == 2);
+	require(darwin_uml_static_guest_quick_system_calls(nullptr) == 0);
+	require(darwin_uml_static_vm_destroy(generation) == 0);
+}
+
 static void uml_static_mapping_change_ranges()
 {
 	constexpr unsigned long generation = 97;
@@ -1346,6 +1503,8 @@ int main()
 	uml_static_permission_fault();
 	uml_static_illegal_instruction();
 	uml_static_aarch32_entry_runs();
+	uml_static_quick_system_calls();
+	uml_static_aarch32_quick_system_calls();
 	uml_static_mapping_change_ranges();
 	uml_static_partial_uaccess_copy_preserves_sibling_writes();
 	uml_static_code_page_stamps_follow_physical_aliases();

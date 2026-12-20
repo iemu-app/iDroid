@@ -24,6 +24,14 @@ enum class EngineKind {
 };
 
 using BoundaryHook = bool (*)(arm64::CpuState &, void *) noexcept;
+/* Asked at a system call, with the PC after the SVC, before the run ends for
+ * it: true when the hook has completed the call, its result in the return
+ * register, so that the run goes on; false ends the run with
+ * ExitReason::system_call. The hook is the runtime's answer to the kernel
+ * (darwin_uml_static_guest_quick_system_calls()); it must not change the
+ * state when it returns false. */
+using SystemCallHook = bool (*)(
+	arm64::CpuState &, ::uml::memory::StaticGuestMemory &, void *) noexcept;
 
 struct ExecutionRequest final {
 	arm64::CpuState &cpu;
@@ -37,6 +45,9 @@ struct ExecutionRequest final {
 	InterruptToken interrupt{};
 	BoundaryHook boundary{};
 	void *boundary_context{};
+	/* Not asked while single_step holds: a stepping run reports the SVC. */
+	SystemCallHook system_call{};
+	void *system_call_context{};
 	/* Retire at most one instruction and report single_step when it
 	 * completes without another exit, as PSTATE.SS does. */
 	bool single_step{};

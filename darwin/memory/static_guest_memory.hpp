@@ -41,6 +41,12 @@ public:
 	[[nodiscard]] bool validate_access(
 		std::uint64_t address, std::size_t size,
 		::uml::memory::MemoryAccess access) override;
+	/* Whether the task can write size bytes at address without a fault, as
+	 * validate_access() finds, but without recording a fault when it cannot:
+	 * a store the runtime only proposes (a quick system call's,
+	 * runtime/static_guest.cpp) must leave last_fault() and has_fault() as
+	 * the guest's own accesses left them. */
+	[[nodiscard]] bool writable(std::uint64_t address, std::size_t size);
 	[[nodiscard]] std::byte *atomic_pointer(
 		std::uint64_t address, std::size_t size,
 		::uml::memory::MemoryAccess access) override;

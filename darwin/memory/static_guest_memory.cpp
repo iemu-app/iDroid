@@ -381,6 +381,17 @@ bool StaticGuestMemory::validate_access(
 	return true;
 }
 
+bool StaticGuestMemory::writable(std::uint64_t address, std::size_t size)
+{
+	const auto fault = fault_;
+	const auto recorded = fault_recorded_;
+	if (validate_access(address, size, ::uml::memory::MemoryAccess::write))
+		return true;
+	fault_ = fault;
+	fault_recorded_ = recorded;
+	return false;
+}
+
 ::uml::memory::MemoryFault StaticGuestMemory::last_fault() const noexcept
 {
 	return fault_;
