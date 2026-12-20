@@ -37,6 +37,10 @@ inline constexpr std::string_view seedMarkAttribute{"com.kernarium.android.seed"
 
 enum class SeedKind : std::uint8_t { package, file };
 enum class SeedEntryType : std::uint8_t { directory, file };
+/* When the host handles a seed: at every start (`none`, a seed without a
+ * `condition`), only at a start with root on (`"root"`), or only in a host
+ * build that places the development seeds (`"development"`). */
+enum class SeedCondition : std::uint8_t { none, root, development };
 
 /* One directory or file of a seed, or a directory above its unit. */
 struct SeedEntry {
@@ -62,9 +66,8 @@ struct Seed {
 	std::string path;
 	/* 64 lowercase hex digits. */
 	std::string version;
-	/* `"condition": "root"`: the host handles the seed only at a start
-	 * with root on. */
-	bool requiresRoot = false;
+	/* The seed's `condition`. */
+	SeedCondition condition = SeedCondition::none;
 	/* The directories above the unit, outermost first. */
 	std::vector<SeedEntry> parents;
 	/* The unit first, then everything below it, each after its directory. */
@@ -157,6 +160,11 @@ struct SeedOptions {
 	 * placed nor replaced, its record entry and unit stay as they are, and
 	 * it has no entry in SeedPlacement::seeds. */
 	bool root = false;
+	/* The host places the release's development seeds (a development
+	 * build of the application, a test, the desktop launcher). A seed with
+	 * the condition `development` is skipped entirely otherwise, as a seed
+	 * that requires root is at a start without it. */
+	bool development = false;
 };
 
 /* Places the seeds of the release at `release` in `dataFolder` as the table

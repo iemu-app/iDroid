@@ -131,7 +131,7 @@ class ManifestTests(unittest.TestCase):
             self.refuses(lambda d: d["seeds"][browser].update(version="0" * 64), "version is not the digest",
                          keep_version=True)
 
-    def test_a_condition_is_root_alone_and_part_of_the_version(self) -> None:
+    def test_a_condition_is_root_or_development_and_part_of_the_version(self) -> None:
         ksud = self.document["seeds"][2]
         self.assertEqual(ksud["condition"], "root")
         self.assertIn(b'"condition":"root"', seeds.canonical(ksud))
@@ -139,10 +139,17 @@ class ManifestTests(unittest.TestCase):
         unconditional = {key: value for key, value in ksud.items() if key != "condition"}
         self.assertNotEqual(seeds.seed_version(unconditional), ksud["version"])
         self.assertIsNone(seeds.condition(unconditional))
-        fine = copy.deepcopy(self.document)
-        fine["seeds"][0]["condition"] = "root"
-        revalidate(reversion(fine))
-        for value in ("always", "Root", "", ["root"], None, True):
+        for condition in (seeds.ROOT_CONDITION, seeds.DEVELOPMENT_CONDITION):
+            with self.subTest(condition):
+                fine = copy.deepcopy(self.document)
+                fine["seeds"][0]["condition"] = condition
+                revalidate(reversion(fine))
+        # Each condition is a version of its own.
+        development = dict(unconditional, condition=seeds.DEVELOPMENT_CONDITION)
+        self.assertNotEqual(seeds.seed_version(development), ksud["version"])
+        self.assertNotEqual(seeds.seed_version(development), seeds.seed_version(unconditional))
+        for value in ("always", "Root", "", ["root"], None, True, "develop", "Development",
+                      "root development"):
             with self.subTest(value):
                 self.refuses(lambda d: d["seeds"][2].update(condition=value), "has the condition")
         self.refuses(lambda d: d["seeds"][2].update(conditions="root"), "optionally 'condition'")

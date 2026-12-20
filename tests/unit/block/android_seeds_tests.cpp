@@ -273,10 +273,12 @@ std::vector<SeedOutcome> outcomes(const android::SeedPlacement &placement)
 
 android::SeedPlacement place(const Instance &instance,
 			     files::NameForm form = files::NameForm::utf8,
-			     bool clone = true, bool root = false)
+			     bool clone = true, bool root = false,
+			     bool development = false)
 {
 	return android::placeSeeds(instance.release, instance.folders.data,
-				   {.nameForm = form, .clone = clone, .root = root});
+				   {.nameForm = form, .clone = clone, .root = root,
+				    .development = development});
 }
 
 /* The guest's view of a placed entry: darwinfs's metadata and label. */
@@ -850,10 +852,11 @@ void testCondition(const fs::path &root)
 			return seed;
 		}(),
 		packageSeed("org.example.browser", versionA, "apk")}));
-	require(parsed.seeds[0].requiresRoot && !parsed.seeds[1].requiresRoot,
-		"the condition parses, and a seed without one needs no root");
-	for (const char *bad : {"\"su\"", "\"\"", "\"Root\"", "1", "true", "null",
-				"[\"root\"]", "{}"}) {
+	require(parsed.seeds[0].condition == android::SeedCondition::root &&
+			parsed.seeds[1].condition == android::SeedCondition::none,
+		"the condition parses, and a seed without one has none");
+	for (const char *bad : {"\"su\"", "\"\"", "\"Root\"", "\"Development\"",
+				"\"develop\"", "1", "true", "null", "[\"root\"]", "{}"}) {
 		auto seed = fileSeed(versionA, "daemon");
 		seed.condition = bad;
 		requireThrows<std::invalid_argument>([&] {
@@ -917,6 +920,69 @@ void testCondition(const fs::path &root)
 			std::vector{SeedOutcome::current, SeedOutcome::placed},
 		"root on places it after the erase");
 	requirePlacedSeed(data, ksud, form);
+}
+
+/* A development seed takes part only in a start that places the development
+ * seeds, whatever root is, and a root seed only with root on. */
+void testDevelopmentCondition(const fs::path &root)
+{
+	constexpr auto form = files::NameForm::utf8;
+	const auto parsed = android::parseSeedManifest(manifestJson({[] {
+		auto seed = packageSeed("org.example.checker", versionA, "checker");
+		seed.condition = "\"development\"";
+		return seed;
+	}()}));
+	require(parsed.seeds[0].condition == android::SeedCondition::development,
+		"the development condition parses");
+
+	const auto instance = makeInstance(root);
+	const auto &data = instance.folders.data;
+	auto browser = packageSeed("org.example.browser", versionA, "browser");
+	auto checker = packageSeed("org.example.checker", versionA, "checker");
+	checker.condition = "\"development\"";
+	auto ksud = fileSeed(versionA, "daemon");
+	ksud.condition = "\"root\"";
+	writeRelease(instance.release, {browser, checker, ksud});
+
+	/* A public build, root on: the development seed is not part of it. */
+	const auto published = place(instance, form, true, true, false);
+	require(outcomes(published) ==
+			std::vector{SeedOutcome::placed, SeedOutcome::placed},
+		"a public build places the other seeds only");
+	require(published.seeds[0].name == browser.name &&
+			published.seeds[1].name == ksud.name,
+		"the unconditional and the root seed");
+	require(!fs::exists(data / checker.path), "and not the development seed");
+	require(record(data) ==
+			recordText({{ksud.name, versionA}, {browser.name, versionA}}),
+		"nor records it");
+
+	/* A development build, root off: it places the development seed and
+	 * leaves the root seed as it is. */
+	const auto developed = place(instance, form, true, false, true);
+	require(outcomes(developed) ==
+			std::vector{SeedOutcome::current, SeedOutcome::placed},
+		"a development build places it");
+	require(developed.seeds[1].name == checker.name, "the development seed");
+	requirePlacedSeed(data, checker, form);
+	require(record(data) == recordText({{ksud.name, versionA},
+					    {browser.name, versionA},
+					    {checker.name, versionA}}),
+		"and records it");
+
+	/* A newer version in a public build: its unit and record stay. */
+	checker.version = versionB;
+	writeRelease(instance.release, {browser, checker, ksud});
+	const auto recorded = record(data);
+	require(outcomes(place(instance, form, true, true, false)) ==
+			std::vector{SeedOutcome::current, SeedOutcome::current},
+		"a public build skips a development seed that is placed");
+	require(record(data) == recorded && fs::exists(data / checker.path),
+		"leaving its unit and its record");
+	require(outcomes(place(instance, form, true, true, true)) ==
+			std::vector{SeedOutcome::current, SeedOutcome::replaced,
+				    SeedOutcome::current},
+		"a development build replaces it");
 }
 
 /* Both escaping forms, and the form the data folder's volume gives. */
@@ -1048,6 +1114,7 @@ int main()
 	testRecovery(scratch.path() / "recovery");
 	testErase(scratch.path() / "erase");
 	testCondition(scratch.path() / "condition");
+	testDevelopmentCondition(scratch.path() / "development");
 	testNameForms(scratch.path() / "forms");
 	testCopies(scratch.path() / "copies");
 	return 0;

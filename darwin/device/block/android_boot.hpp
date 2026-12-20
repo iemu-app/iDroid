@@ -122,8 +122,9 @@ public:
 	 * android_seeds.hpp). A launcher calls it before each boot and restart,
 	 * after takeBootloaderRequest has let the guest boot. `root` is whether
 	 * the start has KernelSU on or in safe mode, which the seeds that
-	 * require root wait for (SeedOptions::root). */
-	SeedPlacement placeSeeds(bool root = false) const;
+	 * require root wait for (SeedOptions::root), and `development` whether
+	 * the launcher places the development seeds (SeedOptions::development). */
+	SeedPlacement placeSeeds(bool root = false, bool development = false) const;
 
 	/* The ramdisk the guest boots: the system disk's `init_boot`, or with
 	 * RootMode::on the release's root image in its place, on every boot and

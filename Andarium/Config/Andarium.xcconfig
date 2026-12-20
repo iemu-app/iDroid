@@ -40,7 +40,19 @@ FEEDBACK_CONDITION = $(FEEDBACK_ARRANGED_$(FEEDBACK_ADDRESS:identifier):default=
 // (scripts/check-release-archive.py).
 BLUETOOTH_CONDITION = ANDARIUM_BLUETOOTH
 
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(FEEDBACK_CONDITION) $(FOLLOW_X_CONDITION) $(BLUETOOTH_CONDITION) $(DISTRIBUTION_CONDITIONS)
+// The release's development seeds (docs/android-seeds.md, the seeds with the
+// condition "development", DeviceChecker today) are a tool for testing the
+// emulator, not part of what a public build installs: Debug places them, and
+// Release and AltStore (Release.xcconfig) leave them out. A test build of
+// Release for a device states ANDROID_DEVELOPMENT_SEEDS=YES on the xcodebuild
+// command line. YES adds the ANDROID_DEVELOPMENT_SEEDS compilation condition,
+// which has every start ask the runtime for them (android_development_seeds).
+ANDROID_DEVELOPMENT_SEEDS = YES
+DEVELOPMENT_SEEDS_CONDITION_YES = ANDROID_DEVELOPMENT_SEEDS
+DEVELOPMENT_SEEDS_CONDITION_NO =
+DEVELOPMENT_SEEDS_CONDITION = $(DEVELOPMENT_SEEDS_CONDITION_$(ANDROID_DEVELOPMENT_SEEDS))
+
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(FEEDBACK_CONDITION) $(FOLLOW_X_CONDITION) $(BLUETOOTH_CONDITION) $(DEVELOPMENT_SEEDS_CONDITION) $(DISTRIBUTION_CONDITIONS)
 
 // What a distribution (AltStore.xcconfig) sets and every other configuration
 // leaves empty: its compilation conditions, the Info.plist definition and the

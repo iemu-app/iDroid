@@ -45,10 +45,13 @@ SYSTEM_ID = 1000
 DOCUMENT_KEYS = {"format", "seeds"}
 SEED_KEYS = {"name", "kind", "path", "version", "parents", "entries"}
 # A seed's optional condition: without one the host places it at every start;
-# with `root`, only at a start with Root on (or in its safe mode).
+# with `root`, only at a start with Root on (or in its safe mode); with
+# `development`, only in a host build that places the development seeds (a
+# development build of the application, never a public one).
 CONDITION_KEY = "condition"
 ROOT_CONDITION = "root"
-CONDITIONS = (ROOT_CONDITION,)
+DEVELOPMENT_CONDITION = "development"
+CONDITIONS = (ROOT_CONDITION, DEVELOPMENT_CONDITION)
 DIRECTORY_KEYS = {"path", "type", "mode", "uid", "gid", "label"}
 FILE_KEYS = DIRECTORY_KEYS | {"size", "sha256"}
 KINDS = ("package", "file")
@@ -116,7 +119,7 @@ def guest_path(relative: str) -> str:
 
 def condition(seed: dict) -> str | None:
     """When the host places a seed: None for every start, ROOT_CONDITION for a
-    start with Root on."""
+    start with Root on, DEVELOPMENT_CONDITION for a development build's start."""
     return seed.get(CONDITION_KEY)
 
 

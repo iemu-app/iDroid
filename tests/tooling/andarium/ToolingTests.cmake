@@ -119,6 +119,18 @@ uml_add_tooling_test(
     TIMEOUT 240
 )
 
+# Debug places the release's development seeds and Release and AltStore do not,
+# unless the command line states them: the resolved build settings of the
+# tracked project, and the start's request.
+uml_add_tooling_test(
+    NAME andarium-development-seeds-setting
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/andarium/test_development_seeds_setting.py
+        --root ${PROJECT_SOURCE_DIR}
+    LABELS andarium
+    TIMEOUT 240
+)
+
 # The release build refuses an embedded artifact that is behind the commit it
 # archives; the fixtures build a repository, a staged system and an application
 # with a kernel carrying a banner and a configuration, and change one thing each.

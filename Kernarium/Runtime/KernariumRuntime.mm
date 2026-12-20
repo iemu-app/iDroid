@@ -1874,6 +1874,9 @@ struct GuestRequest final {
     /* Whether the run's first boot carries the one-shot safe-mode argument
      * (android_safe_mode); a restart of the run never does. */
     bool androidSafeMode {};
+    /* Whether every boot of the run places the release's development seeds
+     * (android_development_seeds). */
+    bool androidDevelopmentSeeds {};
 #else
     std::string rootfsPath;
     std::string overlayPath;
@@ -2731,11 +2734,13 @@ private:
         if (action == uml::android::BootloaderAction::factoryReset)
             return kernarium::restart::BootStart::factoryReset;
         sayBootloaderAction(action);
-        /* The seeds that require root wait for a start with KernelSU on. */
+        /* The seeds that require root wait for a start with KernelSU on,
+         * and the development seeds for a run that asks for them. */
         const bool kernelSUOn =
             request_.androidKernelSU == kernarium::androidroot::KernelSU::on ||
             request_.androidKernelSU == kernarium::androidroot::KernelSU::safe;
-        saySeeds(request_.androidStorage->placeSeeds(kernelSUOn));
+        saySeeds(request_.androidStorage->placeSeeds(
+            kernelSUOn, request_.androidDevelopmentSeeds));
         androidBoot_ = request_.androidStorage->selectBoot(request_.androidRoot);
         return std::nullopt;
     }
@@ -2928,6 +2933,14 @@ constexpr std::size_t bootSizeWithDisplayCutout =
 constexpr std::size_t bootSizeWithNetworkMode =
     offsetof(kernarium_runtime_boot, network_mode) +
     sizeof(kernarium_runtime_boot::network_mode);
+#endif
+
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* What a request states with the development seeds (runtime API 69). Only an
+ * Android guest reads it. */
+constexpr std::size_t bootSizeWithDevelopmentSeeds =
+    offsetof(kernarium_runtime_boot, android_development_seeds) +
+    sizeof(kernarium_runtime_boot::android_development_seeds);
 #endif
 
 /* What a request states with the host video layers (runtime API 47). */
@@ -3141,6 +3154,9 @@ int runtimeRun(
             }
             request.networkMode = boot->network_mode;
         }
+        request.androidDevelopmentSeeds =
+            boot->struct_size >= bootSizeWithDevelopmentSeeds &&
+            boot->android_development_seeds != 0U;
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* A bit the runtime has no row for is dropped, because a feature

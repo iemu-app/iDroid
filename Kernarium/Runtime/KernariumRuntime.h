@@ -31,8 +31,9 @@
  * set_audio_session_hold at the end of the table. 68 removes
  * android_display_edges from the boot request, set_android_display_edges
  * from the table and KERNARIUM_RUNTIME_ANDROID_HOST_CLIPBOARD from the
- * Android host options. */
-#define KERNARIUM_RUNTIME_API_VERSION 68U
+ * Android host options. 69 adds android_development_seeds at the end of the
+ * boot request. */
+#define KERNARIUM_RUNTIME_API_VERSION 69U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -386,7 +387,15 @@ enum {
  * the field, pass nothing, which a KernelSU kernel takes as off. ON and SAFE
  * with android_root, two root solutions at once, and any other value fail the
  * run with -UML_EMULATOR_INVALID_ARGUMENT. Each boot's session record names
- * the stated switch ("kernelsu off|on|safe"). A Linux guest ignores it. */
+ * the stated switch ("kernelsu off|on|safe"). A Linux guest ignores it.
+ *
+ * android_development_seeds (runtime API 69): a nonzero value has every boot
+ * and restart of the run place the release's development seeds, the seeds
+ * with the condition "development" (docs/android-seeds.md), as a development
+ * build of the application does. Zero, and a request whose struct_size does
+ * not cover the field, leave them out as a public build does: such a seed is
+ * neither placed, replaced nor recorded, and a unit an earlier run placed
+ * stays as it is. A Linux guest ignores it. */
 enum {
     KERNARIUM_RUNTIME_SOCKETS_GUEST = 0,
     KERNARIUM_RUNTIME_SOCKETS_HOST_LOOPBACK = 1,
@@ -447,6 +456,7 @@ typedef struct kernarium_runtime_boot {
     uint32_t data_gib;
     const char* seed_path;
     uint32_t data_layout;
+    uint32_t android_development_seeds;
 } kernarium_runtime_boot;
 
 /* The value of kernarium_runtime_boot.use_jit. */

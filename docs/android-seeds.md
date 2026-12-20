@@ -58,8 +58,9 @@ seeds/
   a regular file's bytes are at `files/<path>`.
 - `name` is unique, of letters, digits, `.`, `_` and `-`; a package seed's name
   is its package name.
-- `condition` is optional and, when present, `root`: the host places the seed
-  only at a start with Root on ([Placing seeds](#placing-seeds-the-host)).
+- `condition` is optional and, when present, `root` or `development`: the
+  host places the seed only at a start with Root on, or only in a development
+  build of the application ([Placing seeds](#placing-seeds-the-host)).
   Any other value is refused.
 - `path` is the seed's *unit*: the one directory or file the host places,
   replaces and tracks. Every entry lies at or below it, and the first entry is
@@ -120,6 +121,15 @@ release did not carry it: it neither places, replaces nor records it, and
 leaves its unit and its record entry as they are, so the first start with Root
 on places it.
 
+A seed with the condition `development`, a tool for testing the emulator such
+as DeviceChecker, takes part only in a start of a host build that places the
+development seeds: a development build of the application (Andarium's Debug
+configuration, or a test build that states `ANDROID_DEVELOPMENT_SEEDS=YES`),
+which sets the boot request's `android_development_seeds`, and the macOS
+launcher. A public build (Release, AltStore) skips it the same way, so its
+guests never get it, and a guest a development build seeded keeps the
+application until its user deletes it.
+
 The host keeps two things the guest never sees (darwinfs shows the guest only
 its own extended attributes):
 
@@ -170,8 +180,9 @@ placed, and this version is recorded.
 - Host names are the darwinfs host form of the guest names for the data
   folder's name form.
 - Erasing the data folder (factory reset, `eraseFolders`) removes the record
-  with the guest's data, so the next start places every seed again, and a seed
-  with the condition `root` the next start with Root on. Snapshots of the data
+  with the guest's data, so the next start places every seed again, a seed
+  with the condition `root` the next start with Root on, and one with the
+  condition `development` the next start of a development build. Snapshots of the data
   folder carry the record and the marks.
 - A release without `seeds/` places nothing and leaves the record alone.
 

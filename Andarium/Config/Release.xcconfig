@@ -16,6 +16,10 @@
 FOLLOW_X_HANDLE = $(DEVELOPER_X_HANDLE)
 FOLLOW_X_LOGO_SOURCE = local
 
+// A public build installs no development seeds (Andarium.xcconfig); a test
+// build for a device states ANDROID_DEVELOPMENT_SEEDS=YES itself.
+ANDROID_DEVELOPMENT_SEEDS = NO
+
 DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
 ENABLE_NS_ASSERTIONS = NO
 SWIFT_COMPILATION_MODE = wholemodule

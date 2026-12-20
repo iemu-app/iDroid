@@ -594,9 +594,12 @@ Seed parseSeed(const Json &value, std::size_t index)
 		bad(manifestWhat, label + "'s version must be 64 lowercase hex digits");
 	if (value.find("condition") != nullptr) {
 		const auto &condition = stringOf(manifestWhat, value, "condition", label);
-		if (condition != "root")
+		if (condition == "root")
+			seed.condition = SeedCondition::root;
+		else if (condition == "development")
+			seed.condition = SeedCondition::development;
+		else
 			bad(manifestWhat, label + " has the condition " + condition);
-		seed.requiresRoot = true;
 	}
 
 	/* The parents are exactly the unit's ancestors, outermost first. */
@@ -1386,9 +1389,12 @@ SeedPlacement placeSeeds(const std::filesystem::path &release,
 	Placer placer{release, dataFolder, form, options.clone, result};
 	placer.recoverLeftovers(*manifest);
 	for (const auto &seed : manifest->seeds) {
-		/* A seed that needs root is not part of a start without it:
-		 * not placed, replaced or recorded, its unit left as it is. */
-		if (seed.requiresRoot && !options.root)
+		/* A seed whose condition this start does not meet is not part
+		 * of it: not placed, replaced or recorded, its unit left as it
+		 * is. */
+		if ((seed.condition == SeedCondition::root && !options.root) ||
+		    (seed.condition == SeedCondition::development &&
+		     !options.development))
 			continue;
 		result.seeds.push_back({seed.name, placer.place(seed, record)});
 	}

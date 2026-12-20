@@ -191,7 +191,9 @@ per-installation identity, kept in `identity.json` beside the data folder
 AOT disable (`android_aot_disabled`), root/safe-mode boot selection
 ([`darwin/device/block/README.md#boot-selection`](../darwin/device/block/README.md#boot-selection),
 [Android](../android/lineage-24/README.md#root-files)), the KernelSU switch
-(`android_kernelsu`, passed to the emulator as a host-private `--root=`), the
+(`android_kernelsu`, passed to the emulator as a host-private `--root=`),
+whether the release's development seeds are placed
+(`android_development_seeds`, [Android seeds](../docs/android-seeds.md)), the
 display cutout (`android_display_cutout`, passed as
 `androidboot.kernarium.display_cutout`), the network mode (`network_mode`: the
 host's mirrored network, the guest's own stack over the host's sockets, or

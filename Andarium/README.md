@@ -209,6 +209,15 @@ On Release and AltStore install/archive actions, two gates run:
   `NSBluetoothAlwaysUsageDescription` presence while forbidding peripheral
   usage, Bluetooth background modes, or Bluetooth required-device capabilities.
 
+The release's development seeds (the seeds with the condition `development`,
+DeviceChecker today; [Android seeds](../docs/android-seeds.md)) are placed only
+by a development build: `ANDROID_DEVELOPMENT_SEEDS` is `YES` in Debug and `NO`
+in Release and AltStore, and its `ANDROID_DEVELOPMENT_SEEDS` condition has
+every start set the boot request's `android_development_seeds` (runtime API
+69). A Release build for testing on a device states
+`ANDROID_DEVELOPMENT_SEEDS=YES` on the `xcodebuild` command line
+(`andarium-development-seeds-setting`).
+
 Bluetooth code compiles into both configurations under `ANDARIUM_BLUETOOTH`
 (central role only, no background mode, hidden behind `ANDARIUM_BLUETOOTH_LE=on`).
 Privacy manifests (`Config/PrivacyInfo.xcprivacy`, `Kernarium/PrivacyManifests`)

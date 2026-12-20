@@ -625,10 +625,11 @@ bool kernelsu_on(const std::vector<std::string> &arguments)
 
 /* Places the release's seeds in the data folder before the guest mounts it,
  * after the bootloader message has been acted on, and says what changed.
- * `root` is whether this start has KernelSU on. */
+ * `root` is whether this start has KernelSU on. This launcher is a
+ * development tool, so it places the development seeds too. */
 void place_seeds(const uml::android::Storage &storage, bool root)
 {
-	const auto placement = storage.placeSeeds(root);
+	const auto placement = storage.placeSeeds(root, true);
 	if (placement.recordReplaced)
 		std::fputs("Android: the seeds record could not be read and is "
 			   "written anew\n",

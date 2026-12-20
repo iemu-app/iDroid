@@ -1260,6 +1260,14 @@ final class LiveRuntime: RuntimeDriver {
                                 request.android_kernelsu = kernelSU
                                 // The run's first boot starts in Android's safe mode (API 47).
                                 request.android_safe_mode = safeBoot ? 1 : 0
+                                // The release's development seeds (DeviceChecker), which a
+                                // development build places and a public one leaves out
+                                // (Andarium.xcconfig, API 69).
+                                #if ANDROID_DEVELOPMENT_SEEDS
+                                request.android_development_seeds = 1
+                                #else
+                                request.android_development_seeds = 0
+                                #endif
                                 // The guest's TCP and UDP on the device's own sockets, bound as
                                 // Android binds them: a listener on 127.0.0.1 serves this device,
                                 // one on 0.0.0.0 or :: the network too, as on a phone.
