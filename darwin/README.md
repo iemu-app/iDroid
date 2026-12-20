@@ -354,6 +354,9 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
     file asks the host for its attributes whatever their age, and a name
     that now names another host file, or none, is looked up again; closing
     a file writes its mapped pages back, and `write()` writes through. A
+    host file stays the same file while its inode number, type and birth
+    time do; macOS moves a birth time back to an earlier modification time
+    it is given, and a file the guest gives one keeps its inode. A
     file has changed when its host identity, size, modification time or
     change time has: the guest's mapped writes reach the host first (those
     past an end the host cut are dropped, as a truncation drops them), then
