@@ -844,6 +844,27 @@ static void phase_three(void)
 	close_(a);
 	sleep_ms(ACTIMEO + 100);
 	CHECK(whole_file("/mnt2/log", "123", 3), "appends from both mounts", 0);
+
+	/* The host moves a file's birth time back to an earlier modification
+	 * time it is given, as a guest whose clock is behind the host's gives
+	 * with the first truncation of a file it has just made: the file stays
+	 * the open inode's, so a second open of its name shares the first's
+	 * pages. */
+	fd = openat_("/mnt/early", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	write_(fd, "keep", 4);
+	pread_(fd, buffer, 4, 0);
+	{
+		s64 times[4] = {1000000000, 0, 1000000000, 0};
+		r = utimensat_("/mnt/early", times);
+	}
+	b = openat_("/mnt/early", O_RDWR, 0);
+	pwrite_(b, "new!", 4, 0);
+	close_(b);
+	memset(buffer, 0, 4);
+	r = r ? r : pread_(fd, buffer, 4, 0);
+	CHECK(r == 4 && !memcmp(buffer, "new!", 4),
+	      "an mtime before the birth time keeps the file's inode", r);
+	close_(fd);
 }
 
 /*
