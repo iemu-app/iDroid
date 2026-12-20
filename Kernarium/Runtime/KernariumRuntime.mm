@@ -55,6 +55,7 @@
 #include "audio_codec/protocol.hpp"
 #include "audio_codec/service.hpp"
 #include "network/guest_sockets/guest_socket_open.hpp"
+#include "network/guest_sockets/port_forwards.hpp"
 #include "vsock/in_process_service.hpp"
 #include "vsock/protocol.hpp"
 #include "audio/protocol.hpp"
@@ -1016,6 +1017,53 @@ private:
     std::uint64_t leastRemaining_ {UINT64_MAX};
     std::thread thread_;
 };
+
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* A connection to a forward wakes a guest that is paused, as a guest socket
+ * the application opens does. */
+void wakeForPortForward() noexcept
+{
+    std::lock_guard lock(emulatorLifecycleMutex);
+    if (activeEmulator != nullptr)
+        uml_emulator_wake(activeEmulator);
+}
+
+/* The application's port forwards, kept for the process: a run's end and the
+ * next run's start keep the list. Never destroyed, as its thread may be
+ * waiting when the process exits. */
+uml::network::GuestPortForwards& portForwards()
+{
+    static auto* const forwards = new uml::network::GuestPortForwards(
+        uml::network::GuestPortForwards::Options {.wake = wakeForPortForward});
+    return *forwards;
+}
+
+/* A run whose guest has its own network (KERNARIUM_RUNTIME_NETWORK_TPROXY)
+ * serves the forwards from its start to its end, across Android's restarts.
+ * With the host's network a guest service listens on this device itself, and
+ * with none there is nothing to reach, so the forwards are kept, not served. */
+class PortForwardsServed final {
+public:
+    explicit PortForwardsServed(std::uint32_t networkMode)
+        : serving_ {networkMode == KERNARIUM_RUNTIME_NETWORK_TPROXY}
+    {
+        if (serving_)
+            portForwards().serve(true);
+    }
+
+    ~PortForwardsServed()
+    {
+        if (serving_)
+            portForwards().serve(false);
+    }
+
+    PortForwardsServed(const PortForwardsServed&) = delete;
+    PortForwardsServed& operator=(const PortForwardsServed&) = delete;
+
+private:
+    bool serving_;
+};
+#endif
 
 class ActiveEmulatorRegistration final {
 public:
@@ -2338,6 +2386,13 @@ private:
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         arguments.emplace_back(
             kernarium::network::optionArgument(request_.networkMode));
+        /* A test driver's adb reaches adbd's TCP port through the proxy's
+         * listener on loopback, so such a launch keeps the listeners. */
+        if (!listenersStayOnLoopback) {
+            for (auto& argument :
+                 kernarium::network::kernelArguments(request_.networkMode))
+                arguments.emplace_back(std::move(argument));
+        }
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
         /* Android tags heap pointers, so the guest must run with the top byte
@@ -3471,6 +3526,7 @@ int runtimeRun(
 #endif
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
             const auto cameraRequest = request.camera;
+            const auto networkMode = request.networkMode;
 #endif
             /* Every boot's device services end before guest RAM is released. */
             RestartableGuest guest {
@@ -3532,6 +3588,9 @@ int runtimeRun(
                 const ActiveHardwareInputRun hardwareInputRequests;
 #endif
                 const FootprintReporter footprintReporter;
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+                const PortForwardsServed portForwardsServed {networkMode};
+#endif
                 result = kernarium::restart::run(guest);
             }
         }
@@ -3665,30 +3724,87 @@ void runtimeResume(void)
     kernarium::restart::resumeAfterWake(lifecycle, result, [](int) {});
 }
 
-/* Port forwarding (runtime API 63) belongs to a user network that forwards
- * the application's choices, which no guest of this runtime has: an Android
- * guest's network is the host's (network_mode), where a guest service listens
- * on the host itself, and a Linux guest's user network forwards what
- * KERNARIUM_HOST_FORWARD states. Every call says so. */
-int runtimeSetPortForwards(const kernarium_runtime_port_forward*,
-    const kernarium_runtime_port_forward*, kernarium_runtime_port_forward_state*)
+/* Port forwarding (runtime API 63). An Android guest's forwards are the
+ * runtime's for the process (portForwards) and are served while a run's guest
+ * has a network of its own (PortForwardsServed); a Linux guest's user network
+ * forwards what KERNARIUM_HOST_FORWARD states, so every call says so there. */
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+uml::network::GuestPortForward engineForward(const kernarium_runtime_port_forward& forward)
 {
-    return -ENOTSUP;
+    return {forward.id, forward.host_port, forward.guest_port, forward.protocols,
+        forward.enabled, forward.external};
 }
 
-int runtimeEnablePortForwarding(int)
+kernarium_runtime_port_forward_state runtimeForwardState(
+    const uml::network::GuestPortForwardState& state)
 {
+    const auto& forward = state.forward;
+    return {
+        .forward = {forward.id, forward.host_port, forward.guest_port,
+            forward.protocols, forward.enabled, forward.external},
+        .error = state.error,
+        .failed_protocol = state.failed_protocol,
+        .listening = state.listening,
+        .waiting_for_resume = 0,
+    };
+}
+#endif
+
+int runtimeSetPortForwards(const kernarium_runtime_port_forward* before,
+    const kernarium_runtime_port_forward* after, kernarium_runtime_port_forward_state* detail)
+{
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    if (before == nullptr && after == nullptr)
+        return -EINVAL;
+    const auto old = before != nullptr ? engineForward(*before) : uml::network::GuestPortForward {};
+    const auto wanted = after != nullptr ? engineForward(*after) : uml::network::GuestPortForward {};
+    uml::network::GuestPortForwardState state {};
+    const int result = portForwards().change(
+        before != nullptr ? &old : nullptr, after != nullptr ? &wanted : nullptr, &state);
+    if (detail != nullptr)
+        *detail = runtimeForwardState(state);
+    return result;
+#else
+    (void)before;
+    (void)after;
+    (void)detail;
     return -ENOTSUP;
+#endif
 }
 
-int runtimePortForwardStates(kernarium_runtime_port_forward_state*, size_t)
+int runtimeEnablePortForwarding(int enabled)
 {
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    return portForwards().enable(enabled != 0);
+#else
+    (void)enabled;
     return -ENOTSUP;
+#endif
+}
+
+int runtimePortForwardStates(kernarium_runtime_port_forward_state* states, size_t capacity)
+{
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    if (states == nullptr && capacity != 0)
+        return -EINVAL;
+    const auto saved = portForwards().states();
+    for (std::size_t index = 0; index < saved.size() && index < capacity; ++index)
+        states[index] = runtimeForwardState(saved[index]);
+    return static_cast<int>(saved.size());
+#else
+    (void)states;
+    (void)capacity;
+    return -ENOTSUP;
+#endif
 }
 
 int runtimeCheckPortForwards()
 {
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+    return portForwards().check();
+#else
     return -ENOTSUP;
+#endif
 }
 
 int runtimeSetMicrophone(int enabled)

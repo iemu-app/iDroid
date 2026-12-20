@@ -60,6 +60,14 @@ public:
 	int connect(uml::platform::UniqueDescriptor descriptor, std::uint32_t uid,
 		    std::uint32_t type, const darwin_uml_hsock_address &peer,
 		    std::chrono::milliseconds timeout) noexcept;
+	/* Carries `descriptor`, a connection or the datagrams of `source`, a
+	 * peer of this host, into the guest through hostnet0 to `port` (host
+	 * order) of the guest's address (DARWIN_UML_GSOCK_INBOUND): the guest
+	 * receives them as the network's, from source's address. Blocks and
+	 * returns as connect() does; -ENETUNREACH outside tproxy mode. */
+	int inbound(uml::platform::UniqueDescriptor descriptor, std::uint32_t type,
+		    const darwin_uml_hsock_address &source, std::uint16_t port,
+		    std::chrono::milliseconds timeout) noexcept;
 
 	/* The bridge's entries, called by the guest kernel. */
 	[[nodiscard]] int irq_fd() const noexcept;
@@ -110,6 +118,9 @@ private:
 		bool swept{};
 	};
 
+	int open(uml::platform::UniqueDescriptor descriptor,
+		 const struct darwin_uml_gsock_request &request,
+		 std::chrono::milliseconds timeout) noexcept;
 	void run() noexcept;
 	void post(int socket, std::uint32_t ready) noexcept;
 	/* With mutex_ held. */

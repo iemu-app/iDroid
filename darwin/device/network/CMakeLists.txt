@@ -37,6 +37,7 @@ add_library(
     device.cpp
     guest_sockets/forwarder.cpp
     guest_sockets/guest_sockets.cpp
+    guest_sockets/port_forwards.cpp
     host_network/host_network.cpp
     host_sockets/host_sockets.cpp
     host_sockets/translation.cpp

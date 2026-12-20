@@ -1895,14 +1895,28 @@ typedef struct kernarium_runtime_port_forward_state {
 } kernarium_runtime_port_forward_state;
 
 /* One saved record changes on a zero result. Null before adds a record.
- * Null after deletes it. A revocation commits before the worker closes the
- * sockets, so it stays committed even if its replacement fails to bind.
+ * Null after deletes it; before must be the saved record (-ESTALE).
  *
- * No guest of this runtime has a user network that forwards ports: an Android
- * guest's network is the host's (network_mode), where a guest service listens
- * on the host itself, and a Linux guest's forwards are the launch's
- * (KERNARIUM_HOST_FORWARD). set_port_forwards, enable_port_forwarding,
- * port_forward_states and check_port_forwards each return -ENOTSUP. */
+ * An Android guest's forwards are kept for the process and served while a run
+ * uses KERNARIUM_RUNTIME_NETWORK_TPROXY, the guest's own network: a TCP
+ * connection or UDP datagram to host_port of this device (its loopback, or
+ * every interface when external) enters the guest through its network
+ * interface, from the peer's address (the router's for one on this device),
+ * to guest_port of the guest's address, so the guest's firewall and NAT apply
+ * to it. A forward for this device alone on a port below 1024, which iOS
+ * binds on the loopback only for a privileged process, holds every interface
+ * and turns away other devices. The forwards are that network's only way in:
+ * its proxy does not listen on this device for the guest's listeners. With
+ * the host's network a guest service listens on this device itself and
+ * with none there is nothing to reach, so the forwards are kept and not
+ * served (listening 0, error 0). While served, a forward that is on binds
+ * before its change commits: a bind refused returns its error and leaves the
+ * record as it was, unless the change only turns the forward on, which is
+ * kept with the refusal in its state for check_port_forwards to try again.
+ * A TCP connection already made is the guest's and outlives a change of its
+ * forward. waiting_for_resume is always zero. A Linux guest's forwards are
+ * the launch's (KERNARIUM_HOST_FORWARD): each of the four calls returns
+ * -ENOTSUP. */
 typedef int (*kernarium_runtime_set_port_forwards_function)(
     const kernarium_runtime_port_forward* before,
     const kernarium_runtime_port_forward* after,
