@@ -30,6 +30,10 @@ pc as an operand is SIGILL either way; with the helper, the program's SWP and
 SWPB trade tokens through a page it shares with a 64-bit task that uses
 load/store-exclusive pairs on the same words, which stay a permutation of
 the tokens only if every swap is atomic against them.
+abi.quick_syscalls is present and 1, the program's "quick" mode passes (the
+time, resolution and ID calls the host answers at the SVC answer as the
+ordinary calls do, EFAULT where those fault, and faster), and the switch is
+back to its value.
 Prints one line per check and exits with the number of failures.
 """
 
@@ -901,6 +905,22 @@ def check_swp(elf, helper):
     check("SWP is UNDEFINED again", result.returncode == -signal.SIGILL, str(result.returncode))
 
 
+def check_quick(elf):
+    """abi.quick_syscalls: the program's quick mode, with the switch restored."""
+    path = "/proc/sys/abi/quick_syscalls"
+    check("abi.quick_syscalls is present", os.path.exists(path))
+    if not os.path.exists(path):
+        return
+    original = int(read(path))
+    check("abi.quick_syscalls defaults to 1", original == 1, str(original))
+    try:
+        run_program(elf, "quick", "quick system calls", 22)
+    finally:
+        with open(path, "w") as sink:
+            sink.write(f"{original}\n")
+    check("abi.quick_syscalls is back to its value", int(read(path)) == original)
+
+
 def check_parallel(elf):
     """Many AArch32 programs at once, each one on its own."""
     codes = [subprocess.run([elf, "leaf"], stdout=subprocess.DEVNULL).returncode for _ in range(60)]
@@ -981,6 +1001,7 @@ def main():
             build_aarch64_helper(arguments.aarch64_helper) if arguments.aarch64_helper else None
         )
         check_swp(arguments.elf, helper)
+        check_quick(arguments.elf)
         if helper:
             check_exclusives_after_aarch64(arguments.elf, helper)
     print(f"aarch32-probe: {failures} failure(s)", flush=True)

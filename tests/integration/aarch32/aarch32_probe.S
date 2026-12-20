@@ -54,6 +54,16 @@
  *            doing the same with load/store-exclusive pairs, until both have
  *            met each other's token (the "tokens" mode there); the page
  *            holds the result.
+ *   quick    the system calls the host answers at the SVC (bridge ABI 37),
+ *            switched with abi.quick_syscalls, so run as root: the time
+ *            each of clock_gettime64, clock_gettime and gettimeofday gives
+ *            with the answers on lies between two reads with them off, the
+ *            resolutions of clock_getres_time64 and clock_getres match,
+ *            every process and credential ID call (the 16-bit and 32-bit
+ *            ones) answers as with them off, getcpu answers node 0, a time
+ *            stored to no address or to this program's text fails with
+ *            EFAULT, and getppid takes at most two thirds of its time with
+ *            the answers off.  It leaves abi.quick_syscalls at 1.
  */
 
 	.syntax	unified
@@ -196,6 +206,7 @@ _start:
 	mode	s_swp_one, mode_swp_one
 	mode	s_swp_pc, mode_swp_pc
 	mode	s_swp_tokens, mode_swp_tokens
+	mode	s_quick, mode_quick
 
 run_all:
 	lea	r0, s_start
@@ -2746,6 +2757,329 @@ x_arm:
 
 	.arch	armv7-a
 
+/* ---- Quick system calls (mode "quick") ---- */
+
+	.equ	SYS_getuid,	24
+	.equ	SYS_getgid,	47
+	.equ	SYS_geteuid,	49
+	.equ	SYS_getegid,	50
+	.equ	SYS_gettimeofday, 78
+	.equ	SYS_getuid32,	199
+	.equ	SYS_getgid32,	200
+	.equ	SYS_geteuid32,	201
+	.equ	SYS_getegid32,	202
+	.equ	SYS_clock_getres, 264
+	.equ	SYS_getcpu,	345
+	.equ	SYS_clock_getres_time64, 406
+	.equ	Q_CLOCK,	1		/* CLOCK_MONOTONIC */
+	.equ	Q_A,		F_CPU		/* three reads, 16 bytes each */
+	.equ	Q_B,		F_CPU + 0x10
+	.equ	Q_C,		F_CPU + 0x20
+	.equ	Q_TZ,		F_CPU + 0x30
+	.equ	Q_CALLS,	20000		/* getppid calls a timed round makes */
+
+mode_quick:
+	lea	r0, s_start
+	bl	puts
+	mov	r0, #1
+	bl	q_set
+	lea	r1, n_q_switch
+	bl	report
+	bl	t_quick_time
+	bl	t_quick_ids
+	bl	t_quick_faults
+	bl	t_quick_speed
+	mov	r0, #1
+	bl	q_set
+	b	summary
+
+/* abi.quick_syscalls = r0 (0 or 1); r0: 1 if it was written. */
+q_set:
+	push	{r4, r5, r7, lr}
+	add	r4, r0, #'0'
+	strb	r4, [r11, #F_WORK]
+	mov	r4, #'\n'
+	strb	r4, [r11, #F_WORK + 1]
+	lea	r0, s_q_path
+	mov	r1, #1			/* O_WRONLY */
+	sc	SYS_open
+	mov	r5, r0
+	cmp	r0, #0
+	blt	1f
+	add	r1, r11, #F_WORK
+	mov	r2, #2
+	sc	SYS_write
+	mov	r4, r0
+	mov	r0, r5
+	sc	SYS_close
+	cmp	r4, #2
+	moveq	r0, #1
+	popeq	{r4, r5, r7, pc}
+1:	mov	r0, #0
+	pop	{r4, r5, r7, pc}
+
+/* One time read three ways: answers off into Q_A, on into Q_B, off into Q_C.
+ * r0: the system call; r1: 0 for (clock, buffer), 1 for (buffer, time zone).
+ * r0: the three results ORed, 0 when all succeeded. */
+q_read3:
+	push	{r4, r5, r6, r7, lr}
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, #0
+	mov	r0, #0
+	bl	q_set
+	add	r0, r11, #Q_A
+	bl	q_call
+	orr	r6, r6, r0
+	mov	r0, #1
+	bl	q_set
+	add	r0, r11, #Q_B
+	bl	q_call
+	orr	r6, r6, r0
+	mov	r0, #0
+	bl	q_set
+	add	r0, r11, #Q_C
+	bl	q_call
+	orr	r6, r6, r0
+	mov	r0, r6
+	pop	{r4, r5, r6, r7, pc}
+
+/* r0: the buffer; r4: the system call; r5: its form (see q_read3). */
+q_call:
+	push	{r7, lr}
+	cmp	r5, #0
+	addne	r1, r11, #Q_TZ
+	moveq	r1, r0
+	moveq	r0, #Q_CLOCK
+	mov	r7, r4
+	svc	#0
+	pop	{r7, pc}
+
+/* r0, r1: two (32-bit seconds, 32-bit fraction) times; r0: 1 if r0 <= r1. */
+q_le32:
+	ldr	r2, [r0]
+	ldr	r3, [r1]
+	cmp	r2, r3
+	blt	1f
+	bgt	2f
+	ldr	r2, [r0, #4]
+	ldr	r3, [r1, #4]
+	cmp	r2, r3
+	bls	1f
+2:	mov	r0, #0
+	bx	lr
+1:	mov	r0, #1
+	bx	lr
+
+/* r0, r1: two __kernel_timespec (64-bit seconds and nanoseconds);
+ * r0: 1 if r0 <= r1. */
+q_le64:
+	ldr	r2, [r0, #4]
+	ldr	r3, [r1, #4]
+	cmp	r2, r3
+	blt	1f
+	bgt	2f
+	ldr	r2, [r0]
+	ldr	r3, [r1]
+	cmp	r2, r3
+	blo	1f
+	bhi	2f
+	ldr	r2, [r0, #8]
+	ldr	r3, [r1, #8]
+	cmp	r2, r3
+	bls	1f
+2:	mov	r0, #0
+	bx	lr
+1:	mov	r0, #1
+	bx	lr
+
+/* r0: 0 for 32-bit times, 1 for 64-bit ones; r0: 1 if Q_A <= Q_B <= Q_C. */
+q_ordered:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	add	r0, r11, #Q_A
+	add	r1, r11, #Q_B
+	cmp	r4, #0
+	bne	1f
+	bl	q_le32
+	mov	r5, r0
+	add	r0, r11, #Q_B
+	add	r1, r11, #Q_C
+	bl	q_le32
+	b	2f
+1:	bl	q_le64
+	mov	r5, r0
+	add	r0, r11, #Q_B
+	add	r1, r11, #Q_C
+	bl	q_le64
+2:	and	r0, r0, r5
+	pop	{r4, r5, r6, pc}
+
+/* r0, r1: two buffers; r2: their size, a multiple of 4; r0: 1 if equal. */
+q_same:
+1:	subs	r2, r2, #4
+	blt	2f
+	ldr	r3, [r0], #4
+	ldr	r12, [r1], #4
+	cmp	r3, r12
+	beq	1b
+	mov	r0, #0
+	bx	lr
+2:	mov	r0, #1
+	bx	lr
+
+/* A time read: \nr in \form (see q_read3) and \width-bit times in order. */
+.macro q_time_check nr, form, width, name
+	movi	r0, \nr
+	mov	r1, #\form
+	bl	q_read3
+	mov	r4, r0
+	mov	r0, #(\width / 64)
+	bl	q_ordered
+	cmp	r4, #0
+	movne	r0, #0
+	lea	r1, \name
+	bl	report
+.endm
+
+/* A resolution read: \size bytes of the answer match the call's. */
+.macro q_res_check nr, size, name
+	movi	r0, \nr
+	mov	r1, #0
+	bl	q_read3
+	mov	r4, r0
+	add	r0, r11, #Q_A
+	add	r1, r11, #Q_B
+	mov	r2, #\size
+	bl	q_same
+	cmp	r4, #0
+	movne	r0, #0
+	lea	r1, \name
+	bl	report
+.endm
+
+t_quick_time:
+	push	{r4, lr}
+	q_time_check SYS_clock_gettime64, 0, 64, n_q_gettime64
+	q_time_check SYS_clock_gettime, 0, 32, n_q_gettime32
+	q_time_check SYS_gettimeofday, 1, 32, n_q_timeofday
+	q_res_check SYS_clock_getres_time64, 16, n_q_getres64
+	q_res_check SYS_clock_getres, 8, n_q_getres32
+	pop	{r4, pc}
+
+/* \nr answers as with the answers off. */
+.macro q_id nr, name
+	mov	r0, #0
+	bl	q_set
+	sc	\nr
+	mov	r4, r0
+	mov	r0, #1
+	bl	q_set
+	sc	\nr
+	mov	r1, r4
+	lea	r2, \name
+	bl	check_eq
+.endm
+
+t_quick_ids:
+	push	{r4, r7, lr}
+	q_id	SYS_getpid, n_q_getpid
+	q_id	SYS_getppid, n_q_getppid
+	q_id	SYS_gettid, n_q_gettid
+	q_id	SYS_getuid, n_q_getuid
+	q_id	SYS_geteuid, n_q_geteuid
+	q_id	SYS_getgid, n_q_getgid
+	q_id	SYS_getegid, n_q_getegid
+	q_id	SYS_getuid32, n_q_getuid32
+	q_id	SYS_geteuid32, n_q_geteuid32
+	q_id	SYS_getgid32, n_q_getgid32
+	q_id	SYS_getegid32, n_q_getegid32
+	pop	{r4, r7, pc}
+
+t_quick_faults:
+	push	{r4, r7, lr}
+	mov	r0, #1
+	bl	q_set
+	mov	r0, #Q_CLOCK
+	mov	r1, #0
+	sc	SYS_clock_gettime64
+	eq	-14, n_q_null
+	mov	r0, #Q_CLOCK
+	lea	r1, mode_quick
+	sc	SYS_clock_gettime64
+	eq	-14, n_q_text
+	mvn	r0, #0
+	str	r0, [r11, #Q_A]
+	str	r0, [r11, #Q_B]
+	add	r0, r11, #Q_A
+	add	r1, r11, #Q_B
+	mov	r2, #0
+	sc	SYS_getcpu
+	eq	0, n_q_getcpu
+	ldr	r0, [r11, #Q_B]
+	eq	0, n_q_node
+	pop	{r4, r7, pc}
+
+/* r0: abi.quick_syscalls; r0: the best of three rounds of Q_CALLS getppid
+ * calls, in nanoseconds. */
+q_timed:
+	push	{r4, r5, r6, r7, lr}
+	bl	q_set
+	mvn	r6, #0
+	mov	r5, #3
+1:	mov	r0, #Q_CLOCK
+	add	r1, r11, #Q_A
+	sc	SYS_clock_gettime64
+	movi	r4, Q_CALLS
+2:	sc	SYS_getppid
+	subs	r4, r4, #1
+	bne	2b
+	mov	r0, #Q_CLOCK
+	add	r1, r11, #Q_B
+	sc	SYS_clock_gettime64
+	ldr	r0, [r11, #Q_B]
+	ldr	r1, [r11, #Q_A]
+	sub	r0, r0, r1
+	movi	r1, 1000000000
+	mul	r0, r0, r1
+	ldr	r1, [r11, #Q_B + 8]
+	add	r0, r0, r1
+	ldr	r1, [r11, #Q_A + 8]
+	sub	r0, r0, r1
+	cmp	r0, r6
+	movlo	r6, r0
+	subs	r5, r5, #1
+	bne	1b
+	mov	r0, r6
+	pop	{r4, r5, r6, r7, pc}
+
+t_quick_speed:
+	push	{r4, r5, r6, lr}
+	mov	r0, #0
+	bl	q_timed
+	mov	r4, r0
+	mov	r0, #1
+	bl	q_timed
+	mov	r5, r0
+	add	r0, r5, r5, lsl #1
+	add	r1, r4, r4
+	cmp	r0, r1
+	movls	r0, #1
+	movhi	r0, #0
+	lea	r1, n_q_speed
+	bl	report
+	lea	r0, s_q_speed_a
+	bl	puts
+	mov	r0, r5
+	bl	putdec
+	lea	r0, s_q_speed_b
+	bl	puts
+	mov	r0, r4
+	bl	putdec
+	lea	r0, s_q_speed_c
+	bl	puts
+	pop	{r4, r5, r6, pc}
+
 
 /* ---- strings ---- */
 
@@ -2896,6 +3230,33 @@ x_arm:
 	str_	s_swp_one, "swp-one"
 	str_	s_swp_pc, "swp-pc"
 	str_	s_swp_tokens, "swp-tokens"
+	str_	s_quick, "quick"
+	str_	s_q_path, "/proc/sys/abi/quick_syscalls"
+	str_	n_q_switch, "quick: abi.quick_syscalls takes 0 and 1"
+	str_	n_q_gettime64, "quick: clock_gettime64 answers between two calls"
+	str_	n_q_gettime32, "quick: clock_gettime answers between two calls"
+	str_	n_q_timeofday, "quick: gettimeofday answers between two calls"
+	str_	n_q_getres64, "quick: clock_getres_time64 answers as the call"
+	str_	n_q_getres32, "quick: clock_getres answers as the call"
+	str_	n_q_getpid, "quick: getpid"
+	str_	n_q_getppid, "quick: getppid"
+	str_	n_q_gettid, "quick: gettid"
+	str_	n_q_getuid, "quick: getuid"
+	str_	n_q_geteuid, "quick: geteuid"
+	str_	n_q_getgid, "quick: getgid"
+	str_	n_q_getegid, "quick: getegid"
+	str_	n_q_getuid32, "quick: getuid32"
+	str_	n_q_geteuid32, "quick: geteuid32"
+	str_	n_q_getgid32, "quick: getgid32"
+	str_	n_q_getegid32, "quick: getegid32"
+	str_	n_q_null, "quick: clock_gettime64 to no address fails with EFAULT"
+	str_	n_q_text, "quick: clock_gettime64 to the program's text fails with EFAULT"
+	str_	n_q_getcpu, "quick: getcpu succeeds"
+	str_	n_q_node, "quick: getcpu answers node 0"
+	str_	n_q_speed, "quick: getppid takes at most two thirds of its time off"
+	str_	s_q_speed_a, "quick: 20000 getppid calls take "
+	str_	s_q_speed_b, " ns answered, "
+	str_	s_q_speed_c, " ns ordinarily\n"
 	str_	n_sw_old, "swp: Rt gets the old word"
 	str_	n_sw_new, "swp: the word is Rt2"
 	str_	n_sw_byte_old, "swpb: Rt gets the old byte"

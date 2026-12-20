@@ -1401,6 +1401,33 @@ foreach(_engine IN ITEMS gadgets jit)
     )
 endforeach()
 
+# The time and identity system calls the host answers at the SVC (bridge ABI
+# 37) answer as the ordinary calls do: each clock between two ordinary reads,
+# the resolutions, gettimeofday's time zone, distinct real and effective IDs,
+# EFAULT where the ordinary call faults (tagged addresses included), seccomp
+# filters and strict mode, and a tracer's syscall stops; and they are faster
+# than the ordinary calls, so that a kernel that never answers fails. Both
+# engines run it, because the answer is given inside the engine's run.
+foreach(_engine IN ITEMS gadgets jit)
+    uml_add_guest_integration_test(
+        NAME guest-quick-syscalls-${_engine}
+        SCRIPT support/run_guest_probe.py
+        ARGS
+            --probe
+            ${PROJECT_SOURCE_DIR}/tests/integration/kernel/quick_syscalls_probe.cpp
+            "--cxxflags=-Wall -Wextra -Werror -ffreestanding -nostdlib -static -no-pie -fno-stack-protector -fno-exceptions -fno-rtti"
+            --engine
+            ${_engine}
+            --ncpus
+            2
+            --probe-timeout
+            240
+        LABELS guest;kernel;${_engine}
+        TIMEOUT 480
+        CPUS 2
+    )
+endforeach()
+
 # A TLB replay that sends neighbouring user PTEs as one host call maps each
 # page to its own frame and protection, across PMD and batch boundaries and
 # while another thread's invalidations make it walk batches again.
