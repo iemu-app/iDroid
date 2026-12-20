@@ -9,22 +9,24 @@
  * darwin_uml_static_guest_interrupt_sequence() and once from run_common_guest().
  * A change to that resolution shows up here and nowhere else.
  *
- * getpid is deliberately the cheapest syscall the guest kernel offers. There is
- * no I/O, no allocation and no scheduling in it, so what the loop measures is
- * almost entirely the boundary rather than the work behind it - which is the
- * point, and also why the absolute number is meaningless on its own and only a
- * matched A/B of it means anything.
+ * getpgid(0) is deliberately one of the cheapest syscalls that still crosses the
+ * boundary: the host answers getpid and the other time and identity reads at
+ * the SVC without leaving the guest (bridge ABI 37), so they no longer measure
+ * it. There is no I/O, no allocation and no scheduling in getpgid, so what the
+ * loop measures is almost entirely the boundary rather than the work behind
+ * it - which is the point, and also why the absolute number is meaningless on
+ * its own and only a matched A/B of it means anything.
  *
  * Runs as parallel copies under --workers, since the resolution's cost is
  * partly contention on process-global state shared by every vCPU thread.
  *
- * The result is checked: every call must return the same positive pid, so a run
+ * The result is checked: every call must return the same positive group, so a run
  * reporting OK has made all BENCH_ITERATIONS crossings and come back intact.
  */
 
 #include "probe_harness.inc"
 
-	.equ NR_GETPID,		172
+	.equ NR_GETPGID,	155
 
 #ifndef BENCH_ITERATIONS
 #define BENCH_ITERATIONS 2000000
@@ -32,16 +34,18 @@
 	.equ ITERATIONS,	BENCH_ITERATIONS
 
 	probe_start
-	mov	x8, #NR_GETPID
+	mov	x0, #0
+	mov	x8, #NR_GETPGID
 	svc	#0
 	cmp	x0, #0
 	b.le	.Lfailure
-	mov	x19, x0				/* expected pid */
+	mov	x19, x0				/* expected process group */
 	movz	x20, #(ITERATIONS & 0xffff)
 	movk	x20, #((ITERATIONS >> 16) & 0xffff), lsl #16
 
 .Lloop:
-	mov	x8, #NR_GETPID
+	mov	x0, #0
+	mov	x8, #NR_GETPGID
 	svc	#0
 	cmp	x0, x19
 	b.ne	.Lfailure
