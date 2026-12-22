@@ -34,6 +34,12 @@ enum ConsoleReport {
         "Andarium: runtime returned \(result)"
     }
 
+    /// ADB over network opened for the computer whose key the launch stated
+    /// (`AdbKeyLaunch`).
+    static func adbOpen(addresses: [String], port: UInt16) -> String {
+        "Andarium: adb is open to the launch's key at \(addresses.joined(separator: ", ")):\(port)"
+    }
+
     /// The application lost or regained focus (a system alert, such as iOS
     /// asking for local network access, takes it until a person answers).
     static func application(active: Bool) -> String {

@@ -38,6 +38,18 @@ public enum LanAddress {
         return best.map { $0.octets.map { String($0) }.joined(separator: ".") }
     }
 
+    /// Every address a computer may reach the device at, the one to show
+    /// first: with a VPN on the device that can be the tunnel's (`utun`)
+    /// alone. Cellular never counts.
+    public static func all(from addresses: [InterfaceAddress]) -> [String] {
+        let usable = addresses.filter { address in
+            address.isActive && !address.isLoopback && address.octets.count == 4
+                && !address.name.hasPrefix("pdp_ip") && !isUnusable(address.octets)
+        }.map { $0.octets.map { String($0) }.joined(separator: ".") }
+        let first = choose(from: addresses)
+        return (first.map { [$0] } ?? []) + usable.filter { $0 != first }
+    }
+
     private static func isUnusable(_ octets: [UInt8]) -> Bool {
         // 0.0.0.0, loopback, and link-local (no DHCP answer yet).
         octets == [0, 0, 0, 0] || octets[0] == 127 || (octets[0] == 169 && octets[1] == 254)

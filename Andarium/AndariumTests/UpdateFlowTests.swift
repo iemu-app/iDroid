@@ -492,6 +492,25 @@ final class StubDriver: RuntimeDriver {
         while holdsUsbDebuggingReads, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
         return debugging
     }
+    /// The keys the guest trusts, nil while it offers none (`adb.keys`), and
+    /// what it was asked.
+    var guestAdbKeys: [String]?
+    var adbKeysFailure: AdbKeysReply.Failure?
+    private(set) var adbKeyRequests: [AdbKeysRequest] = []
+    var adbKeysOffered: Bool { guestAdbKeys != nil }
+    func adbKeys(_ request: AdbKeysRequest) async throws -> AdbKeysReply {
+        adbKeyRequests.append(request)
+        if adbKeysFailure == nil {
+            switch request {
+            case .list: break
+            case .add(let line): guestAdbKeys?.append(line)
+            case .remove(let line): guestAdbKeys?.removeAll { $0 == line }
+            }
+        }
+        return AdbKeysReply(
+            keys: (guestAdbKeys ?? []).map { .init(line: $0, lastConnected: .now, expires: nil) },
+            window: nil, debugging: debugging == true, failure: adbKeysFailure)
+    }
     /// What Android's storage reads as; a test sets it as a boot would.
     var storage: Bool? = true
     /// How many times the model asked, and a test can hold the answer back.

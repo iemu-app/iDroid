@@ -444,6 +444,9 @@ struct AppEntry {
                 runtime.observeSpeechCheck(appVersion: version)
             }
             model.driver = runtime
+            if let key = AdbKeyLaunch.stated(in: environment, instance: launch.instance) {
+                model.keepAdbOpen(toLaunchKey: key, runtime: runtime)
+            }
             // A start with root that the last session's record shows ended
             // before Android booted was found before there was a driver.
             model.saveRootStateIfPending()

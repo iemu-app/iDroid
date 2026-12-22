@@ -1618,6 +1618,12 @@ final class LiveRuntime: RuntimeDriver {
         await operations.usbDebugging()
     }
 
+    /// Turns the guest's USB debugging on, for a launch that states a
+    /// computer's key (`AdbKeyLaunch`).
+    func allowUsbDebugging() async throws {
+        _ = try await operations.shell("settings put global adb_enabled 1", limit: .seconds(15))
+    }
+
     func storageReady() async -> Bool? {
         await operations.storageReady()
     }
