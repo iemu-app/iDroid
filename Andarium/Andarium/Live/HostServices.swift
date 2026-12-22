@@ -127,6 +127,15 @@ final class HostServices {
             guard let self, self.connected, self.capabilities.contains("ime") else { return }
             self.stream?.send(.keyboardDismissed)
         }
+        // iOS turns dark at sunset, and changes the text size, under an
+        // application that stays in front; Android follows at once. Behind the
+        // screen iOS draws both appearances in turn for its snapshots.
+        input.registerForTraitChanges(
+            [UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]
+        ) { [weak self] (_: GuestTextInputView, _: UITraitCollection) in
+            guard let self, active else { return }
+            sendDeviceConfig()
+        }
         let center = NotificationCenter.default
         for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -537,7 +546,7 @@ final class HostServices {
     /// person nothing until an application in the guest reads its clipboard.
     private func synchronize() {
         guard let stream else { return }
-        if capabilities.contains("config") { stream.send(.config(Self.deviceConfig())) }
+        sendDeviceConfig()
         let pasteboard = UIPasteboard.general
         guard active, capabilities.contains("clipboard"), pasteboard.changeCount != pasteboardSeen else { return }
         pasteboardSeen = pasteboard.changeCount
@@ -549,6 +558,12 @@ final class HostServices {
               text.utf8.count <= HostServicesMessage.maximumClipboard
         else { return }
         stream.send(.clipboard(text: text, sensitive: false))
+    }
+
+    /// Sends the device's settings that Android follows.
+    private func sendDeviceConfig() {
+        guard connected, capabilities.contains("config") else { return }
+        stream?.send(.config(Self.deviceConfig()))
     }
 
     private static func deviceConfig() -> HostServicesConfig {
