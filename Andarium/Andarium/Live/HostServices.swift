@@ -482,9 +482,12 @@ final class HostServices {
         }
     }
 
+    /// The guest's editor is gone: the device's keyboard closes, and a
+    /// hardware keyboard's keys are the display's again without a touch.
     private func endEditing() {
         input.end()
         if input.isFirstResponder { input.resignFirstResponder() }
+        screen?.reclaimHardwareFocus()
     }
 
     /// The device's keyboard over the guest's screen while it types into

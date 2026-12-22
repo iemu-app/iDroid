@@ -470,6 +470,59 @@ struct GuestHardwareInputTests {
         #expect(!bare.isFirstResponder)
     }
 
+    /// Android's buttons beside an editor leave the keyboard open (Termux's
+    /// CTRL, a chat's Send): a touch on the display, or SwiftUI updating it,
+    /// takes no keys from the view that types into the guest, over the display
+    /// or in a region of it. Once that view is done the display has them again.
+    @Test(arguments: [false, true])
+    func theDisplayLeavesTheKeysWithAViewThatTypesIntoTheGuest(inRegion: Bool) async throws {
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let view = GuestMetalView(frame: .zero, device: nil)
+        let input = GuestHardwareInput()
+        view.hardwareInput = input
+        let controller = GuestDisplayViewController(metalView: view)
+        lease.window.rootViewController = controller
+        controller.view.layoutIfNeeded()
+        view.setHardwareFocus(true)
+        #expect(await eventually { view.isFirstResponder })
+
+        let editor = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        let regions = try #require(controller.view.subviews.first { $0 !== view })
+        (inRegion ? regions : view).addSubview(editor)
+        #expect(editor.becomeFirstResponder())
+        let touch = FakeTouch()
+        view.touchesBegan([touch], with: nil)
+        #expect(editor.isFirstResponder, "a touch on the display closed the keyboard")
+        view.touchesEnded([touch], with: nil)
+        view.setHardwareFocus(true)
+        #expect(editor.isFirstResponder, "an update of the display closed the keyboard")
+
+        editor.resignFirstResponder()
+        view.reclaimHardwareFocus()
+        #expect(view.isFirstResponder)
+    }
+
+    @Test func aTouchOnTheDisplayTakesTheKeysBackFromAViewOutsideIt() async throws {
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let controller = UIViewController()
+        lease.window.rootViewController = controller
+        controller.view.layoutIfNeeded()
+        let view = GuestMetalView(frame: controller.view.bounds, device: nil)
+        let input = GuestHardwareInput()
+        view.hardwareInput = input
+        view.setHardwareFocus(true)
+        controller.view.addSubview(view)
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        controller.view.addSubview(field)
+        #expect(field.becomeFirstResponder())
+        let touch = FakeTouch()
+        view.touchesBegan([touch], with: nil)
+        #expect(view.isFirstResponder)
+        view.touchesEnded([touch], with: nil)
+    }
+
     @Test func hidingTheSoftwareKeyboardKeepsTheSameDisplaysHardwareFocus() async throws {
         let lease = try await HostWindow.take()
         defer { lease.give() }

@@ -581,6 +581,17 @@ final class GuestDisplayViewController: UIViewController {
     }
 }
 
+private extension UIView {
+    /// The first responder among this view and the views in it.
+    var firstResponderInside: UIView? {
+        if isFirstResponder { return self }
+        for view in subviews {
+            if let found = view.firstResponderInside { return found }
+        }
+        return nil
+    }
+}
+
 /// The view that holds the display and its regions' views; with the guest's
 /// own elements (`GuestDisplayViewController.accessibilityContent`) it is
 /// their container, and VoiceOver finds them in the order the application
@@ -1361,13 +1372,26 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     }
 
     private func claimKeyboardFocus() {
-        guard window != nil, !isFirstResponder else { return }
+        guard window != nil, !isFirstResponder, !guestViewHasKeys else { return }
         becomeFirstResponder()
     }
 
-    /// A touch on the display is the person turning to the guest: it takes
-    /// the keys back from anything that had them.
-    private func reclaimHardwareFocus() {
+    /// Whether another view of the guest's screen has the keys: one over the
+    /// display (the application's text input for an editor of the guest's) or
+    /// one in a region of it (a web page). What the person types there is
+    /// already the guest's, and only the guest says when it ends: taking the
+    /// keys would close the device's keyboard at a touch on a button beside
+    /// the editor, which on Android leaves the keyboard open.
+    private var guestViewHasKeys: Bool {
+        let screen: UIView = superview as? GuestDisplayContainerView ?? self
+        guard let holder = screen.firstResponderInside else { return false }
+        return holder !== self
+    }
+
+    /// Takes the keys back for the guest from anything outside its screen
+    /// that had them: at a touch on the display, which is the person turning
+    /// to the guest, and when the application's text input over it is done.
+    func reclaimHardwareFocus() {
         if hardwareFocusWanted { claimKeyboardFocus() }
     }
 
