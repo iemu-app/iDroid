@@ -1027,13 +1027,13 @@ struct LanAddressTests {
         let addresses = [
             address("lo0", [127, 0, 0, 1], loopback: true),
             address("pdp_ip0", [10, 77, 3, 9]),
-            address("utun2", [100, 64, 0, 2]),
+            address("utun2", [203, 0, 113, 2]),
             address("en1", [192, 0, 2, 5], active: false),
             address("en0", [192, 0, 2, 23]),
             address("en4", [169, 254, 12, 1]),
         ]
-        #expect(LanAddress.all(from: addresses) == ["192.0.2.23", "100.64.0.2"])
-        #expect(LanAddress.all(from: Array(addresses.prefix(3))) == ["100.64.0.2"])
+        #expect(LanAddress.all(from: addresses) == ["192.0.2.23", "203.0.113.2"])
+        #expect(LanAddress.all(from: Array(addresses.prefix(3))) == ["203.0.113.2"])
         #expect(LanAddress.all(from: []).isEmpty)
     }
 
