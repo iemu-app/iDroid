@@ -463,7 +463,7 @@ final class LauncherOverlayView: UIView {
         let relative = LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(motion.card.frame.midY),
                                                        to: Double(target.midY))
         let corner = anchor.map { $0.width * LauncherZoom.iconCornerShare } ?? LauncherMotionView.corner
-        motion.settle(to: target, progress: 0, icon: anchor == nil ? 0 : 1, corner: corner, alpha: anchor == nil ? 0 : 1,
+        motion.settle(to: target, progress: 0, ontoIcon: anchor != nil, corner: corner, alpha: anchor == nil ? 0 : 1,
                       spring: .home, velocity: relative, catchable: false) { [weak self, weak motion, weak launcher] in
             self?.cover(motion) { launcher?.homeRegionShown ?? true }
         }
@@ -550,14 +550,15 @@ final class LauncherOverlayView: UIView {
         let start = LauncherZoom.anchor(icon: anchor, in: guest)
         made.show(card: start, progress: 0)
         made.card.layer.cornerRadius = start.width * LauncherZoom.iconCornerShare
-        // From its icon the card is the icon at first; from the middle it fades in.
+        // From its icon the card is the icon alone at first, and the app comes
+        // in as it grows; from the middle it fades in.
         made.card.iconShown = anchor == nil ? 0 : 1
+        made.card.appShown = anchor == nil ? 1 : 0
         made.card.alpha = anchor == nil ? 0 : 1
         addSubview(made)
         motion = made
         // No frame is copied for the cards while the motion covers the guest.
         launcher.gestureDidChange(moving: true)
-        UIView.animate(withDuration: 0.16, delay: 0.04, options: [.curveEaseOut]) { made.card.iconShown = 0 }
         made.run(.open, velocity: 0, catchable: false, {
             made.card.frame = guest
             made.card.layer.cornerRadius = 0
@@ -565,6 +566,7 @@ final class LauncherOverlayView: UIView {
             made.card.layoutIfNeeded()
             made.recede(1)
         }, completion: { [weak self, weak made] in self?.cover(made, readyWhenDone: true, until: ready) })
+        if anchor != nil { made.crossFade(icon: start.width) }
         return true
     }
 

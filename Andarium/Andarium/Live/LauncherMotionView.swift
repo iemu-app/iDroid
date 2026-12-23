@@ -6,8 +6,8 @@ import UIKit
 /// An app as the launcher's motion moves it: a card that clips what it
 /// shows (a copy of the display, a task's last frame, or a plain screen with
 /// the app's icon), the guest's screen in it filling the card as an aspect
-/// fill would, and over it the app's icon, which shows as the card becomes
-/// the icon on Home.
+/// fill would, and over it the app's icon, which takes its place as the card
+/// becomes the icon on Home.
 final class LauncherMotionCard: UIView {
     private let content: UIView
     private let contentSize: CGSize
@@ -21,6 +21,12 @@ final class LauncherMotionCard: UIView {
         set { icon.alpha = newValue }
     }
 
+    /// How much of the app shows, 0 to 1.
+    var appShown: CGFloat {
+        get { content.alpha }
+        set { content.alpha = newValue }
+    }
+
     init(content: UIView, size: CGSize, screen: CGRect, icon image: UIImage?) {
         self.content = content
         contentSize = size
@@ -32,7 +38,9 @@ final class LauncherMotionCard: UIView {
         content.bounds = CGRect(origin: .zero, size: size)
         addSubview(content)
         icon.image = image
-        icon.contentMode = .scaleAspectFill
+        // Whole and centred: an icon that is not square (a round one) keeps
+        // its shape on a card that is not.
+        icon.contentMode = .scaleAspectFit
         icon.alpha = 0
         addSubview(icon)
     }
@@ -89,6 +97,7 @@ final class LauncherMotionView: UIView {
     private var animator: UIViewPropertyAnimator?
     private weak var lent: UIView?
     private var wait: LauncherMotionWait?
+    private var crossFade: LauncherCrossFade?
     /// Whether the running spring takes the app back to full size, which a
     /// finger may stop.
     private(set) var catchable = false
@@ -176,6 +185,7 @@ final class LauncherMotionView: UIView {
         animator?.stopAnimation(true)
         animator = nil
         catchable = false
+        stopCrossFade()
         place(frame, progress: progress)
     }
 
@@ -192,6 +202,7 @@ final class LauncherMotionView: UIView {
         animator?.stopAnimation(true)
         animator = nil
         catchable = false
+        stopCrossFade()
         let fromLeft = offset > 0
         if let neighbor, neighbor.tag != (fromLeft ? 1 : 2) {
             neighbor.removeFromSuperview()
@@ -236,35 +247,52 @@ final class LauncherMotionView: UIView {
 
     /// The card to `frame` on `spring`, with `velocity` (UIKit's relative
     /// one); `progress` is the card progress there, for its corner and the
-    /// dimming, `icon` how much the icon covers it there, and `alpha` the
-    /// card's opacity there.
-    func settle(to frame: CGRect, progress: Double, icon: CGFloat = 0, corner: CGFloat? = nil, alpha: CGFloat = 1,
-                spring: LauncherSpring, velocity: Double, catchable: Bool,
+    /// dimming, `ontoIcon` whether `frame` is the app's icon, which it
+    /// becomes on the way, and `alpha` the card's opacity there.
+    func settle(to frame: CGRect, progress: Double, ontoIcon: Bool = false, corner: CGFloat? = nil,
+                alpha: CGFloat = 1, spring: LauncherSpring, velocity: Double, catchable: Bool,
                 completion: @escaping () -> Void) {
-        // The icon comes in over the later part of the way, as on iOS.
-        let iconLater = icon > card.iconShown
         run(spring, velocity: velocity, catchable: catchable, {
             self.place(frame, progress: progress)
             if let corner { self.card.layer.cornerRadius = corner }
             self.card.alpha = alpha
             self.neighbor?.frame = Self.beside(frame, fromLeft: self.neighbor?.tag == 1)
             self.neighbor?.layoutIfNeeded()
-            if !iconLater { self.card.iconShown = icon }
-        }, later: iconLater ? { self.card.iconShown = icon } : nil, completion: completion)
+            if !ontoIcon {
+                self.card.iconShown = 0
+                self.card.appShown = 1
+            }
+        }, completion: completion)
+        if ontoIcon { crossFade(icon: frame.width) }
     }
 
-    /// The motion's own animation, on `spring`; `changes` may set anything,
-    /// and `later` begins a third of the way in.
+    /// The icon and the app cross-fade by how far the card is from the
+    /// icon, of `icon`'s width, as the running spring moves it
+    /// (`LauncherZoom.iconShown`), each frame until the motion ends or
+    /// something else moves the card.
+    func crossFade(icon width: CGFloat) {
+        stopCrossFade()
+        let made = LauncherCrossFade(card: card, icon: width, screen: screen.width)
+        crossFade = made
+        made.start()
+    }
+
+    private func stopCrossFade() {
+        crossFade?.stop()
+        crossFade = nil
+    }
+
+    /// The motion's own animation, on `spring`; `changes` may set anything.
     func run(_ spring: LauncherSpring, velocity: Double, catchable: Bool, _ changes: @escaping () -> Void,
-             later: (() -> Void)? = nil, completion: @escaping () -> Void) {
+             completion: @escaping () -> Void) {
         animator?.stopAnimation(true)
+        stopCrossFade()
         let timing = UISpringTimingParameters(
             mass: 1, stiffness: spring.stiffness, damping: spring.damping,
             initialVelocity: CGVector(dx: velocity, dy: velocity))
         let made = UIViewPropertyAnimator(duration: spring.settlingTime, timingParameters: timing)
         made.isUserInteractionEnabled = false
         made.addAnimations(changes)
-        if let later { made.addAnimations(later, delayFactor: 0.33) }
         made.addCompletion { [weak self, weak made] position in
             guard let self, self.animator === made else { return }
             self.animator = nil
@@ -281,6 +309,7 @@ final class LauncherMotionView: UIView {
         animator?.stopAnimation(true)
         animator = nil
         catchable = false
+        stopCrossFade()
         return card.frame
     }
 
@@ -311,6 +340,7 @@ final class LauncherMotionView: UIView {
     func end() {
         wait?.cancel()
         wait = nil
+        stopCrossFade()
         animator?.stopAnimation(true)
         animator = nil
         catchable = false
@@ -330,6 +360,42 @@ final class LauncherMotionView: UIView {
     private static func beside(_ frame: CGRect, fromLeft: Bool) -> CGRect {
         let gap = frame.width * 0.04
         return frame.offsetBy(dx: (fromLeft ? -1 : 1) * (frame.width + gap), dy: 0)
+    }
+}
+
+/// The cross-fade of a card's icon and app, a frame at a time, by the
+/// card's width on screen as a spring moves it.
+private final class LauncherCrossFade: NSObject {
+    private weak var card: LauncherMotionCard?
+    private let icon: Double
+    private let screen: Double
+    private var link: CADisplayLink?
+
+    init(card: LauncherMotionCard, icon: CGFloat, screen: CGFloat) {
+        self.card = card
+        self.icon = Double(icon)
+        self.screen = Double(screen)
+    }
+
+    func start() {
+        let made = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        made.add(to: .main, forMode: .common)
+        link = made
+        tick(made)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let card else { return stop() }
+        // A card not drawn yet is where it was put, not where it goes.
+        guard let width = card.layer.presentation()?.bounds.width else { return }
+        let distance = LauncherZoom.distance(width: Double(width), icon: icon, screen: screen)
+        card.iconShown = CGFloat(LauncherZoom.iconShown(at: distance))
+        card.appShown = CGFloat(LauncherZoom.appShown(at: distance))
     }
 }
 

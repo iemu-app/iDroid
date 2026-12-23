@@ -256,6 +256,33 @@ struct LauncherMotionTests {
         #expect(LauncherZoom.fill(CGSize(width: 60, height: 60), shape: .zero) == CGRect(x: 0, y: 0, width: 60, height: 60))
     }
 
+    @Test func anAppBecomesItsIconOnTheWay() {
+        #expect(LauncherZoom.distance(width: 60, icon: 60, screen: 400) == 0)
+        #expect(LauncherZoom.distance(width: 400, icon: 60, screen: 400) == 1)
+        #expect(LauncherZoom.distance(width: 230, icon: 60, screen: 400) == 0.5)
+        // A spring's overshoot stays at the ends.
+        #expect(LauncherZoom.distance(width: 50, icon: 60, screen: 400) == 0)
+        #expect(LauncherZoom.distance(width: 420, icon: 60, screen: 400) == 1)
+        #expect(LauncherZoom.distance(width: 80, icon: 400, screen: 400) == 0)
+        // The app at full size and well on the way; its icon alone before it lands, with nothing of the app round it.
+        for distance in [1, 0.5, 0.42] {
+            #expect(LauncherZoom.iconShown(at: distance) == 0 && LauncherZoom.appShown(at: distance) == 1)
+        }
+        #expect(LauncherZoom.iconShown(at: LauncherZoom.iconFull) == 1)
+        #expect(LauncherZoom.iconShown(at: 0) == 1 && LauncherZoom.appShown(at: 0) == 0)
+        #expect(LauncherZoom.appShown(at: 0.15) == 0)
+        // The icon comes in before the app goes, so the card never shows what is behind it.
+        var last = (icon: 1.0, app: 0.0)
+        for step in 0...100 {
+            let distance = Double(step) / 100
+            let icon = LauncherZoom.iconShown(at: distance)
+            let app = LauncherZoom.appShown(at: distance)
+            #expect(icon <= last.icon && app >= last.app)
+            #expect(icon + app >= 1 - 1e-12)
+            last = (icon, app)
+        }
+    }
+
     @Test func onlyOneAppsSceneClosesOntoItsIcon() {
         let mail = AndroidComponent(identifier: "com.example.mail/com.example.mail.Main")
         #expect(LauncherZoom.closesOntoIcon(LauncherTask(id: 1, component: mail, label: "Mail", user: 0)))

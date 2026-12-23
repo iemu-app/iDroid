@@ -183,6 +183,33 @@ public enum LauncherZoom {
         return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
     }
 
+    /// How far a card is from its icon, 0 at the icon's width to 1 at the
+    /// screen's, by its width.
+    public static func distance(width: Double, icon: Double, screen: Double) -> Double {
+        guard screen - icon > 0.5 else { return width > icon ? 1 : 0 }
+        return min(1, max(0, (width - icon) / (screen - icon)))
+    }
+
+    /// How much an app's icon covers its card `distance` from the icon, and
+    /// how much of the app shows under it: the two cross-fade on the way,
+    /// as iOS's do, so an app closing has become its icon before it lands,
+    /// and an icon that does not fill its square (a round one) lands alone.
+    public static func iconShown(at distance: Double) -> Double {
+        1 - smoothStep(distance, from: iconFull, to: 0.42)
+    }
+
+    public static func appShown(at distance: Double) -> Double {
+        smoothStep(distance, from: 0.15, to: 0.35)
+    }
+
+    /// The distance within which the icon alone covers the card.
+    public static let iconFull = 0.2
+
+    private static func smoothStep(_ value: Double, from start: Double, to end: Double) -> Double {
+        let share = min(1, max(0, (value - start) / (end - start)))
+        return share * share * (3 - 2 * share)
+    }
+
     /// Whether an app closing goes onto its icon: one app's scene, which
     /// neither Android's split screen nor a desktop window is.
     public static func closesOntoIcon(_ task: LauncherTask?) -> Bool {
