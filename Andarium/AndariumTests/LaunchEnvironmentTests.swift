@@ -149,6 +149,8 @@ struct LaunchEnvironmentTests {
         let off = entry.makeModel(environment: ["ANDARIUM_BACKGROUND_MODES": "off"])
         #expect(off.backgroundModes == .off)
         #expect(off.backgroundOffer.modes == [.pause])
+        let window = entry.makeModel(environment: ["ANDARIUM_BACKGROUND_MODES": "pictureInPicture"])
+        #expect(window.backgroundModes == BackgroundModeAvailability(isOn: true, stated: .pictureInPicture))
         // The probe's model is made apart from the ordinary one's.
         #expect(entry.makeModel(environment: ["ANDARIUM_INPUT_PROBE": "1"]).backgroundModes == .on)
         #expect(

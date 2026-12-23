@@ -40,12 +40,15 @@ public enum MediaPassthrough {
 /// whatever it stores, and there is no choice to show.
 public struct BackgroundModeOffer: Equatable, Sendable {
     public private(set) var modes: [BackgroundMode]
+    /// The mode the launch states in place of the stored one, or nil.
+    private let stated: BackgroundMode?
 
     public init(
         mediaPassthrough: Bool, pictureInPicture: Bool = false,
         availability: BackgroundModeAvailability = .on
     ) {
         modes = [.pause]
+        stated = availability.stated
         guard availability.isOn else { return }
         if mediaPassthrough { modes.append(.media) }
         if pictureInPicture { modes.append(.pictureInPicture) }
@@ -64,10 +67,12 @@ public struct BackgroundModeOffer: Equatable, Sendable {
     /// then, since a menu of one choice decides nothing.
     public var isChoice: Bool { modes.count > 1 }
 
-    /// The mode in force for the one the guest stores: the stored one where it
-    /// works, Pause where it does not. The stored choice is kept as it is, so
-    /// that an image that offers it brings it back.
+    /// The mode in force for the one the guest stores: the stored one, or the
+    /// one the launch states in its place, where it works, Pause where it does
+    /// not. The stored choice is kept as it is, so that an image that offers it
+    /// brings it back.
     public func effective(_ stored: BackgroundMode) -> BackgroundMode {
-        modes.contains(stored) ? stored : .pause
+        let mode = stated ?? stored
+        return modes.contains(mode) ? mode : .pause
     }
 }

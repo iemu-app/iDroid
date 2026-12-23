@@ -142,9 +142,10 @@ nonisolated enum AudioCushionLaunch {
 
 /// Whether a launch turns the two background modes that keep Android running
 /// behind the screen off (`ANDARIUM_BACKGROUND_MODES=off`;
-/// `BackgroundModeAvailability`). Anything else, and no setting, leaves them
-/// offered. Off, the mode in force is Pause, nothing names the others and the
-/// stored choice stays as it is. It is read once, at the launch, and is no
+/// `BackgroundModeAvailability`), or states the one its run has (`pause`,
+/// `media` or `pictureInPicture`). Anything else, and no setting, leaves them
+/// offered and the guest's own. Off, the mode in force is Pause and nothing
+/// names the others. The stored choice stays as it is. It is read once, at the launch, and is no
 /// setting that `LaunchOverrides` holds, so a launch that states only it is
 /// still the person's own.
 nonisolated enum BackgroundModesLaunch {

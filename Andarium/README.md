@@ -455,7 +455,8 @@ show the end screen and require reopening the app.
   67), since an inactive one takes it out of Now Playing. Both modes close the
   microphone,
   pause on phone calls (`LiveCallProbe`), and can be disabled for testing with
-  `ANDARIUM_BACKGROUND_MODES=off`. Limits: `SILENT` detection (~60 s) is
+  `ANDARIUM_BACKGROUND_MODES=off`; with `pause`, `media` or `pictureInPicture`
+  there a launch states its run's mode over the guest's stored one. Limits: `SILENT` detection (~60 s) is
   guest-wide and counts periods discarded while output is unavailable. Opt-in
   guest coverage: `MediaBackgroundGuestTests`.
 - **No Google apps, on purpose.** First-boot screen and every Send feedback

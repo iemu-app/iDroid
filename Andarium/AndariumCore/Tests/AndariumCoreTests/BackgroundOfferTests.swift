@@ -93,6 +93,24 @@ struct BackgroundOfferTests {
         }
     }
 
+    @Test func aLaunchThatNamesAModeHasItInForceWhateverTheGuestStores() {
+        let named: [(String, BackgroundMode)] = [
+            ("pause", .pause), ("media", .media), ("pictureInPicture", .pictureInPicture),
+        ]
+        for (value, mode) in named {
+            let availability = BackgroundModeAvailability(launchValue: value)
+            #expect(availability.isOn && availability.stated == mode, "\(value)")
+            let both = BackgroundModeOffer(mediaPassthrough: true, pictureInPicture: true, availability: availability)
+            #expect(both.modes == [.pause, .media, .pictureInPicture], "\(value)")
+            // It works no better there than the same choice of a person.
+            let neither = BackgroundModeOffer(mediaPassthrough: false, availability: availability)
+            for stored in BackgroundMode.allCases {
+                #expect(both.effective(stored) == mode, "\(value), stored \(stored)")
+                #expect(neither.effective(stored) == .pause, "\(value), stored \(stored)")
+            }
+        }
+    }
+
     @Test func anOfferThatIsNotToldOffersTheModesWhereTheyWork() {
         #expect(BackgroundModeOffer(mediaPassthrough: true, pictureInPicture: true).modes == [.pause, .media, .pictureInPicture])
         #expect(BackgroundModeOffer(mediaPassthrough: true).modes == [.pause, .media])
