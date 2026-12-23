@@ -25,6 +25,9 @@ public enum LauncherMessage: Equatable, Sendable {
     /// Slide Over's bubbles, while the guest is Android's bubble bar (a
     /// guest whose `hello` names `launcher.slideover`); none once it is not.
     case bubbles(LauncherBubbles)
+    /// A task asked to be one side of Android's split screen (its window
+    /// handle's menu): the host's cards choose the task beside it.
+    case splitSelect(task: Int, position: LauncherSplitPosition)
     // The host's. `animate` false on `open`, `task` and `goHome` (a guest
     // whose `hello` names `launcher.motion`) asks for no window animation of
     // Android's: the host draws the motion itself.
@@ -269,6 +272,8 @@ extension LauncherMessage {
             return (["t": "launcher.split", "first": first, "second": second], Data())
         case let .splitOpen(key, position):
             return (app("launcher.split.open", key).merging(["position": position.rawValue]) { $1 }, Data())
+        case let .splitSelect(task, position):
+            return (["t": "launcher.split.select", "task": task, "position": position.rawValue], Data())
         case let .goHome(animate, cards):
             var header = animated(["t": "launcher.home.go"], animate)
             if cards { header["cards"] = true }
@@ -398,6 +403,11 @@ extension LauncherMessage {
                 throw malformed
             }
             return .splitOpen(try app(), position: position)
+        case "launcher.split.select":
+            guard let position = (fields["position"] as? String).flatMap(LauncherSplitPosition.init) else {
+                throw malformed
+            }
+            return .splitSelect(task: try int("task"), position: position)
         case "launcher.home.go":
             return .goHome(animate: animate, cards: fields["cards"] as? Bool ?? false)
         case "launcher.mode":

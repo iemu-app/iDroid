@@ -24,9 +24,11 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     /// What the cards ask while a split screen waits for its second task.
     private let prompt = UILabel()
     private var cards: [LauncherCardView] = []
-    /// The task whose card's menu chose Split Screen; the next card tapped
-    /// goes beside it.
+    /// The task whose card's menu chose Split Screen, or that asked for it
+    /// itself; the next card tapped goes beside it.
     private var splitFirst: LauncherTask?
+    /// The side of Android's split screen `splitFirst` goes to.
+    private var splitPosition = LauncherSplitPosition.first
     private var shownForeground: Int?
     private var placedOnce = false
     /// The guest's screen in this view's superview's points: the cards take its shape.
@@ -236,6 +238,18 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     private func offerSplit(for card: LauncherCardView) {
         guard offersSplit(for: card) else { return }
         splitFirst = card.task
+        splitPosition = .first
+        updateSplitChoice()
+        UIAccessibility.post(notification: .screenChanged, argument: prompt)
+    }
+
+    /// The cards wait for the task beside `task`, which asked to be the
+    /// `position` side of Android's split screen; a task without a card of
+    /// its own cannot.
+    func chooseSplit(for task: LauncherTask, at position: LauncherSplitPosition) {
+        guard launcher?.offersSplit == true, cards.contains(where: { $0.tasks.map(\.id) == [task.id] }) else { return }
+        splitFirst = task
+        splitPosition = position
         updateSplitChoice()
         UIAccessibility.post(notification: .screenChanged, argument: prompt)
     }
@@ -268,7 +282,11 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
                 updateSplitChoice()
             } else if card.tasks.count == 1 {
                 splitFirst = nil
-                launcher.split(first, with: card.task)
+                if splitPosition == .first {
+                    launcher.split(first, with: card.task)
+                } else {
+                    launcher.split(card.task, with: first)
+                }
                 dismiss()
             }
             return

@@ -156,6 +156,8 @@ final class LauncherHost {
         case let .bubbles(state):
             bubbles = state
             launcher?.bubbles = state
+        case let .splitSelect(task, position):
+            launcher?.splitSelect(task: task, position: position)
         case .open, .task, .split, .splitOpen, .goHome, .mode, .back, .panel, .cards, .layout, .appearance, .info, .search,
              .slideOver, .bubble:
             break
@@ -858,6 +860,16 @@ final class NativeLauncher {
     func split(_ first: LauncherTask, with second: LauncherTask) {
         guard offersSplit else { return }
         send(.split(first: first.id, second: second.id))
+    }
+
+    /// Task `id` asked to be the `position` side of Android's split screen
+    /// (its window handle's menu): the cards open for the person to choose
+    /// the task beside it, as Launcher3's overview does.
+    func splitSelect(task id: Int, position: LauncherSplitPosition) {
+        guard offersSplit, let task = tasks.tasks.first(where: { $0.id == id }) else { return }
+        // What shows now has the handle's menu over the task: no frame is copied for its card.
+        showOverviewFromGesture()
+        overlay.chooseSplit(for: task, at: position)
     }
 
     func remove(_ task: LauncherTask) {

@@ -242,6 +242,12 @@ final class LauncherOverlayView: UIView {
         launcher.dockJoinsCards(view)
     }
 
+    /// The cards wait for the task beside `task`, which goes at `position`
+    /// of Android's split screen (a request of the task's own).
+    func chooseSplit(for task: LauncherTask, at position: LauncherSplitPosition) {
+        overview?.chooseSplit(for: task, at: position)
+    }
+
     func hideOverview(animated: Bool) {
         guard let view = overview else { return }
         overview = nil

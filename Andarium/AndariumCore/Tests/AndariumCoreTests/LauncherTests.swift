@@ -51,6 +51,7 @@ struct LauncherTests {
             .home(LauncherHomeState(visible: true, region: 7, navigation: .gestures, gestureInset: 66)),
             .home(LauncherHomeState(visible: false, region: 7, navigation: .buttons, gestureInset: 0)),
             .home(LauncherHomeState(visible: false, region: 7, navigation: .gestures, gestureInset: 66, rotation: 3)),
+            .splitSelect(task: 31, position: .second),
             .files(changed: ["apps", "icons"], generation: 12),
             .tasks(LauncherTaskList(tasks: [
                 LauncherTask(id: 31, component: Self.mail, label: "Mail", user: 0),
@@ -191,6 +192,17 @@ struct LauncherTests {
         }
         #expect(try header(.launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .buttons,
                                                              gestureInset: 0)))).0.contains("rotation") == false)
+    }
+
+    @Test func aSplitRequestNamesItsTaskAndSide() throws {
+        #expect(try decode(#"{"t":"launcher.split.select","task":12,"position":"first"}"#)
+            == .launcher(.splitSelect(task: 12, position: .first)))
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.split.select","task":12,"position":"middle"}"#)
+        }
+        #expect(throws: HostServicesMessage.Failure.malformed) {
+            try decode(#"{"t":"launcher.split.select","position":"second"}"#)
+        }
     }
 
     @Test func aBarThisSideDoesNotKnowIsNotDrawn() throws {
