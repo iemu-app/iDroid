@@ -107,13 +107,18 @@ public struct LauncherHomeState: Equatable, Sendable {
     /// not turn with the device (an iPhone's) has Android turn its picture
     /// inside it, and what the host draws over the picture turns with it.
     public var rotation: Int
+    /// Whether SystemUI's shade (its notifications or quick settings) is
+    /// open or opening over what shows: a frame copied then is not the app's.
+    public var shade: Bool
 
-    public init(visible: Bool, region: Int, navigation: Navigation, gestureInset: Int, rotation: Int = 0) {
+    public init(visible: Bool, region: Int, navigation: Navigation, gestureInset: Int, rotation: Int = 0,
+                shade: Bool = false) {
         self.visible = visible
         self.region = region
         self.navigation = navigation
         self.gestureInset = gestureInset
         self.rotation = rotation
+        self.shade = shade
     }
 
     /// The height in guest pixels of the strip at the bottom of a Home that
@@ -240,6 +245,7 @@ extension LauncherMessage {
             var header: [String: Any] = ["t": "launcher.home", "visible": state.visible, "region": state.region,
                                          "nav": state.navigation.rawValue, "gestureInset": state.gestureInset]
             if state.rotation != 0 { header["rotation"] = state.rotation }
+            if state.shade { header["shade"] = true }
             return (header, Data())
         case let .files(changed, generation):
             return (["t": "launcher.files", "changed": changed, "generation": generation], Data())
@@ -352,7 +358,8 @@ extension LauncherMessage {
             let rotation = LauncherJSON.int(fields["rotation"]).flatMap { (0...3).contains($0) ? $0 : nil } ?? 0
             return .home(LauncherHomeState(
                 visible: try bool("visible"), region: try int("region"), navigation: navigation,
-                gestureInset: min(max(inset, 0), LauncherHomeState.largestInset), rotation: rotation))
+                gestureInset: min(max(inset, 0), LauncherHomeState.largestInset), rotation: rotation,
+                shade: fields["shade"] as? Bool ?? false))
         case "launcher.files":
             return .files(changed: fields["changed"] as? [String] ?? [],
                           generation: LauncherJSON.int(fields["generation"]) ?? 0)

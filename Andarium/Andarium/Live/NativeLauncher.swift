@@ -684,8 +684,11 @@ final class NativeLauncher {
         }
     }
 
-    /// Android's Home gesture over Home: its panels close, or the first page comes.
+    /// Android's Home gesture over Home: SystemUI's shade over it closes, as
+    /// Android's Home closes it; else Home's panels close, or the first page
+    /// comes.
     func homeAgain() {
+        if home.shade { return goHome() }
         homeModel.homeAgain()
     }
 
@@ -1086,13 +1089,14 @@ final class NativeLauncher {
 
     /// The task whose frame shows now, when it is one.
     private func captureTarget(active: Bool) -> Int? {
-        LauncherCapture.task(tasks, homeVisible: home.visible, overviewShown: overviewShown, active: active,
-                             gesture: gestureMoving)
+        LauncherCapture.task(tasks, homeVisible: home.visible, overviewShown: overviewShown, shade: home.shade,
+                             active: active, gesture: gestureMoving)
     }
 
-    /// Copies the frame shown for task `id`, upright as Android draws it.
+    /// Copies the frame shown for task `id`, upright as Android draws it;
+    /// none while SystemUI's shade is over it.
     func capture(_ id: Int) {
-        guard let image = screen?.copyShownFrame(pixelWidth: LauncherCapture.pixelWidth) else { return }
+        guard !home.shade, let image = screen?.copyShownFrame(pixelWidth: LauncherCapture.pixelWidth) else { return }
         thumbnails.record(LauncherOverlayFrame.upright(image, turns: home.rotation), for: id)
     }
 

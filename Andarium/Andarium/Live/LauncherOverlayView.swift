@@ -362,13 +362,20 @@ final class LauncherOverlayView: UIView {
 
     /// The motion of a swipe, made the first time the app moves: a card of
     /// what showed as the finger went down, over Home where Home's view is
-    /// free to lend.
+    /// free to lend. SystemUI's shade over the app is not the app's: its
+    /// card is then the app's last frame before the shade came.
     private func swipeMotion() -> LauncherMotionView? {
         if let motion { return motion }
         guard let launcher, let copy = shown else { return nil }
         let guest = guestRect
-        let card = LauncherMotionCard(content: copy, size: bounds.size, screen: guest,
-                                      icon: launcher.icon(for: launcher.tasks.foregroundTask?.component))
+        let task = launcher.tasks.foregroundTask
+        let card: LauncherMotionCard
+        if launcher.home.shade, let task {
+            card = self.card(of: task)
+        } else {
+            card = LauncherMotionCard(content: copy, size: bounds.size, screen: guest,
+                                      icon: launcher.icon(for: task?.component))
+        }
         let made = LauncherMotionView(frame: bounds, screen: guest, card: card, dark: dark)
         // A phone's Home is upright: behind a turned picture it would not be.
         if turns == 0, let home = launcher.lendableHome { made.lend(home) }
@@ -447,7 +454,8 @@ final class LauncherOverlayView: UIView {
 
     /// Home: the app goes onto its icon on Home's page or dock in front, for
     /// one app's scene, or shrinks away into the middle of the screen; what
-    /// Home showed covers the guest until its Home shows.
+    /// Home showed covers the guest until its Home shows, with SystemUI's
+    /// shade, which Android's Home closes, gone.
     private func goHome(velocity: CGPoint, lentNow: Bool = false) {
         guard let launcher else { return }
         guard let motion = swipeMotion() else {
@@ -465,7 +473,7 @@ final class LauncherOverlayView: UIView {
         let corner = anchor.map { $0.width * LauncherZoom.iconCornerShare } ?? LauncherMotionView.corner
         motion.settle(to: target, progress: 0, ontoIcon: anchor != nil, corner: corner, alpha: anchor == nil ? 0 : 1,
                       spring: .home, velocity: relative, catchable: false) { [weak self, weak motion, weak launcher] in
-            self?.cover(motion) { launcher?.homeRegionShown ?? true }
+            self?.cover(motion) { launcher.map { $0.homeRegionShown && !$0.home.shade } ?? true }
         }
     }
 

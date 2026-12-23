@@ -194,6 +194,22 @@ struct LauncherTests {
                                                              gestureInset: 0)))).0.contains("rotation") == false)
     }
 
+    @Test func homeSaysWhetherTheShadeIsOverWhatShows() throws {
+        let open = try decode(#"{"t":"launcher.home","visible":false,"region":3,"nav":"gestures","gestureInset":63,"shade":true}"#)
+        #expect(open == .launcher(.home(LauncherHomeState(visible: false, region: 3, navigation: .gestures,
+                                                           gestureInset: 63, shade: true))))
+        // An older guest says nothing of it.
+        for shade in ["", #","shade":false"#, #","shade":"true""#] {
+            let home = try decode(#"{"t":"launcher.home","visible":true,"region":3"# + shade + "}")
+            guard case let .launcher(.home(state)) = home else { Issue.record("not a home: \(home)"); continue }
+            #expect(state.shade == false)
+        }
+        let state = LauncherHomeState(visible: false, region: 3, navigation: .buttons, gestureInset: 0, shade: true)
+        #expect(try decode(header(.launcher(.home(state))).0) == .launcher(.home(state)))
+        #expect(try header(.launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .buttons,
+                                                             gestureInset: 0)))).0.contains("shade") == false)
+    }
+
     @Test func aSplitRequestNamesItsTaskAndSide() throws {
         #expect(try decode(#"{"t":"launcher.split.select","task":12,"position":"first"}"#)
             == .launcher(.splitSelect(task: 12, position: .first)))
@@ -478,6 +494,9 @@ struct LauncherTests {
         #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: true, active: true, gesture: false) == nil)
         #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: false, active: false, gesture: false) == nil)
         #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: false, active: true, gesture: true) == nil)
+        // The shade over the app is not the app's frame.
+        #expect(LauncherCapture.task(list, homeVisible: false, overviewShown: false, shade: true, active: true,
+                                     gesture: false) == nil)
         let home = LauncherTaskList(tasks: list.tasks, foreground: nil)
         #expect(LauncherCapture.task(home, homeVisible: false, overviewShown: false, active: true, gesture: false) == nil)
     }

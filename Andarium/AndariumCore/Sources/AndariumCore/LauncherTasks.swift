@@ -156,12 +156,14 @@ public struct LauncherThumbnails<Image> {
 /// When the host copies the frame shown for the task in front.
 public enum LauncherCapture {
     /// The task whose frame is on screen now, if the frame is one of a task:
-    /// a listed task in front, Home not shown, the cards not over it,
-    /// Andarium active and no gesture moving the frame.
+    /// a listed task in front, Home not shown, neither the cards nor
+    /// SystemUI's shade over it, Andarium active and no gesture moving the
+    /// frame.
     public static func task(
-        _ list: LauncherTaskList, homeVisible: Bool, overviewShown: Bool, active: Bool, gesture: Bool
+        _ list: LauncherTaskList, homeVisible: Bool, overviewShown: Bool, shade: Bool = false, active: Bool,
+        gesture: Bool
     ) -> Int? {
-        guard !homeVisible, !overviewShown, active, !gesture else { return nil }
+        guard !homeVisible, !overviewShown, !shade, active, !gesture else { return nil }
         return list.foregroundTask?.id
     }
 
