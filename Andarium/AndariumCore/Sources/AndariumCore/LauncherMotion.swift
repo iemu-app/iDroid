@@ -138,8 +138,9 @@ public struct LauncherSpring: Equatable, Sendable {
     public static let cards = LauncherSpring(response: 0.38, dampingRatio: 0.9)
     /// The app onto its icon, or away to the screen's middle, going Home.
     public static let home = LauncherSpring(response: 0.46, dampingRatio: 0.92)
-    /// An app opening out of its icon, or out of the screen's middle.
-    public static let open = LauncherSpring(response: 0.5, dampingRatio: 0.9)
+    /// An app opening out of its icon, or out of the screen's middle, as
+    /// iOS's does.
+    public static let open = LauncherSpring(response: 0.3, dampingRatio: 0.9)
     /// The previous or next app taking the screen.
     public static let switchTask = LauncherSpring(response: 0.34, dampingRatio: 0.96)
 
@@ -225,24 +226,25 @@ public enum LauncherZoom {
     /// a spring overshoots): its middle and width move with the way, and its
     /// shape (height to width) from the large one's to the small one's by
     /// `shapeShare`, so that a card shrinking onto an app's icon becomes
-    /// squarer as it goes and one growing out of it stays squarer longer, as
-    /// iOS's do.
-    public static func morph(from large: CGRect, to small: CGRect, way: Double) -> CGRect {
+    /// squarer as it goes, as iOS's do; one growing out of it (`opening`)
+    /// takes the screen's shape a little sooner.
+    public static func morph(from large: CGRect, to small: CGRect, way: Double, opening: Bool = false) -> CGRect {
         guard large.width > 0, small.width > 0 else { return way < 0.5 ? large : small }
         let width = Double(large.width) + Double(small.width - large.width) * way
         let from = Double(large.height / large.width)
         let to = Double(small.height / small.width)
-        let height = width * (from + (to - from) * shapeShare(way))
+        let height = width * (from + (to - from) * shapeShare(way, opening: opening))
         let midX = Double(large.midX) + Double(small.midX - large.midX) * way
         let midY = Double(large.midY) + Double(small.midY - large.midY) * way
         return CGRect(x: midX - width / 2, y: midY - height / 2, width: width, height: height)
     }
 
     /// How much of its change of shape a card has made `way` along:
-    /// 1 - (1 - way)^0.85, as measured of iOS's, which makes most of it early
-    /// in a card's way, where a card's frame alone would keep the screen's.
-    public static func shapeShare(_ way: Double) -> Double {
-        way <= 0 ? 0 : way >= 1 ? 1 : 1 - pow(1 - way, 0.85)
+    /// 1 - (1 - way)^0.85 closing and ^0.7 opening, as measured of iOS's,
+    /// which makes most of it near the icon, where a card's frame alone
+    /// would keep the screen's.
+    public static func shapeShare(_ way: Double, opening: Bool = false) -> Double {
+        way <= 0 ? 0 : way >= 1 ? 1 : 1 - pow(1 - way, opening ? 0.7 : 0.85)
     }
 
     /// How far a card is from its icon, 0 at the icon's width to 1 at the
@@ -254,19 +256,32 @@ public enum LauncherZoom {
 
     /// How much an app's icon covers its card `distance` from the icon, and
     /// how much of the app shows under it: the two cross-fade on the way, as
-    /// iOS's do, so an app closing has become its icon, stretched to its
-    /// card, at about twice the icon's size, with nothing of the app left
-    /// round an icon that does not fill its square (a round one).
-    public static func iconShown(at distance: Double) -> Double {
-        1 - smoothStep(distance, from: iconFull, to: 0.5)
+    /// iOS's do. An app closing has become its icon at about twice the
+    /// icon's size, with nothing of the app left round an icon that does not
+    /// fill its square (a round one); one opening (`opening`) shows under
+    /// its icon at once, which is gone sooner.
+    public static func iconShown(at distance: Double, opening: Bool = false) -> Double {
+        guard opening else { return 1 - smoothStep(distance, from: iconFull, to: 0.5) }
+        let share = min(1, max(0, (distance - openingIconFull) / (0.5 - openingIconFull)))
+        return (1 - share) * (1 - share)
     }
 
-    public static func appShown(at distance: Double) -> Double {
-        smoothStep(distance, from: iconFull, to: 0.38)
+    public static func appShown(at distance: Double, opening: Bool = false) -> Double {
+        opening ? smoothStep(distance, from: 0.02, to: 0.15) : smoothStep(distance, from: iconFull, to: 0.38)
     }
 
-    /// The distance within which the icon alone covers the card.
+    /// The corner of a card growing out of its icon, `width` wide and
+    /// `distance` from it: the icon's share of its width until that reaches
+    /// `largest` (a card's), as iOS keeps an opening card's corners round,
+    /// going square only as the card fills the screen.
+    public static func openingCorner(width: Double, distance: Double, largest: Double) -> Double {
+        min(width * iconCornerShare, largest) * (1 - smoothStep(distance, from: 0.85, to: 1))
+    }
+
+    /// The distance within which the icon alone covers a closing card.
     public static let iconFull = 0.2
+    /// The distance within which the icon alone covers an opening card.
+    public static let openingIconFull = 0.05
 
     private static func smoothStep(_ value: Double, from start: Double, to end: Double) -> Double {
         let share = min(1, max(0, (value - start) / (end - start)))

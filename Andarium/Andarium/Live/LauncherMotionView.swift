@@ -6,8 +6,9 @@ import UIKit
 /// An app as the launcher's motion moves it: a card that clips what it
 /// shows (a copy of the display, a task's last frame, or a plain screen with
 /// the app's icon), the guest's screen in it filling the card from its top,
-/// and over it the app's icon, stretched to the card, which takes its place
-/// as the card becomes the icon on Home.
+/// and over it the app's icon, a square as wide as the card at its top (it
+/// keeps its shape, as iOS's does), which takes the card's place as the card
+/// becomes the icon on Home.
 final class LauncherMotionCard: UIView {
     private let content: UIView
     private let contentSize: CGSize
@@ -38,7 +39,7 @@ final class LauncherMotionCard: UIView {
         content.bounds = CGRect(origin: .zero, size: size)
         addSubview(content)
         icon.image = image
-        icon.contentMode = .scaleToFill
+        icon.contentMode = .scaleAspectFit
         icon.alpha = 0
         addSubview(icon)
     }
@@ -57,7 +58,7 @@ final class LauncherMotionCard: UIView {
         content.transform = CGAffineTransform(scaleX: scale, y: scale)
         content.center = CGPoint(x: fill.minX + (contentSize.width / 2 - screen.minX) * scale,
                                  y: fill.minY + (contentSize.height / 2 - screen.minY) * scale)
-        icon.frame = bounds
+        icon.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.width)
     }
 
     /// A card of a task or an app with no frame to show: its icon in the
@@ -260,7 +261,8 @@ final class LauncherMotionView: UIView {
     /// The card onto an app's icon `small` from where it is (`closing`), or
     /// out of the icon, where it is, to the screen, on `spring` from
     /// `velocity`, as iOS's: its shape changes on the way
-    /// (`LauncherZoom.morph`), its corner goes to `corner`, the app and its
+    /// (`LauncherZoom.morph`), its corner goes to `corner` (opening, by
+    /// `LauncherZoom.openingCorner`, to a square), the app and its
     /// icon cross-fade by the card's width (`LauncherZoom.iconShown`), and
     /// what is behind it comes back from the dimming or recedes. UIKit's
     /// spring cannot change the card's shape on the way, so each frame of
@@ -273,14 +275,18 @@ final class LauncherMotionView: UIView {
         let duration = spring.duration(velocity: velocity)
         runFrames(duration: duration, { time in
             let progress = time >= duration ? 1 : spring.progress(at: time, velocity: velocity)
-            let frame = LauncherZoom.morph(from: large, to: small, way: closing ? progress : 1 - progress)
+            let frame = LauncherZoom.morph(from: large, to: small, way: closing ? progress : 1 - progress,
+                                           opening: !closing)
             self.card.frame = frame
-            self.card.layer.cornerRadius = max(0, fromCorner + (corner - fromCorner) * CGFloat(progress))
-            self.card.layoutIfNeeded()
             let distance = LauncherZoom.distance(width: Double(frame.width), icon: Double(small.width),
                                                  screen: Double(self.screen.width))
-            self.card.iconShown = CGFloat(LauncherZoom.iconShown(at: distance))
-            self.card.appShown = CGFloat(LauncherZoom.appShown(at: distance))
+            self.card.layer.cornerRadius = closing
+                ? max(0, fromCorner + (corner - fromCorner) * CGFloat(progress))
+                : CGFloat(LauncherZoom.openingCorner(width: Double(frame.width), distance: distance,
+                                                     largest: Double(Self.corner)))
+            self.card.layoutIfNeeded()
+            self.card.iconShown = CGFloat(LauncherZoom.iconShown(at: distance, opening: !closing))
+            self.card.appShown = CGFloat(LauncherZoom.appShown(at: distance, opening: !closing))
             if closing {
                 self.dim.alpha = max(0, fromDim * CGFloat(1 - progress))
                 self.neighbor?.frame = Self.beside(frame, fromLeft: self.neighbor?.tag == 1)

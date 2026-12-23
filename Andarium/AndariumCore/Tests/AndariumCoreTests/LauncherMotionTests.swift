@@ -285,6 +285,23 @@ struct LauncherMotionTests {
             #expect(icon + app >= 1 - 1e-12)
             last = (icon, app)
         }
+        // Opening, the app shows under its icon at once, and the icon is gone sooner than it comes closing.
+        #expect(LauncherZoom.iconShown(at: 0, opening: true) == 1 && LauncherZoom.appShown(at: 0, opening: true) == 0)
+        #expect(LauncherZoom.iconShown(at: LauncherZoom.openingIconFull, opening: true) == 1)
+        #expect(LauncherZoom.appShown(at: 0.15, opening: true) == 1)
+        #expect(LauncherZoom.iconShown(at: 0.5, opening: true) == 0)
+        last = (icon: 1.0, app: 0.0)
+        for step in 0...100 {
+            let distance = Double(step) / 100
+            let icon = LauncherZoom.iconShown(at: distance, opening: true)
+            let app = LauncherZoom.appShown(at: distance, opening: true)
+            #expect(icon <= last.icon && app >= last.app)
+            #expect(icon + app >= 1 - 1e-12)
+            #expect(icon <= LauncherZoom.iconShown(at: distance) && app >= LauncherZoom.appShown(at: distance))
+            last = (icon, app)
+        }
+        // About a quarter of the way out, the icon is a ghost over the app (iOS's).
+        #expect(LauncherZoom.iconShown(at: 0.25, opening: true) < 0.4)
     }
 
     @Test func aCardBecomesSquareAsItShrinksOntoItsIcon() {
@@ -310,6 +327,38 @@ struct LauncherMotionTests {
         let past = LauncherZoom.morph(from: screen, to: icon, way: 1.02)
         #expect(past.width < 60 && abs(past.height - past.width) < 1e-9)
         #expect(LauncherZoom.shapeShare(-0.01) == 0 && LauncherZoom.shapeShare(1.01) == 1)
+        // Growing out of its icon, a card takes the screen's shape a little sooner than it leaves it shrinking:
+        // about three fifths of the way from the screen to the icon, it is about 1.65 times as tall as wide (iOS's).
+        for step in 1...99 {
+            let way = Double(step) / 100
+            let shrinking = LauncherZoom.morph(from: screen, to: icon, way: way)
+            let growing = LauncherZoom.morph(from: screen, to: icon, way: way, opening: true)
+            #expect(growing.height / growing.width > shrinking.height / shrinking.width)
+            #expect(abs(growing.width - shrinking.width) < 1e-9 && abs(growing.midY - shrinking.midY) < 1e-9)
+        }
+        let growing = LauncherZoom.morph(from: screen, to: icon, way: 0.57, opening: true)
+        #expect(growing.height / growing.width > 1.5 && growing.height / growing.width < 1.8)
+        #expect(LauncherZoom.shapeShare(-0.01, opening: true) == 0 && LauncherZoom.shapeShare(1.01, opening: true) == 1)
+    }
+
+    @Test func anOpeningCardKeepsItsCornersRound() {
+        // The icon's at the start, a card's on the way, square once it fills the screen.
+        #expect(abs(LauncherZoom.openingCorner(width: 60, distance: 0, largest: 28) - 60 * LauncherZoom.iconCornerShare) < 1e-9)
+        #expect(LauncherZoom.openingCorner(width: 200, distance: 0.5, largest: 28) == 28)
+        #expect(LauncherZoom.openingCorner(width: 400, distance: 1, largest: 28) == 0)
+        var last = 28.0
+        for step in 85...100 {
+            let corner = LauncherZoom.openingCorner(width: 400, distance: Double(step) / 100, largest: 28)
+            #expect(corner <= last)
+            last = corner
+        }
+    }
+
+    @Test func anAppOpensAsFastAsIOSs() {
+        // Nine tenths of the way out of its icon in about 0.15 s, and settled by about 0.35 s.
+        let spring = LauncherSpring.open
+        #expect(spring.progress(at: 0.15, velocity: 0) > 0.85 && spring.progress(at: 0.15, velocity: 0) < 0.95)
+        #expect(spring.duration(velocity: 0) < 0.4)
     }
 
     @Test func theSpringIsUIKits() {
