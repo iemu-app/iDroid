@@ -48,6 +48,11 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         scroll.alwaysBounceHorizontal = true
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.delegate = self
+        // The cards lie on a backdrop of their own, under no bar: an edge's blur would only fall on them, and where
+        // the overlay is turned it does.
+        for edge in [scroll.topEdgeEffect, scroll.leftEdgeEffect, scroll.bottomEdgeEffect, scroll.rightEdgeEffect] {
+            edge.isHidden = true
+        }
         addSubview(scroll)
         empty.text = String(localized: "No Recent Items")
         empty.textColor = .secondaryLabel
