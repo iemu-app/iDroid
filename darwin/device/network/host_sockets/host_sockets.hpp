@@ -95,6 +95,20 @@ public:
 	int poll(int socket) noexcept;
 	int arm(int socket, unsigned int ready) noexcept;
 
+	/* Gives the guest back what the host took while it had the process
+	 * suspended: iOS disconnects every Internet socket of a suspended
+	 * application, and tells neither a waiter nor a kqueue of a listener.
+	 * A datagram socket or a listener so lost would stay readable with
+	 * nothing to read, or silent, for ever; each gets a new host socket
+	 * with its options, address and peer. The guest hears of what cannot
+	 * come back, as of a socket its own system destroyed (SOCK_DESTROY). A
+	 * connection is over: its next read says ECONNRESET. An address or port
+	 * that another application has now, or the device no longer has, is
+	 * lost: a datagram socket says ECONNABORTED once and is then unbound, a
+	 * listener hangs up and refuses to accept. Wakes whoever waits on any
+	 * of them. Call it when the process runs again. */
+	void renew() noexcept;
+
 	/* The inbound sockets the kernel has not taken yet, at most. */
 	static constexpr std::size_t inbound_limit = 256;
 	/* Enters `descriptor`, a connection (DARWIN_UML_HSOCK_STREAM) or a
@@ -136,6 +150,26 @@ private:
 		/* The host has carried the socket's traffic: it can no longer
 		 * become the resolver's. */
 		std::atomic<bool> used{};
+		/* A port forward's UDP peer: one end of a Unix pair. */
+		bool unix_pair{};
+		/* A connection the host took away. */
+		std::atomic<bool> reset{};
+		/* A datagram socket that lost its address, until the guest is
+		 * told, and a listener that did, until it listens again. */
+		std::atomic<bool> aborted{};
+		std::atomic<bool> ended{};
+		/* What a new host socket for this one needs to be told, under
+		 * `name_mutex`, which also keeps the calls that change it off a
+		 * renewal: the address bound and the peer connected to (family 0:
+		 * none), a listener's backlog and the ways shut down. */
+		std::mutex name_mutex;
+		darwin_uml_hsock_address bound{};
+		darwin_uml_hsock_address peer{};
+		int backlog{};
+		std::array<bool, 2> shut{};
+		/* A renewed socket whose peer had no route yet: the next send
+		 * connects it. */
+		std::atomic<bool> connect_owed{};
 		/* Answered by the host's resolver: the descriptor is one end
 		 * of a Unix socket pair and the guest sees `resolver_peer` at
 		 * the other. A datagram socket's answers are written into
@@ -178,6 +212,16 @@ private:
 	int allocate_identifier(std::uint16_t requested) noexcept;
 	void release_identifier(std::uint16_t identifier) noexcept;
 
+	/* Whether the socket was lost; a socket that can go on has a new host
+	 * socket then. */
+	bool renew(Entry &entry) noexcept;
+	/* Puts a renewed listener, and its companion if it has one, back at
+	 * `port` (network byte order); false when that is not to be had. */
+	static bool listen_again(Entry &entry, std::uint16_t port,
+				 int companion) noexcept;
+	/* Connects a renewed socket to the peer it had; false, with the
+	 * connection owed, when it cannot be. */
+	static bool connect_again(Entry &entry) noexcept;
 	/* Moves a wildcard listener to the host's loopback addresses. */
 	int narrow(Entry &entry, int backlog) noexcept;
 	[[nodiscard]] bool addresses_name_server(

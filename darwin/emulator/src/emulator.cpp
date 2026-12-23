@@ -1244,6 +1244,10 @@ public:
 		 * return; where the end is replaced, nothing is woken either. */
 		if (!bring_back_guest_locked())
 			return -UML_EMULATOR_RUNTIME_ERROR;
+		/* The sockets iOS took from the suspended process are back
+		 * before anything in the guest looks at one. */
+		if (const auto sockets = uml::network::HostSockets::active())
+			sockets->renew();
 		participant_hold_.end();
 		::uml::runtime::note_host_wake();
 		/* The host may have changed its thermal state or power mode while

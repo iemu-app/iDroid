@@ -7,6 +7,7 @@
 
 #include "host_sockets/host_sockets.hpp"
 #include "host_sockets/translation.hpp"
+#include "lost_sockets.hpp"
 #include "require.hpp"
 
 #include <arpa/inet.h>
@@ -791,6 +792,247 @@ void nameServerSocketsReachTheResolver()
 	sockets.stop();
 }
 
+/* What iOS takes from a suspended application is there again after renew():
+ * datagram sockets and listeners at their addresses, with their options and
+ * peers, idle and not readable for ever; connections are reset, and a socket
+ * nothing was taken from is left alone. */
+void lostSocketsAreRenewed()
+{
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	const auto datagram = [&](int family = DARWIN_UML_HSOCK_INET) {
+		return sockets.open(family, DARWIN_UML_HSOCK_DGRAM);
+	};
+	const int bound = datagram();
+	const std::int32_t on = 1, hops = 7;
+	require(sockets.set_option(bound, DARWIN_UML_HSOCK_OPT_BROADCAST, &on,
+				   sizeof(on)) == 0 &&
+			sockets.set_option(bound, DARWIN_UML_HSOCK_OPT_IP_TTL,
+					   &hops, sizeof(hops)) == 0,
+		"options are set");
+	require(sockets.bind(bound, loopback4()) == 0, "bind");
+	const int connected = datagram();
+	darwin_uml_hsock_address at{}, from{};
+	require(sockets.name(bound, false, at) == 0 &&
+			sockets.connect(connected, at) == 0 &&
+			sockets.name(connected, false, from) == 0,
+		"a second socket connects to it");
+	const int listener = sockets.open(DARWIN_UML_HSOCK_INET6,
+					  DARWIN_UML_HSOCK_STREAM);
+	darwin_uml_hsock_address any6{}, listening{};
+	any6.family = DARWIN_UML_HSOCK_INET6;
+	require(sockets.bind(listener, any6) == 0 &&
+			sockets.listen(listener, 8) == 0 &&
+			sockets.name(listener, false, listening) == 0,
+		"a listener of both families, narrowed to loopback");
+	const auto dial = [&] {
+		const int client = sockets.open(DARWIN_UML_HSOCK_INET,
+						DARWIN_UML_HSOCK_STREAM);
+		const int result = sockets.connect(client,
+			with_port(loopback4(), ntohs(listening.port)));
+		require(result == 0 || result == -l::einprogress, "connect");
+		require(sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0 &&
+				wait_for(sockets, listener) != 0,
+			"the listener hears of a connection");
+		return client;
+	};
+	const int client = dial();
+	const int server = sockets.accept(listener, nullptr);
+	require(server > 0, "accept");
+	const int fresh = sockets.open(DARWIN_UML_HSOCK_INET, DARWIN_UML_HSOCK_STREAM);
+
+	sockets.renew();
+	std::array<char, 8> data{};
+	const auto receive = [&](int socket) {
+		return sockets.receive(socket, data.data(), data.size(), 0, nullptr,
+				       nullptr, nullptr);
+	};
+	require(sockets.send(client, "a", 1, 0, nullptr) == 1 &&
+			sockets.arm(server, DARWIN_UML_HSOCK_READABLE) == 0 &&
+			wait_for(sockets, server) != 0 && receive(server) == 1,
+		"a renewal with nothing lost leaves a connection alone");
+	require(sockets.arm(bound, DARWIN_UML_HSOCK_READABLE) == 0, "arm");
+
+	if (!uml::testing::lose_internet_sockets()) {
+		std::puts("lost sockets: this system does not take them");
+		return;
+	}
+	require((sockets.poll(bound) & DARWIN_UML_HSOCK_READABLE) != 0 &&
+			receive(bound) == -l::enotconn,
+		"a lost datagram socket is readable with nothing to read");
+	sockets.renew();
+	require(wait_for(sockets, bound) != 0, "its waiter is woken");
+	for (const int socket : {bound, connected})
+		require(sockets.poll(socket) == DARWIN_UML_HSOCK_WRITABLE &&
+				receive(socket) == -l::eagain,
+			"a renewed datagram socket is idle");
+	darwin_uml_hsock_address now{};
+	require(sockets.name(bound, false, now) == 0 && same_endpoint(now, at) &&
+			sockets.name(connected, true, now) == 0 &&
+			same_endpoint(now, at) &&
+			sockets.name(connected, false, now) == 0 &&
+			now.port == from.port,
+		"both have their addresses, and the connected one its peer");
+	std::int32_t value = 0;
+	unsigned int size = sizeof(value);
+	require(sockets.get_option(bound, DARWIN_UML_HSOCK_OPT_IP_TTL, &value,
+				   &size) == 0 && value == hops &&
+			sockets.get_option(bound, DARWIN_UML_HSOCK_OPT_BROADCAST,
+					   &value, &size) == 0 && value != 0,
+		"and their options");
+	require(sockets.send(connected, "hi", 2, 0, nullptr) == 2 &&
+			sockets.arm(bound, DARWIN_UML_HSOCK_READABLE) == 0 &&
+			wait_for(sockets, bound) != 0 && receive(bound) == 2,
+		"a datagram goes between them");
+
+	for (const int socket : {client, server})
+		require(receive(socket) == -l::econnreset, "a connection was reset");
+	const int again = dial();
+	const int accepted = sockets.accept(listener, nullptr);
+	require(accepted > 0 &&
+			sockets.name(listener, false, now) == 0 &&
+			now.port == listening.port,
+		"the listener accepts at its port again, on IPv4 as well");
+	require(sockets.poll(fresh) == 0 ||
+			(sockets.poll(fresh) & DARWIN_UML_HSOCK_HANGUP) == 0,
+		"a stream not used yet can be");
+	for (const int socket : {bound, connected, listener, client, server, fresh,
+				 again, accepted})
+		require(sockets.close(socket) == 0, "close");
+	sockets.stop();
+}
+
+/* Another process with a datagram socket at `port` (network byte order) of the
+ * loopback, which it shares with one that lets it (SO_REUSEPORT). */
+class OtherProcess final {
+public:
+	explicit OtherProcess(std::uint16_t port)
+	{
+		std::array<int, 2> ready{}, end{};
+		require(::pipe(ready.data()) == 0 && ::pipe(end.data()) == 0, "pipes");
+		child_ = ::fork();
+		if (child_ == 0) {
+			(void)::close(end[1]);
+			const int socket = ::socket(AF_INET, SOCK_DGRAM, 0), on = 1;
+			sockaddr_in address{};
+			address.sin_len = sizeof(address);
+			address.sin_family = AF_INET;
+			address.sin_port = port;
+			address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+			(void)::setsockopt(socket, SOL_SOCKET, SO_REUSEPORT, &on,
+					   sizeof(on));
+			char byte = ::bind(socket,
+				reinterpret_cast<const sockaddr *>(&address),
+				sizeof(address)) == 0;
+			(void)::write(ready[1], &byte, 1);
+			(void)::read(end[0], &byte, 1);
+			::_exit(0);
+		}
+		(void)::close(ready[1]);
+		(void)::close(end[0]);
+		end_ = end[1];
+		char bound = 0;
+		require(child_ > 0 && ::read(ready[0], &bound, 1) == 1 && bound != 0,
+			"another process has the port too");
+		(void)::close(ready[0]);
+	}
+	~OtherProcess()
+	{
+		(void)::close(end_);
+		(void)::waitpid(child_, nullptr, 0);
+	}
+	OtherProcess(const OtherProcess &) = delete;
+	OtherProcess &operator=(const OtherProcess &) = delete;
+
+private:
+	pid_t child_{};
+	int end_{-1};
+};
+
+/* An address that is another application's by the time the sockets are renewed
+ * is not the guest's any more, which it is told: once by a datagram socket,
+ * for good by a listener. Both can be bound and used again. Darwin frees a
+ * lost listener's port at once, but a datagram socket's only when that is
+ * closed, so here the other one has shared it since before. */
+void lostAddressesAreReported()
+{
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	const int datagram = sockets.open(DARWIN_UML_HSOCK_INET,
+					  DARWIN_UML_HSOCK_DGRAM);
+	const int asked = sockets.open(DARWIN_UML_HSOCK_INET,
+				       DARWIN_UML_HSOCK_DGRAM);
+	darwin_uml_hsock_address at{}, listening{}, any{};
+	const auto share = [&](std::int32_t on) {
+		require(sockets.set_option(datagram, DARWIN_UML_HSOCK_OPT_REUSEPORT,
+					   &on, sizeof(on)) == 0, "share the port");
+	};
+	share(1);
+	require(sockets.bind(datagram, loopback4()) == 0 &&
+			sockets.name(datagram, false, at) == 0 &&
+			sockets.connect(asked, at) == 0,
+		"a bound datagram socket, and one with a port of no one's asking");
+	any.family = DARWIN_UML_HSOCK_INET6;
+	const int listener = sockets.open(DARWIN_UML_HSOCK_INET6,
+					  DARWIN_UML_HSOCK_STREAM);
+	require(sockets.bind(listener, any) == 0 &&
+			sockets.listen(listener, 8) == 0 &&
+			sockets.name(listener, false, listening) == 0 &&
+			sockets.arm(listener, DARWIN_UML_HSOCK_READABLE) == 0,
+		"a listener of both families");
+	const OtherProcess other{at.port};
+	share(0);
+	if (!uml::testing::lose_internet_sockets())
+		return;
+
+	/* The listener's IPv4 half alone is enough to end it. */
+	const uml::platform::UniqueDescriptor taken{::socket(AF_INET, SOCK_STREAM, 0)};
+	sockaddr_in address{};
+	address.sin_len = sizeof(address);
+	address.sin_family = AF_INET;
+	address.sin_port = listening.port;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	require(::bind(taken.get(), reinterpret_cast<const sockaddr *>(&address),
+		       sizeof(address)) == 0 && ::listen(taken.get(), 1) == 0,
+		"another application takes the listener's port");
+	sockets.renew();
+
+	std::array<char, 8> data{};
+	const auto receive = [&](int socket) {
+		return sockets.receive(socket, data.data(), data.size(), 0, nullptr,
+				       nullptr, nullptr);
+	};
+	require(wait_for(sockets, datagram) != 0 &&
+			(sockets.poll(datagram) & DARWIN_UML_HSOCK_READABLE) != 0 &&
+			receive(datagram) == -l::econnaborted,
+		"a datagram socket that lost its port says so");
+	require(sockets.poll(datagram) == DARWIN_UML_HSOCK_WRITABLE &&
+			receive(datagram) == -l::eagain,
+		"once: it is idle then");
+	darwin_uml_hsock_address now{};
+	require(sockets.name(datagram, false, now) == 0 && now.port == 0,
+		"and has no address");
+	require(sockets.bind(datagram, loopback4()) == 0 &&
+			sockets.send(datagram, "x", 1, 0, &at) == 1,
+		"it can be bound and used again");
+	require(sockets.poll(asked) == DARWIN_UML_HSOCK_WRITABLE &&
+			receive(asked) == -l::eagain,
+		"a port the guest did not ask for is no loss");
+
+	require((sockets.poll(listener) & DARWIN_UML_HSOCK_HANGUP) != 0 &&
+			sockets.accept(listener, nullptr) == -l::einval &&
+			(sockets.poll(listener) & DARWIN_UML_HSOCK_HANGUP) != 0,
+		"a listener that lost its port has ended");
+	require(sockets.listen(listener, 8) == 0 && sockets.poll(listener) == 0 &&
+			sockets.accept(listener, nullptr) == -l::eagain &&
+			sockets.name(listener, false, now) == 0 &&
+			now.port != 0 && now.port != listening.port,
+		"it can listen again, at another port");
+	for (const int socket : {datagram, asked, listener})
+		require(sockets.close(socket) == 0, "close");
+	sockets.stop();
+}
+
 } // namespace
 
 int main()
@@ -807,5 +1049,7 @@ int main()
 	echoesReachLoopback(DARWIN_UML_HSOCK_INET6);
 	icmpErrorsAreDemultiplexed();
 	nameServerSocketsReachTheResolver();
+	lostSocketsAreRenewed();
+	lostAddressesAreReported();
 	return 0;
 }

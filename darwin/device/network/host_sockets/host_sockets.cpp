@@ -69,18 +69,23 @@ constexpr int resolver_buffer = 256 * 1024;
 		{.closeOnExec = true, .nonblocking = true, .noSigpipe = true});
 }
 
-/* The options a guest may set on a socket before it listens, which a
- * listener narrowed to loopback carries to the sockets that replace it and
- * its connections inherit. One of the other family's level fails on either
- * side and carries nothing. */
+/* The options a guest may set on a socket, which one that takes its place (a
+ * listener narrowed to loopback, a socket the host took back) carries on and
+ * a listener's connections inherit. One of the other family's level fails on
+ * either side and carries nothing. */
 constexpr std::array carried_options{
 	DARWIN_UML_HSOCK_OPT_REUSEADDR, DARWIN_UML_HSOCK_OPT_REUSEPORT,
+	DARWIN_UML_HSOCK_OPT_BROADCAST,
 	DARWIN_UML_HSOCK_OPT_KEEPALIVE, DARWIN_UML_HSOCK_OPT_RCVBUF,
 	DARWIN_UML_HSOCK_OPT_SNDBUF, DARWIN_UML_HSOCK_OPT_OOBINLINE,
 	DARWIN_UML_HSOCK_OPT_TCP_NODELAY, DARWIN_UML_HSOCK_OPT_TCP_KEEPIDLE,
 	DARWIN_UML_HSOCK_OPT_TCP_KEEPINTVL, DARWIN_UML_HSOCK_OPT_TCP_KEEPCNT,
 	DARWIN_UML_HSOCK_OPT_IP_TOS, DARWIN_UML_HSOCK_OPT_IP_TTL,
-	DARWIN_UML_HSOCK_OPT_IPV6_TCLASS, DARWIN_UML_HSOCK_OPT_IPV6_UNICAST_HOPS};
+	DARWIN_UML_HSOCK_OPT_IP_MULTICAST_TTL,
+	DARWIN_UML_HSOCK_OPT_IP_MULTICAST_LOOP,
+	DARWIN_UML_HSOCK_OPT_IPV6_TCLASS, DARWIN_UML_HSOCK_OPT_IPV6_UNICAST_HOPS,
+	DARWIN_UML_HSOCK_OPT_IPV6_MULTICAST_HOPS,
+	DARWIN_UML_HSOCK_OPT_IPV6_MULTICAST_LOOP};
 
 void copy_options(int from, int to) noexcept
 {
@@ -98,6 +103,39 @@ void copy_options(int from, int to) noexcept
 	if (::getsockopt(from, SOL_SOCKET, SO_LINGER, &setting, &size) == 0)
 		(void)::setsockopt(to, SOL_SOCKET, SO_LINGER, &setting,
 				   sizeof(setting));
+}
+
+/* Puts a new socket with `descriptor`'s options in its place, unbound: dup2
+ * closes the old one, which frees its port, and leaves the number naming the
+ * new one; close-on-exec belongs to the number, so it is set again. */
+[[nodiscard]] int replace_socket(int descriptor, int family, int type,
+				 int protocol) noexcept
+{
+	const uml::platform::UniqueDescriptor replacement{
+		::socket(family, type, protocol)};
+	if (replacement.get() < 0 || !configure(replacement.get()))
+		return failure();
+	copy_options(descriptor, replacement.get());
+	if (family == AF_INET6 && protocol == 0) {
+		int v6only = 0;
+		socklen_t size = sizeof(v6only);
+		if (::getsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &v6only,
+				 &size) == 0)
+			(void)::setsockopt(replacement.get(), IPPROTO_IPV6,
+					   IPV6_V6ONLY, &v6only, sizeof(v6only));
+	}
+	if (::dup2(replacement.get(), descriptor) < 0)
+		return failure();
+	(void)::fcntl(descriptor, F_SETFD, FD_CLOEXEC);
+	return 0;
+}
+
+/* Whether nothing can come of `descriptor` any more. Darwin's poll says so of
+ * a datagram socket or a listener only once the system has disconnected it. */
+[[nodiscard]] bool hung_up(int descriptor) noexcept
+{
+	pollfd entry{.fd = descriptor, .events = POLLIN | POLLOUT, .revents = 0};
+	return ::poll(&entry, 1, 0) > 0 && (entry.revents & POLLHUP) != 0;
 }
 
 /* Binds `descriptor` to the host's loopback address of `family` at `port`
@@ -406,6 +444,7 @@ int HostSockets::queue_inbound(uml::platform::UniqueDescriptor descriptor,
 	entry->wildcard = false;
 	/* Its traffic is the forward's peer's, never the resolver's. */
 	entry->used = true;
+	entry->unix_pair = kind == SOCK_DGRAM;
 	const int socket = insert(std::move(entry));
 	if (socket < 0)
 		return socket;
@@ -575,6 +614,7 @@ int HostSockets::bind(int socket, const darwin_uml_hsock_address &address) noexc
 	const auto entry = find(socket);
 	if (!entry)
 		return -linux_errno::ebadf;
+	const std::lock_guard named{entry->name_mutex};
 	darwin_uml_hsock_address local = address;
 	if (entry->icmp) {
 		/* An ICMP socket's port is its echo identifier. */
@@ -594,6 +634,7 @@ int HostSockets::bind(int socket, const darwin_uml_hsock_address &address) noexc
 	if (::bind(entry->descriptor.get(),
 		   reinterpret_cast<const sockaddr *>(&storage), length) != 0)
 		return failure();
+	entry->bound = local;
 	entry->wildcard = is_wildcard(address);
 	return 0;
 }
@@ -627,10 +668,13 @@ int HostSockets::connect(int socket,
 	socklen_t length = 0;
 	if (!darwin_address(peer, storage, length))
 		return -linux_errno::eafnosupport;
+	const std::lock_guard named{entry->name_mutex};
 	entry->used = true;
 	if (::connect(entry->descriptor.get(),
 		      reinterpret_cast<const sockaddr *>(&storage), length) != 0)
 		return failure();
+	entry->peer = peer;
+	entry->connect_owed = false;
 	entry->peer_port_zero = route_check;
 	if (entry->icmp) {
 		const std::lock_guard lock{entry->icmp_mutex};
@@ -648,6 +692,7 @@ int HostSockets::listen(int socket, int backlog) noexcept
 		return -linux_errno::eopnotsupp;
 	if (entry->resolver.load(std::memory_order_acquire))
 		return -linux_errno::einval;
+	const std::lock_guard named{entry->name_mutex};
 	entry->used = true;
 	if (entry->wildcard && !policy_.wildcard_binds_reach_network &&
 	    !entry->listening) {
@@ -661,6 +706,8 @@ int HostSockets::listen(int socket, int backlog) noexcept
 		    entry->loopback4.get() >= 0)
 			(void)::listen(entry->loopback4.get(), backlog);
 	}
+	entry->backlog = backlog;
+	entry->ended = false;
 	entry->listening = true;
 	return 0;
 }
@@ -688,23 +735,15 @@ int HostSockets::narrow(Entry &entry, int backlog) noexcept
 			return failure();
 		both = v6only == 0;
 	}
-	uml::platform::UniqueDescriptor replacement{
-		::socket(entry.family, SOCK_STREAM, 0)};
-	if (replacement.get() < 0 || !configure(replacement.get()))
-		return failure();
-	copy_options(descriptor, replacement.get());
+	if (const int error = replace_socket(descriptor, entry.family,
+					     SOCK_STREAM, 0);
+	    error != 0)
+		return error;
 	const int on = 1;
 	if (entry.family == AF_INET6 &&
-	    ::setsockopt(replacement.get(), IPPROTO_IPV6, IPV6_V6ONLY, &on,
+	    ::setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &on,
 			 sizeof(on)) != 0)
 		return failure();
-	/* dup2 closes the wildcard socket, which frees its port, and leaves
-	 * the number naming the replacement; close-on-exec belongs to the
-	 * number, so it is set again. */
-	if (::dup2(replacement.get(), descriptor) < 0)
-		return failure();
-	replacement.reset();
-	(void)::fcntl(descriptor, F_SETFD, FD_CLOEXEC);
 	if (const int error = listen_on_loopback(descriptor, entry.family, port,
 						 backlog);
 	    error != 0)
@@ -725,6 +764,134 @@ int HostSockets::narrow(Entry &entry, int backlog) noexcept
 	}
 	entry.narrowed.store(true, std::memory_order_release);
 	return 0;
+}
+
+bool HostSockets::connect_again(Entry &entry) noexcept
+{
+	sockaddr_storage storage{};
+	socklen_t length = 0;
+	const bool connected = darwin_address(entry.peer, storage, length) &&
+		::connect(entry.descriptor.get(),
+			  reinterpret_cast<const sockaddr *>(&storage),
+			  length) == 0;
+	entry.connect_owed = !connected;
+	return connected;
+}
+
+bool HostSockets::listen_again(Entry &entry, std::uint16_t port,
+			       int companion) noexcept
+{
+	const int descriptor = entry.descriptor.get();
+	if (entry.narrowed.load(std::memory_order_acquire))
+		return listen_on_loopback(descriptor, entry.family, port,
+					  entry.backlog) == 0 &&
+			(companion < 0 ||
+			 (replace_socket(companion, AF_INET, SOCK_STREAM, 0) == 0 &&
+			  listen_on_loopback(companion, AF_INET, port,
+					     entry.backlog) == 0));
+	darwin_uml_hsock_address local = entry.bound;
+	if (local.family == 0)
+		local.family = entry.family == AF_INET6 ? DARWIN_UML_HSOCK_INET6 :
+							  DARWIN_UML_HSOCK_INET;
+	local.port = port;
+	sockaddr_storage storage{};
+	socklen_t length = 0;
+	return darwin_address(local, storage, length) &&
+		::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage),
+		       length) == 0 &&
+		::listen(descriptor, entry.backlog) == 0;
+}
+
+bool HostSockets::renew(Entry &entry) noexcept
+{
+	/* The system leaves a Unix pair alone. */
+	if (entry.unix_pair || entry.resolver.load(std::memory_order_acquire))
+		return false;
+	const std::lock_guard named{entry.name_mutex};
+	const int descriptor = entry.descriptor.get();
+	const bool narrowed = entry.narrowed.load(std::memory_order_acquire);
+	if (!hung_up(descriptor))
+		return false;
+	if (entry.type == SOCK_STREAM && !entry.listening && entry.used) {
+		/* A connection both sides have closed hangs up too, and still
+		 * has its end of file to read. */
+		char byte;
+		if (::recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 &&
+		    errno == ENOTCONN)
+			entry.reset = true;
+		return true;
+	}
+	/* The port is still the socket's, the address no longer. */
+	std::uint16_t port = 0;
+	(void)bound_port(descriptor, port);
+	const int protocol = !entry.icmp ? 0 :
+		entry.family == AF_INET6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP;
+	if (replace_socket(descriptor, entry.family, entry.type, protocol) != 0)
+		return true;
+	if (entry.listening) {
+		const int companion = narrowed ? entry.loopback4.get() : -1;
+		if (listen_again(entry, port, companion))
+			return true;
+		/* Neither half goes on without the other, and what is left is a
+		 * socket the guest may listen on anew, of both families if it
+		 * was. */
+		(void)replace_socket(descriptor, entry.family, SOCK_STREAM, 0);
+		if (companion >= 0) {
+			const int off = 0;
+			(void)replace_socket(companion, AF_INET, SOCK_STREAM, 0);
+			(void)::setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY,
+					   &off, sizeof(off));
+		}
+		entry.bound = {};
+		entry.ended = true;
+		entry.listening = false;
+		entry.wildcard = true;
+		entry.narrowed = false;
+		return true;
+	}
+	darwin_uml_hsock_address local = entry.bound;
+	if (local.family == 0)
+		local.family = entry.family == AF_INET6 ? DARWIN_UML_HSOCK_INET6 :
+							  DARWIN_UML_HSOCK_INET;
+	if (!entry.icmp)
+		local.port = port;
+	sockaddr_storage storage{};
+	socklen_t length = 0;
+	if ((entry.bound.family != 0 || local.port != 0) &&
+	    (!darwin_address(local, storage, length) ||
+	     ::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage),
+		    length) != 0) &&
+	    entry.bound.family != 0) {
+		/* A port the guest did not ask for may be another now. */
+		entry.bound = {};
+		entry.peer = {};
+		entry.shut = {};
+		entry.aborted = true;
+		return true;
+	}
+	if (entry.peer.family != 0)
+		(void)connect_again(entry);
+	if (entry.shut[0] || entry.shut[1])
+		(void)::shutdown(descriptor, !entry.shut[1] ? SHUT_RD :
+				 entry.shut[0] ? SHUT_RDWR : SHUT_WR);
+	return true;
+}
+
+void HostSockets::renew() noexcept
+{
+	std::vector<std::pair<int, std::shared_ptr<Entry>>> entries;
+	{
+		const std::shared_lock lock{table_mutex_};
+		try {
+			entries.assign(table_.begin(), table_.end());
+		} catch (...) {
+			return;
+		}
+	}
+	for (const auto &[socket, entry] : entries)
+		if (renew(*entry))
+			post(socket, DARWIN_UML_HSOCK_READABLE |
+				     DARWIN_UML_HSOCK_WRITABLE);
 }
 
 int HostSockets::accept(int socket, darwin_uml_hsock_address *peer) noexcept
@@ -760,6 +927,7 @@ int HostSockets::accept(int socket, darwin_uml_hsock_address *peer) noexcept
 	connection->family = through_ipv4 ? AF_INET : entry->family;
 	connection->type = entry->type;
 	connection->mapped = through_ipv4;
+	connection->used = true;
 	if (peer != nullptr) {
 		*peer = neutral_address(reinterpret_cast<const sockaddr *>(&storage),
 					length);
@@ -798,6 +966,13 @@ long HostSockets::send(int socket, const void *buffer, std::size_t length,
 		return sent < 0 ? failure() : static_cast<long>(sent);
 	}
 	entry->used = true;
+	if (entry->aborted.exchange(false))
+		return -linux_errno::econnaborted;
+	if (entry->connect_owed) {
+		const std::lock_guard named{entry->name_mutex};
+		if (entry->connect_owed && !connect_again(*entry))
+			return failure();
+	}
 	sockaddr_storage storage{};
 	socklen_t address_length = 0;
 	/* A connected stream ignores an address, as Linux's does, and one
@@ -885,6 +1060,8 @@ long HostSockets::receive(int socket, void *buffer, std::size_t capacity,
 			entry->replies.pop_front();
 		return static_cast<long>(taken);
 	}
+	if (entry->aborted.exchange(false))
+		return -linux_errno::econnaborted;
 	const bool resolver = entry->resolver.load(std::memory_order_acquire);
 	unsigned long whole = 0;
 	if (entry->type == SOCK_DGRAM && !resolver) {
@@ -905,7 +1082,8 @@ long HostSockets::receive(int socket, void *buffer, std::size_t capacity,
 	const ssize_t received = ::recvmsg(entry->descriptor.get(), &message,
 					   *darwin_flags);
 	if (received < 0)
-		return failure();
+		return entry->reset && errno == ENOTCONN ?
+			-linux_errno::econnreset : failure();
 	if (from != nullptr && resolver) {
 		*from = entry->resolver_peer;
 	} else if (from != nullptr) {
@@ -929,8 +1107,11 @@ int HostSockets::shutdown(int socket, int how) noexcept
 		return -linux_errno::ebadf;
 	if (how < 0 || how > 2)
 		return -linux_errno::einval;
+	const std::lock_guard named{entry->name_mutex};
 	if (::shutdown(entry->descriptor.get(), how) != 0)
 		return failure();
+	entry->shut[0] = entry->shut[0] || how != SHUT_WR;
+	entry->shut[1] = entry->shut[1] || how != SHUT_RD;
 	if (entry->narrowed.load(std::memory_order_acquire) &&
 	    entry->loopback4.get() >= 0)
 		(void)::shutdown(entry->loopback4.get(), how);
@@ -1082,8 +1263,10 @@ int HostSockets::get_option(int socket, int option, void *value,
 			return failure();
 		setting = 0;
 	}
+	/* EBADF is Darwin's word for a socket it took back. */
 	if (option == DARWIN_UML_HSOCK_OPT_ERROR && setting != 0)
-		setting = linux_errno_from_darwin(setting);
+		setting = setting == EBADF ? linux_errno::econnreset :
+					     linux_errno_from_darwin(setting);
 	const std::int32_t integer = setting;
 	std::memcpy(value, &integer, sizeof(integer));
 	*length = sizeof(integer);
@@ -1131,6 +1314,12 @@ int HostSockets::poll(int socket) noexcept
 		if (entry->pending_error != 0)
 			ready |= DARWIN_UML_HSOCK_ERROR;
 	}
+	/* The guest learns of a lost address by reading. */
+	if (entry->aborted)
+		ready |= DARWIN_UML_HSOCK_READABLE;
+	if (entry->ended)
+		ready = DARWIN_UML_HSOCK_READABLE | DARWIN_UML_HSOCK_READ_HANGUP |
+			DARWIN_UML_HSOCK_HANGUP | DARWIN_UML_HSOCK_ERROR;
 	return static_cast<int>(ready);
 }
 
