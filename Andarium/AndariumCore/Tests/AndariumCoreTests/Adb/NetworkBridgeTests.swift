@@ -681,6 +681,43 @@ struct AdbNetworkBridgeTests {
         #expect(ended.wait(timeout: .now() + 0.2) == .timedOut)
     }
 
+    /// iOS takes the listener of a suspended application without waking who
+    /// waits on it. Here another file that has ended takes the descriptor's
+    /// place, which a wait that began before does not notice either.
+    @Test func aListenerThatWasTakenAwayIsFoundWhenAskedFor() throws {
+        let ended = DispatchSemaphore(value: 0)
+        let listener = Observed<Int32>()
+        let bridge = AdbNetworkBridge(
+            port: 0, maxPeers: AdbNetworkBridge.defaultMaxPeers, opener: LoopbackGuest(handler: LoopbackGuest.echo),
+            onListenerEnded: { ended.signal() },
+            acceptConnection: {
+                listener.set($0)
+                return Darwin.accept($0, nil, nil)
+            }, reopenDelay: 0.01)
+        let port = try bridge.start()
+        defer { bridge.stop() }
+        let first = try Computer(port: port)
+        #expect(first.send(Data("one".utf8)) && first.receive(count: 3) == Data("one".utf8))
+
+        bridge.checkListener()
+        #expect(ended.wait(timeout: .now() + 0.3) == .timedOut && bridge.isListening)
+        let second = try Computer(port: port)
+        #expect(second.send(Data("two".utf8)) && second.receive(count: 3) == Data("two".utf8))
+
+        var pair: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        Darwin.close(pair[1])
+        #expect(dup2(pair[0], try #require(listener.value)) >= 0)
+        Darwin.close(pair[0])
+        #expect(ended.wait(timeout: .now() + 0.3) == .timedOut)
+        bridge.checkListener()
+        #expect(ended.wait(timeout: .now() + 10) == .success && !bridge.isListening)
+        #expect(try bridge.start() == port)
+        let third = try Computer(port: port)
+        #expect(third.send(Data("three".utf8)) && third.receive(count: 5) == Data("three".utf8))
+        #expect(first.send(Data("four".utf8)) && first.receive(count: 4) == Data("four".utf8))
+    }
+
     @Test func stoppingAListenerThatFailedNeitherCrashesNorSaysItEndedAgain() throws {
         let ended = DispatchSemaphore(value: 0)
         let accepting = FailingAccept()

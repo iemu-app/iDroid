@@ -196,6 +196,21 @@ public final class AdbNetworkBridge: @unchecked Sendable {
         }
     }
 
+    /// Has the accept loop look at its listener anew. iOS takes a suspended
+    /// application's listening socket away without waking who waits on it, so
+    /// the application asks when it runs again; a listener that is gone then
+    /// ends as one that failed does, and `onListenerEnded` follows.
+    public func checkListener() {
+        lock.withLock {
+            guard running, listening, wakeWriter >= 0 else { return }
+            var byte = Self.lookByte
+            _ = Darwin.write(wakeWriter, &byte, 1)
+        }
+    }
+
+    /// What `checkListener` writes to the wake pipe; a stop writes another.
+    private static let lookByte: UInt8 = 2
+
     /// Stops accepting, ends every connection, and returns once the port is
     /// free again. Stopping a stopped bridge changes nothing.
     public func stop() {
@@ -268,6 +283,14 @@ public final class AdbNetworkBridge: @unchecked Sendable {
         return fd
     }
 
+    /// Whether the system took the listener away. A poll for connections
+    /// alone, such as the accept loop's, never says so; one that also asks to
+    /// write does.
+    private static func isGone(_ listener: Int32) -> Bool {
+        var entry = pollfd(fd: listener, events: Int16(POLLIN | POLLOUT), revents: 0)
+        return poll(&entry, 1, 0) > 0 && entry.revents & Int16(POLLHUP) != 0
+    }
+
     private static func localPort(of fd: Int32) throws -> UInt16 {
         var address = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -332,7 +355,15 @@ public final class AdbNetworkBridge: @unchecked Sendable {
                 outcome.failure = errno
                 return outcome
             }
-            if fds[1].revents != 0 { return outcome }
+            if fds[1].revents != 0 {
+                var byte: UInt8 = 0
+                guard Darwin.read(wake, &byte, 1) == 1, byte == Self.lookByte else { return outcome }
+                if Self.isGone(listener) {
+                    outcome.failure = ENOTCONN
+                    return outcome
+                }
+                continue
+            }
             guard fds[0].revents & Int16(POLLIN) != 0 else {
                 // An error on the listener itself ends the loop; nothing else
                 // would clear it.

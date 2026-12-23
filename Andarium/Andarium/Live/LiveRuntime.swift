@@ -468,6 +468,7 @@ final class LiveRuntime: RuntimeDriver {
         // the guest is awake, which is later than the application's
         // activation.
         pause.onGuestAwake = { [weak self] in
+            self?.network.checkListener()
             self?.model?.reopenAdbListenerIfLost()
             // The guest's input runs again: the Pencil may begin.
             self?.updateKeyboardMouse()
