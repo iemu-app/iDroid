@@ -85,8 +85,8 @@ extension LauncherMessage {
 }
 
 /// iDroidLauncher's Home: shown or not, the display-layer region its window
-/// leaves for the native Home, the navigation mode, and the height of the
-/// bottom gesture inset in guest pixels.
+/// leaves for the native Home, the navigation mode, the height of the bottom
+/// gesture inset in guest pixels, and how Android has turned its picture.
 public struct LauncherHomeState: Equatable, Sendable {
     public enum Navigation: String, Sendable {
         case buttons
@@ -99,12 +99,18 @@ public struct LauncherHomeState: Equatable, Sendable {
     public var region: Int
     public var navigation: Navigation
     public var gestureInset: Int
+    /// Android's display rotation (`Surface.ROTATION_*`), 0 to 3: the quarter
+    /// turns, clockwise, of its picture on the display. A display that does
+    /// not turn with the device (an iPhone's) has Android turn its picture
+    /// inside it, and what the host draws over the picture turns with it.
+    public var rotation: Int
 
-    public init(visible: Bool, region: Int, navigation: Navigation, gestureInset: Int) {
+    public init(visible: Bool, region: Int, navigation: Navigation, gestureInset: Int, rotation: Int = 0) {
         self.visible = visible
         self.region = region
         self.navigation = navigation
         self.gestureInset = gestureInset
+        self.rotation = rotation
     }
 
     /// The height in guest pixels of the strip at the bottom of a Home that
@@ -228,8 +234,10 @@ extension LauncherMessage {
         case let .role(home):
             return (["t": "launcher.role", "home": home], Data())
         case let .home(state):
-            return (["t": "launcher.home", "visible": state.visible, "region": state.region,
-                     "nav": state.navigation.rawValue, "gestureInset": state.gestureInset], Data())
+            var header: [String: Any] = ["t": "launcher.home", "visible": state.visible, "region": state.region,
+                                         "nav": state.navigation.rawValue, "gestureInset": state.gestureInset]
+            if state.rotation != 0 { header["rotation"] = state.rotation }
+            return (header, Data())
         case let .files(changed, generation):
             return (["t": "launcher.files", "changed": changed, "generation": generation], Data())
         case let .tasks(list):
@@ -335,9 +343,11 @@ extension LauncherMessage {
             let inset = LauncherJSON.int(fields["gestureInset"]) ?? 0
             // A mode this side does not know leaves the guest its own touches.
             let navigation = (fields["nav"] as? String).flatMap(LauncherHomeState.Navigation.init) ?? .buttons
+            // A rotation that is none of the four is the picture upright.
+            let rotation = LauncherJSON.int(fields["rotation"]).flatMap { (0...3).contains($0) ? $0 : nil } ?? 0
             return .home(LauncherHomeState(
                 visible: try bool("visible"), region: try int("region"), navigation: navigation,
-                gestureInset: min(max(inset, 0), LauncherHomeState.largestInset)))
+                gestureInset: min(max(inset, 0), LauncherHomeState.largestInset), rotation: rotation))
         case "launcher.files":
             return .files(changed: fields["changed"] as? [String] ?? [],
                           generation: LauncherJSON.int(fields["generation"]) ?? 0)

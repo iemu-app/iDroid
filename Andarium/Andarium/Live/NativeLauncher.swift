@@ -222,6 +222,8 @@ final class NativeLauncher {
     private let homeModel = LauncherHomeModel()
     private lazy var homeContainer = LauncherHomeContainer(model: homeModel) { [weak self] in self?.homeLaidOut() }
     private lazy var overlay = LauncherOverlayView(launcher: self)
+    /// Holds the overlay over the display, turned as Android's picture is.
+    private lazy var overlayFrame = LauncherOverlayFrame(overlay: overlay)
     private var connectedNow = true
     private var apps = LauncherApps(generation: 0, apps: [])
     private var layout = LauncherLayout()
@@ -266,6 +268,7 @@ final class NativeLauncher {
         didSet {
             guard home != oldValue else { return }
             if home.region != oldValue.region { screen?.reloadDisplayLayerViews() }
+            overlayFrame.turns = home.rotation
             updateInsets()
             overlay.stateChanged()
             updateCapture()
@@ -409,9 +412,10 @@ final class NativeLauncher {
         if dataFolder == nil { print("Andarium: the guest's data is in no folder; the native launcher has no apps") }
         reload(["apps", "layout"])
         if let screen {
-            overlay.frame = screen.bounds
-            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            screen.addSubview(overlay)
+            overlayFrame.turns = home.rotation
+            overlayFrame.frame = screen.bounds
+            overlayFrame.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            screen.addSubview(overlayFrame)
             screen.reloadDisplayLayerViews()
         }
         updateInsets()
@@ -423,10 +427,10 @@ final class NativeLauncher {
     func attach(_ screen: GuestMetalView) {
         guard screen !== self.screen else { return }
         self.screen?.reservedTouchRects = []
-        overlay.removeFromSuperview()
+        overlayFrame.removeFromSuperview()
         self.screen = screen
-        overlay.frame = screen.bounds
-        screen.addSubview(overlay)
+        overlayFrame.frame = screen.bounds
+        screen.addSubview(overlayFrame)
         screen.reloadDisplayLayerViews()
         overlay.stateChanged()
     }
@@ -436,7 +440,7 @@ final class NativeLauncher {
         captureTask?.cancel()
         captureTask = nil
         homeContainer.settleDock(shown: false)
-        overlay.removeFromSuperview()
+        overlayFrame.removeFromSuperview()
         screen?.reservedTouchRects = []
         homeContainer.removeFromSuperview()
         screen?.reloadDisplayLayerViews()
@@ -1074,10 +1078,10 @@ final class NativeLauncher {
                              gesture: gestureMoving)
     }
 
-    /// Copies the frame shown for task `id`.
+    /// Copies the frame shown for task `id`, upright as Android draws it.
     func capture(_ id: Int) {
         guard let image = screen?.copyShownFrame(pixelWidth: LauncherCapture.pixelWidth) else { return }
-        thumbnails.record(image, for: id)
+        thumbnails.record(LauncherOverlayFrame.upright(image, turns: home.rotation), for: id)
     }
 
     /// The frame of the task in front is copied a moment after it comes to

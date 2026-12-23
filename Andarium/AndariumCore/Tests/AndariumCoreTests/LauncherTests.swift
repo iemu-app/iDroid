@@ -50,6 +50,7 @@ struct LauncherTests {
             .role(home: false),
             .home(LauncherHomeState(visible: true, region: 7, navigation: .gestures, gestureInset: 66)),
             .home(LauncherHomeState(visible: false, region: 7, navigation: .buttons, gestureInset: 0)),
+            .home(LauncherHomeState(visible: false, region: 7, navigation: .gestures, gestureInset: 66, rotation: 3)),
             .files(changed: ["apps", "icons"], generation: 12),
             .tasks(LauncherTaskList(tasks: [
                 LauncherTask(id: 31, component: Self.mail, label: "Mail", user: 0),
@@ -176,6 +177,20 @@ struct LauncherTests {
         #expect(huge == .launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .gestures,
                                                            gestureInset: LauncherHomeState.largestInset))))
         #expect(try decode(#"{"t":"launcher.spin"}"#) == .unknown(type: "launcher.spin"))
+    }
+
+    @Test func androidsRotationIsOneOfFourQuarterTurns() throws {
+        let turned = try decode(#"{"t":"launcher.home","visible":false,"region":3,"nav":"gestures","gestureInset":63,"rotation":1}"#)
+        #expect(turned == .launcher(.home(LauncherHomeState(visible: false, region: 3, navigation: .gestures,
+                                                             gestureInset: 63, rotation: 1))))
+        // An older guest says none; one out of range is no turn either.
+        for rotation in ["", #","rotation":4"#, #","rotation":-1"#, #","rotation":"1""#] {
+            let home = try decode(#"{"t":"launcher.home","visible":true,"region":3"# + rotation + "}")
+            guard case let .launcher(.home(state)) = home else { Issue.record("not a home: \(home)"); continue }
+            #expect(state.rotation == 0)
+        }
+        #expect(try header(.launcher(.home(LauncherHomeState(visible: true, region: 3, navigation: .buttons,
+                                                             gestureInset: 0)))).0.contains("rotation") == false)
     }
 
     @Test func aBarThisSideDoesNotKnowIsNotDrawn() throws {

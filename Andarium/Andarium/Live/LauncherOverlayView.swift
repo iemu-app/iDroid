@@ -14,7 +14,8 @@ import UIKit
 /// takes are reserved on the display, so a region showing through the frame
 /// there does not take them instead; so are, for the guest, Android's status
 /// bar and three-button navigation bar over Home, where the frame between
-/// their icons is transparent, and Slide Over's panel.
+/// their icons is transparent, and Slide Over's panel. Its coordinates are
+/// those of Android's picture, which `LauncherOverlayFrame` turns it to.
 final class LauncherOverlayView: UIView {
     private weak var launcher: NativeLauncher?
     private var gesture = LauncherGesture()
@@ -35,6 +36,8 @@ final class LauncherOverlayView: UIView {
     private var appMenuShade: UIView?
     /// The bottom gesture inset, in this view's points.
     private var band = CGRect.zero
+    /// The quarter turns its frame gives it: Android's picture's.
+    private(set) var turns = 0
 
     init(launcher: NativeLauncher) {
         self.launcher = launcher
@@ -62,6 +65,24 @@ final class LauncherOverlayView: UIView {
         // A motion made for other bounds ends.
         if let motion, motion.frame != bounds { endMotion() }
         stateChanged()
+    }
+
+    /// Its frame turned it: a motion made for the picture before ends, and
+    /// what it takes moves with the picture.
+    func turned(_ quarterTurns: Int) {
+        guard quarterTurns != turns else { return stateChanged() }
+        turns = quarterTurns
+        cancelGesture()
+        endMotion()
+        hideAppMenu()
+        stateChanged()
+    }
+
+    /// What the display shows now, upright in this view's points: a copy of
+    /// the display, turned back as this view is turned.
+    private func copyShown() -> UIView? {
+        guard let copy = launcher?.displayView?.snapshotShownFrame() else { return nil }
+        return turns == 0 ? copy : LauncherTurnedCopy(copy, turns: turns)
     }
 
     /// The navigation mode, the inset or the connection changed.
@@ -252,7 +273,7 @@ final class LauncherOverlayView: UIView {
         if motion == nil, overview == nil {
             // The frame of the task in front, before the swipe moves it.
             if !launcher.home.visible, let task = launcher.tasks.foregroundTask { launcher.capture(task.id) }
-            shown = launcher.displayView?.snapshotShownFrame()
+            shown = copyShown()
         }
         haptics.prepare()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -343,7 +364,8 @@ final class LauncherOverlayView: UIView {
         let card = LauncherMotionCard(content: copy, size: bounds.size, screen: guest,
                                       icon: launcher.icon(for: launcher.tasks.foregroundTask?.component))
         let made = LauncherMotionView(frame: bounds, screen: guest, card: card, dark: dark)
-        if let home = launcher.lendableHome { made.lend(home) }
+        // A phone's Home is upright: behind a turned picture it would not be.
+        if turns == 0, let home = launcher.lendableHome { made.lend(home) }
         addSubview(made)
         motion = made
         launcher.gestureDidChange(moving: true)
@@ -427,7 +449,8 @@ final class LauncherOverlayView: UIView {
             return
         }
         // Home's view is lent and in the window: its icon's frame is now.
-        let anchor = launcher.closeAnchor(in: self)
+        // An app turned from Home's way goes into the middle.
+        let anchor = turns == 0 ? launcher.closeAnchor(in: self) : nil
         let target = LauncherZoom.anchor(icon: anchor, in: motion.screen)
         motion.freezeBehind(render: lentNow)
         launcher.goHome(hostMotion: true)
@@ -502,7 +525,7 @@ final class LauncherOverlayView: UIView {
     /// motion covers the guest until `ready` says the app shows. False where
     /// there is none (a swipe is going, or nothing shows).
     func zoomOpen(icon: UIImage?, anchor: CGRect?, thumbnail: UIImage?, ready: @escaping () -> Bool) -> Bool {
-        guard tracked == nil, let launcher, let copy = launcher.displayView?.snapshotShownFrame() else { return false }
+        guard tracked == nil, let launcher, let copy = copyShown() else { return false }
         endMotion()
         let guest = guestRect
         let size = guest.size
@@ -544,12 +567,104 @@ final class LauncherOverlayView: UIView {
     /// swipe or motion is going).
     func zoomHome() -> Bool {
         guard tracked == nil, motion == nil, overview == nil, let launcher, !launcher.home.visible,
-              let copy = launcher.displayView?.snapshotShownFrame()
+              let copy = copyShown()
         else { return false }
         shown = copy
         defer { shown = nil }
         guard swipeMotion() != nil else { return false }
         goHome(velocity: .zero, lentNow: true)
         return true
+    }
+}
+
+/// Holds the launcher's overlay over the guest's display, turned as Android's
+/// picture is (`LauncherHomeState.rotation`): where the display does not turn
+/// with the device (an iPhone's interface is upright), Android turns its
+/// picture inside it, and the overlay's own coordinates are then the
+/// picture's, its bottom Android's bottom, whichever way the device is held
+/// and whatever iOS's or Android's rotation lock says. A touch the overlay
+/// does not take goes to the display.
+final class LauncherOverlayFrame: UIView {
+    let overlay: LauncherOverlayView
+    /// The quarter turns, clockwise, of Android's picture.
+    var turns = 0 {
+        didSet { if turns != oldValue { setNeedsLayout() } }
+    }
+
+    init(overlay: LauncherOverlayView) {
+        self.overlay = overlay
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        addSubview(overlay)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let quarter = ((turns % 4) + 4) % 4
+        overlay.transform = .identity
+        overlay.bounds = CGRect(origin: .zero, size: Self.turned(bounds.size, quarter))
+        overlay.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        overlay.transform = CGAffineTransform(rotationAngle: CGFloat(quarter) * .pi / 2)
+        overlay.turned(quarter)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+
+    /// A size as it stands after `quarterTurns`.
+    static func turned(_ size: CGSize, _ quarterTurns: Int) -> CGSize {
+        quarterTurns % 2 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
+
+    /// An image of the display turned back upright: the picture as Android
+    /// draws it, before its `turns`.
+    static func upright(_ image: UIImage, turns: Int) -> UIImage {
+        let quarter = ((turns % 4) + 4) % 4
+        guard quarter != 0 else { return image }
+        let size = turned(image.size, quarter)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+            context.cgContext.rotate(by: -CGFloat(quarter) * .pi / 2)
+            image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2,
+                                  width: image.size.width, height: image.size.height))
+        }
+    }
+}
+
+/// A copy of the display turned back upright, for a turned overlay's motion:
+/// it takes the picture's size, and the copy in it the display's.
+final class LauncherTurnedCopy: UIView {
+    private let copy: UIView
+    private let quarterTurns: Int
+
+    init(_ copy: UIView, turns: Int) {
+        self.copy = copy
+        quarterTurns = ((turns % 4) + 4) % 4
+        super.init(frame: CGRect(origin: .zero, size: LauncherOverlayFrame.turned(copy.bounds.size, quarterTurns)))
+        isUserInteractionEnabled = false
+        addSubview(copy)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        copy.transform = .identity
+        copy.bounds = CGRect(origin: .zero, size: LauncherOverlayFrame.turned(bounds.size, quarterTurns))
+        copy.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        copy.transform = CGAffineTransform(rotationAngle: -CGFloat(quarterTurns) * .pi / 2)
     }
 }
