@@ -298,12 +298,12 @@ void healthyHost()
     require(host.askedFor(RawVideoLayout::bgra), "BGRA is probed");
     require(!host.askedFor(RawVideoLayout::rgba), "and RGBA is not probed on its own");
     // The ceilings of the host end the probes that reach them, and are facts.
-    require(capability->maximumWidth == 4096 && capability->maximumHeight == 2304, "the size ladder ended at the host's ceiling");
+    require(capability->maximumWidth == 4096 && capability->maximumHeight == 4096, "the size ladder ended at the host's ceiling");
     require(capability->maximumBitrate == 100'000'000ull, "the bitrate search ended at the host's ceiling");
     require(capability->concurrentSessions == 8, "sessions");
     require(capability->rateControls.size() == 4, "every rate control mode takes effect");
-    // A ceiling is asked again kRetries times, and only then taken for what it is: three ceilings.
-    require(host.pauses == 3 * kRetries, "a ceiling is asked again before it is taken for what it is");
+    // A ceiling is asked again kRetries times, and only then taken for what it is: the two bitrates past it.
+    require(host.pauses == 2 * kRetries, "a ceiling is asked again before it is taken for what it is");
     require(discovery.unansweredCodecs.empty(), "no codec is uncertain");
 }
 
@@ -511,6 +511,20 @@ void aLowBitrateCeilingStillListsTheCodec()
     require(capability->maximumBitrate == 5'000'000ull, "with the highest rung it took");
 }
 
+void aPicturePastTheLevelsIsNotAskedFor()
+{
+    // The host would take any size; asking for one no level holds can end the system's video service.
+    Host host;
+    host.largestSamples = UINT64_MAX;
+    const auto discovery = runDiscovery(host.hooks());
+    constexpr std::uint64_t levelFiveTwo = 36'864ull * 256;
+    for (const auto& probe : host.asked)
+        require(std::uint64_t(probe.settings.width) * probe.settings.height <= levelFiveTwo, "no picture past level 5.2 is asked for");
+    const auto* capability = h264Of(discovery);
+    require(discovery.complete && capability->maximumWidth == 4096 && capability->maximumHeight == 4096,
+            "4096 by 2304 is listed either way round");
+}
+
 void aCeilingIsStored()
 {
     Host host;
@@ -611,7 +625,7 @@ void aReplacementNeverShrinksTheAnswer()
     require(lists(*profileOf(*later, VideoEncodeProfile::h264Main), RawVideoLayout::bgra) &&
                 lists(*profileOf(*later, VideoEncodeProfile::h264Main), RawVideoLayout::rgba),
             "a layout that was offered is still accepted");
-    require(h264Of(*later)->maximumWidth == 4096 && h264Of(*later)->maximumHeight == 2304, "a size that was offered is still accepted");
+    require(h264Of(*later)->maximumWidth == 4096 && h264Of(*later)->maximumHeight == 4096, "a size that was offered is still accepted");
     require(h264Of(*later)->maximumBitrate == 100'000'000ull, "a bitrate too");
     require(has(h264Of(*later)->rateControls, VideoRateControl::constantBitrate), "and a rate control");
     // And nothing of run 2 is mixed into it: the entry is run 1's own.
@@ -1054,6 +1068,7 @@ int main(int argc, char** argv)
         {"rerunsAreBoundedUnderConcurrentQueries", rerunsAreBoundedUnderConcurrentQueries},
         {"aRefusalIsStored", aRefusalIsStored},
         {"aLowBitrateCeilingStillListsTheCodec", aLowBitrateCeilingStillListsTheCodec},
+        {"aPicturePastTheLevelsIsNotAskedFor", aPicturePastTheLevelsIsNotAskedFor},
         {"aCeilingIsStored", aCeilingIsStored},
         {"aMixedRunKeepsItsCeilingsAndIsAskedAgain", aMixedRunKeepsItsCeilingsAndIsAskedAgain},
         {"aReplacementNeverShrinksTheAnswer", aReplacementNeverShrinksTheAnswer},

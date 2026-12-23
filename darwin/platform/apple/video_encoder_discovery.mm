@@ -54,11 +54,13 @@ using bitstream::Bytes;
 
 // 5: the smallest picture side is kVideoEncodeMinimumSide; earlier results list smaller ones.
 // 6: a result that lacked the answer of a probe was cached as if the host had refused it.
-constexpr unsigned kDiscoveryRevision = 6;
+// 7: no picture past the codec's levels is asked for or listed.
+constexpr unsigned kDiscoveryRevision = 7;
 constexpr std::chrono::seconds kDiscoveryWait {300};   // a discovery takes seconds; the bound only ends a stuck one
 constexpr std::uint32_t kProbeWidth = 128;
 constexpr std::uint32_t kProbeHeight = 96;
 constexpr unsigned kSessionProbeLimit = 16;   // the device bounds a guest's streams at eight
+constexpr std::uint64_t kH264LevelFiveTwoLumaSamples = 36'864 * 256;
 constexpr std::uint64_t kHevcLevelSixLumaSamples = 35'651'584;
 constexpr unsigned kProbeRetries = 3;                                  // a probe with no answer is asked this many times more
 constexpr unsigned kRetryPauseMilliseconds[kProbeRetries] = {100, 250, 500};
@@ -562,7 +564,23 @@ struct Size {
 };
 
 constexpr Size kSizeLadder[] = {{176, 144}, {352, 288}, {640, 480}, {1280, 720}, {1920, 1080}, {3840, 2160},
-                                {4096, 2304}, {4096, 4096}, {7680, 4320}, {8192, 4320}, {8192, 8192}};
+                                {4096, 2304}, {2304, 4096}, {4096, 4096}, {7680, 4320}, {8192, 4320}, {4320, 8192},
+                                {8192, 8192}};
+
+// The largest picture the levels offered to a guest hold: H.264 to 5.2, HEVC to
+// 6.2. A larger one is not asked for. No stream could state it, and asking can
+// do harm: at 8192 by 4320 an iPad's H.264 encoder ends videocodecd, the
+// system's video service, which iOS starts again after a longer pause each
+// time, and every VideoToolbox call on the device waits for it. A JPEG image
+// has no level.
+std::uint64_t largestPicture(VideoCodec codec)
+{
+    switch (codec) {
+    case VideoCodec::h264: return kH264LevelFiveTwoLumaSamples;
+    case VideoCodec::hevc: return kHevcLevelSixLumaSamples;
+    default: return UINT64_MAX;
+    }
+}
 
 unsigned secondsToTimeout(const Size& size)
 {
@@ -670,13 +688,14 @@ std::optional<CodecDiscovery> discoverCodec(Prober& prober, const DiscoveryHooks
     capability.maximumHeight = kProbeHeight;
     unsigned observedLevel = 0;
     for (const auto& size : kSizeLadder) {
+        if (std::uint64_t(size.width) * size.height > largestPicture(codec)) continue;
         Probe probe {referenceSettings(size.width, size.height), 1};
         probe.timeoutMilliseconds = secondsToTimeout(size);
         const auto stream = prober.run(probe);
         if (!proves(probe, stream)) break;
         capability.maximumWidth = std::max(capability.maximumWidth, size.width);
         capability.maximumHeight = std::max(capability.maximumHeight, size.height);
-        if (codec == VideoCodec::hevc && std::uint64_t(size.width) * size.height <= kHevcLevelSixLumaSamples)
+        if (codec == VideoCodec::hevc)
             observedLevel = std::max(observedLevel, analyze(codec, stream.frames).levelIdc);
     }
     const auto narrow = [&](std::uint32_t width, std::uint32_t height) {

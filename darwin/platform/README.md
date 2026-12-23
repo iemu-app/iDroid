@@ -12,7 +12,8 @@ this interface to the wire. The decoder counterpart is `video_decoder.hpp`
 
 `videoEncodeCapabilities()` publishes only profiles, input layouts, sizes and
 rate-control modes proven by an actual encode on the host (`apple/video_encoder_discovery.mm`),
-at or above `kVideoEncodeMinimumSide`, excluding profiles no guest API can name
+at or above `kVideoEncodeMinimumSide` and within the codec's levels (a larger
+H.264 picture can end iOS's video service), excluding profiles no guest API can name
 (`video_encoder.hpp`). `prepareVideoEncodeCapabilities()` probes on a dedicated
 thread; the first query waits for it, and a host that proves nothing reports no
 encoder.
