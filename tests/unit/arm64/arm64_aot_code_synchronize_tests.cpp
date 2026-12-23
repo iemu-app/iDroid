@@ -143,6 +143,8 @@ bool select(AotSelection, const AotRelease *, std::string_view) noexcept
 }
 
 void end_session() noexcept {}
+// The guest sampler asks where a blob lies; the synthetic runtime has none.
+BlobRange blob_range() noexcept { return {}; }
 int choice() noexcept { return 0; }
 void restore_choice(int) noexcept {}
 
