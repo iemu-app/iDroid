@@ -470,10 +470,15 @@ final class LauncherOverlayView: UIView {
         launcher.goHome(hostMotion: true)
         let relative = LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(motion.card.frame.midY),
                                                        to: Double(target.midY))
-        let corner = anchor.map { $0.width * LauncherZoom.iconCornerShare } ?? LauncherMotionView.corner
-        motion.settle(to: target, progress: 0, ontoIcon: anchor != nil, corner: corner, alpha: anchor == nil ? 0 : 1,
-                      spring: .home, velocity: relative, catchable: false) { [weak self, weak motion, weak launcher] in
+        let done: () -> Void = { [weak self, weak motion, weak launcher] in
             self?.cover(motion) { launcher.map { $0.homeRegionShown && !$0.home.shade } ?? true }
+        }
+        if let anchor {
+            motion.zoom(onto: target, closing: true, corner: anchor.width * LauncherZoom.iconCornerShare,
+                        spring: .home, velocity: relative, completion: done)
+        } else {
+            motion.settle(to: target, progress: 0, corner: LauncherMotionView.corner, alpha: 0,
+                          spring: .home, velocity: relative, catchable: false, completion: done)
         }
     }
 
@@ -567,14 +572,18 @@ final class LauncherOverlayView: UIView {
         motion = made
         // No frame is copied for the cards while the motion covers the guest.
         launcher.gestureDidChange(moving: true)
-        made.run(.open, velocity: 0, catchable: false, {
-            made.card.frame = guest
-            made.card.layer.cornerRadius = 0
-            made.card.alpha = 1
-            made.card.layoutIfNeeded()
-            made.recede(1)
-        }, completion: { [weak self, weak made] in self?.cover(made, readyWhenDone: true, until: ready) })
-        if anchor != nil { made.crossFade(icon: start.width) }
+        let done: () -> Void = { [weak self, weak made] in self?.cover(made, readyWhenDone: true, until: ready) }
+        if anchor != nil {
+            made.zoom(onto: start, closing: false, corner: 0, spring: .open, velocity: 0, completion: done)
+        } else {
+            made.run(.open, velocity: 0, catchable: false, {
+                made.card.frame = guest
+                made.card.layer.cornerRadius = 0
+                made.card.alpha = 1
+                made.card.layoutIfNeeded()
+                made.recede(1)
+            }, completion: done)
+        }
         return true
     }
 

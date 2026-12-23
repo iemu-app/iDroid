@@ -143,6 +143,43 @@ public struct LauncherSpring: Equatable, Sendable {
     /// The previous or next app taking the screen.
     public static let switchTask = LauncherSpring(response: 0.34, dampingRatio: 0.96)
 
+    /// How far along its way the spring is `time` seconds after it starts,
+    /// 0 at its start and 1 at its end, from `velocity` (UIKit's relative
+    /// one): where UIKit's spring of the same parameters (mass 1) is then.
+    public func progress(at time: Double, velocity: Double) -> Double {
+        guard time > 0 else { return 0 }
+        let natural = 2 * .pi / response
+        let ratio = max(dampingRatio, 0.01)
+        let away: Double
+        if ratio < 1 {
+            let damped = natural * (1 - ratio * ratio).squareRoot()
+            let sine = (velocity - ratio * natural) / damped
+            away = exp(-ratio * natural * time) * (sine * sin(damped * time) - cos(damped * time))
+        } else if ratio == 1 {
+            away = exp(-natural * time) * ((velocity - natural) * time - 1)
+        } else {
+            let root = (ratio * ratio - 1).squareRoot()
+            let slow = -natural * (ratio - root)
+            let fast = -natural * (ratio + root)
+            let share = (velocity + fast) / (slow - fast)
+            away = share * exp(slow * time) - (1 + share) * exp(fast * time)
+        }
+        return 1 + away
+    }
+
+    /// How long the spring takes from `velocity` to come within a thousandth
+    /// of its end and stay there, at most `longest` seconds.
+    public func duration(velocity: Double, longest: Double = 3) -> Double {
+        let step = 1.0 / 480
+        var last = 0.0
+        var time = step
+        while time <= longest {
+            if abs(1 - progress(at: time, velocity: velocity)) > 0.001 { last = time }
+            time += step
+        }
+        return min(longest, last + step)
+    }
+
     /// The most a release's velocity gives a spring, in UIKit's terms.
     public static let largestRelativeVelocity = 12.0
 
@@ -174,13 +211,38 @@ public enum LauncherZoom {
     }
 
     /// The frame of what fills a card of `size` with the screen's `shape`:
-    /// scaled to cover it, centred, the rest cut off.
+    /// scaled to cover it, centred across and from its top, the rest cut off,
+    /// as iOS cuts an app's bottom away as its card becomes square.
     public static func fill(_ size: CGSize, shape: CGSize) -> CGRect {
         guard shape.width > 0, shape.height > 0 else { return CGRect(origin: .zero, size: size) }
         let scale = max(size.width / shape.width, size.height / shape.height)
         let width = shape.width * scale
         let height = shape.height * scale
-        return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+        return CGRect(x: (size.width - width) / 2, y: 0, width: width, height: height)
+    }
+
+    /// The card `way` along from `large` to `small` (0 to 1, past them while
+    /// a spring overshoots): its middle and width move with the way, and its
+    /// shape (height to width) from the large one's to the small one's by
+    /// `shapeShare`, so that a card shrinking onto an app's icon becomes
+    /// squarer as it goes and one growing out of it stays squarer longer, as
+    /// iOS's do.
+    public static func morph(from large: CGRect, to small: CGRect, way: Double) -> CGRect {
+        guard large.width > 0, small.width > 0 else { return way < 0.5 ? large : small }
+        let width = Double(large.width) + Double(small.width - large.width) * way
+        let from = Double(large.height / large.width)
+        let to = Double(small.height / small.width)
+        let height = width * (from + (to - from) * shapeShare(way))
+        let midX = Double(large.midX) + Double(small.midX - large.midX) * way
+        let midY = Double(large.midY) + Double(small.midY - large.midY) * way
+        return CGRect(x: midX - width / 2, y: midY - height / 2, width: width, height: height)
+    }
+
+    /// How much of its change of shape a card has made `way` along:
+    /// 1 - (1 - way)^0.85, as measured of iOS's, which makes most of it early
+    /// in a card's way, where a card's frame alone would keep the screen's.
+    public static func shapeShare(_ way: Double) -> Double {
+        way <= 0 ? 0 : way >= 1 ? 1 : 1 - pow(1 - way, 0.85)
     }
 
     /// How far a card is from its icon, 0 at the icon's width to 1 at the
@@ -191,15 +253,16 @@ public enum LauncherZoom {
     }
 
     /// How much an app's icon covers its card `distance` from the icon, and
-    /// how much of the app shows under it: the two cross-fade on the way,
-    /// as iOS's do, so an app closing has become its icon before it lands,
-    /// and an icon that does not fill its square (a round one) lands alone.
+    /// how much of the app shows under it: the two cross-fade on the way, as
+    /// iOS's do, so an app closing has become its icon, stretched to its
+    /// card, at about twice the icon's size, with nothing of the app left
+    /// round an icon that does not fill its square (a round one).
     public static func iconShown(at distance: Double) -> Double {
-        1 - smoothStep(distance, from: iconFull, to: 0.42)
+        1 - smoothStep(distance, from: iconFull, to: 0.5)
     }
 
     public static func appShown(at distance: Double) -> Double {
-        smoothStep(distance, from: 0.15, to: 0.35)
+        smoothStep(distance, from: iconFull, to: 0.38)
     }
 
     /// The distance within which the icon alone covers the card.

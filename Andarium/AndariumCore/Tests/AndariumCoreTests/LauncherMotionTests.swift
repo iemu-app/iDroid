@@ -249,10 +249,13 @@ struct LauncherMotionTests {
         #expect(middle.midX == bounds.midX && middle.midY == bounds.midY)
         #expect(middle.width == 80 && middle.height == 160)
         #expect(LauncherZoom.anchor(icon: .zero, in: bounds) == middle)
-        // The app's frame fills a square card, cut top and bottom.
+        // The app's frame fills a square card from its top, its bottom cut off.
         let fill = LauncherZoom.fill(CGSize(width: 60, height: 60), shape: bounds.size)
         #expect(fill.width == 60 && fill.height == 120)
-        #expect(fill.midY == 30 && fill.minX == 0)
+        #expect(fill.minY == 0 && fill.minX == 0)
+        // A card wider than the screen's shape is filled across, centred.
+        let wide = LauncherZoom.fill(CGSize(width: 60, height: 240), shape: bounds.size)
+        #expect(wide.height == 240 && wide.midX == 30 && wide.minY == 0)
         #expect(LauncherZoom.fill(CGSize(width: 60, height: 60), shape: .zero) == CGRect(x: 0, y: 0, width: 60, height: 60))
     }
 
@@ -265,12 +268,13 @@ struct LauncherMotionTests {
         #expect(LauncherZoom.distance(width: 420, icon: 60, screen: 400) == 1)
         #expect(LauncherZoom.distance(width: 80, icon: 400, screen: 400) == 0)
         // The app at full size and well on the way; its icon alone before it lands, with nothing of the app round it.
-        for distance in [1, 0.5, 0.42] {
+        for distance in [1, 0.5] {
             #expect(LauncherZoom.iconShown(at: distance) == 0 && LauncherZoom.appShown(at: distance) == 1)
         }
         #expect(LauncherZoom.iconShown(at: LauncherZoom.iconFull) == 1)
         #expect(LauncherZoom.iconShown(at: 0) == 1 && LauncherZoom.appShown(at: 0) == 0)
-        #expect(LauncherZoom.appShown(at: 0.15) == 0)
+        #expect(LauncherZoom.appShown(at: LauncherZoom.iconFull) == 0)
+        #expect(LauncherZoom.appShown(at: 0.38) == 1)
         // The icon comes in before the app goes, so the card never shows what is behind it.
         var last = (icon: 1.0, app: 0.0)
         for step in 0...100 {
@@ -281,6 +285,61 @@ struct LauncherMotionTests {
             #expect(icon + app >= 1 - 1e-12)
             last = (icon, app)
         }
+    }
+
+    @Test func aCardBecomesSquareAsItShrinksOntoItsIcon() {
+        let screen = CGRect(x: 0, y: 0, width: 400, height: 868)
+        let icon = CGRect(x: 250, y: 500, width: 60, height: 60)
+        #expect(LauncherZoom.morph(from: screen, to: icon, way: 0) == screen)
+        let landed = LauncherZoom.morph(from: screen, to: icon, way: 1)
+        #expect(abs(landed.minX - icon.minX) < 1e-9 && abs(landed.minY - icon.minY) < 1e-9)
+        #expect(abs(landed.width - 60) < 1e-9 && abs(landed.height - 60) < 1e-9)
+        // It becomes squarer all the way, never wider than tall.
+        var last = screen.height / screen.width
+        for step in 1...99 {
+            let frame = LauncherZoom.morph(from: screen, to: icon, way: Double(step) / 100)
+            let shape = frame.height / frame.width
+            #expect(shape < last && shape > 1 - 1e-9)
+            #expect(abs(frame.midX - (screen.midX + (icon.midX - screen.midX) * Double(step) / 100)) < 1e-9)
+            last = shape
+        }
+        // About four fifths of the way, where the app has become its icon, the card is about a third taller than wide (iOS's).
+        let there = LauncherZoom.morph(from: screen, to: icon, way: 0.8)
+        #expect(there.height / there.width > 1.15 && there.height / there.width < 1.4)
+        // An overshoot goes past the icon, keeping its shape.
+        let past = LauncherZoom.morph(from: screen, to: icon, way: 1.02)
+        #expect(past.width < 60 && abs(past.height - past.width) < 1e-9)
+        #expect(LauncherZoom.shapeShare(-0.01) == 0 && LauncherZoom.shapeShare(1.01) == 1)
+    }
+
+    @Test func theSpringIsUIKits() {
+        let spring = LauncherSpring.home
+        #expect(spring.progress(at: 0, velocity: 3) == 0)
+        // It starts at the velocity it is given.
+        let early = 1e-5
+        #expect(abs(spring.progress(at: early, velocity: 3) / early - 3) < 0.01)
+        #expect(abs(spring.progress(at: early, velocity: 0) / early) < 0.01)
+        // It ends within a thousandth of its end by its duration, not before.
+        for velocity in [0.0, 4, 10] {
+            let duration = spring.duration(velocity: velocity)
+            #expect(duration > 0.2 && duration < 1.5)
+            for step in 0...20 {
+                #expect(abs(1 - spring.progress(at: duration + Double(step) * 0.05, velocity: velocity)) <= 0.001)
+            }
+            #expect(abs(1 - spring.progress(at: duration - 0.01, velocity: velocity)) > 0.0009)
+        }
+        // Each kind of damping solves the same spring: their ends meet.
+        for ratio in [0.6, 0.999, 1, 1.001, 1.5] {
+            let made = LauncherSpring(response: 0.4, dampingRatio: ratio)
+            #expect(abs(1 - made.progress(at: 3, velocity: 2)) < 1e-6)
+        }
+        let below = LauncherSpring(response: 0.4, dampingRatio: 0.9999).progress(at: 0.1, velocity: 2)
+        let critical = LauncherSpring(response: 0.4, dampingRatio: 1).progress(at: 0.1, velocity: 2)
+        let above = LauncherSpring(response: 0.4, dampingRatio: 1.0001).progress(at: 0.1, velocity: 2)
+        #expect(abs(below - critical) < 1e-3 && abs(above - critical) < 1e-3)
+        // A bouncy spring goes past its end and comes back.
+        let bouncy = LauncherSpring(response: 0.4, dampingRatio: 0.5)
+        #expect((0...100).map { bouncy.progress(at: Double($0) / 100, velocity: 0) }.max()! > 1.05)
     }
 
     @Test func onlyOneAppsSceneClosesOntoItsIcon() {
