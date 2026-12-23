@@ -321,6 +321,22 @@ class SeedTests(unittest.TestCase):
             ack.check_document(document, ack.embedded_frameworks(), ack.device_components()), []
         )
 
+    def test_the_projects_own_seeds_are_not_listed(self) -> None:
+        release = self.release()
+        notices = release / "seeds/notices.json"
+        listed = json.loads(notices.read_text())
+        own = [n for n in listed["seeds"] if n["name"] == "org.example.browser"]
+        self.assertEqual(len(own), 1)
+        own[0]["copyright"] = ack.OWN_COPYRIGHT
+        notices.write_text(json.dumps(listed))
+        manifest = json.loads((release / "release-manifest.json").read_text())
+        manifest["seeds"] = seeds_fixture.record(release / "seeds")
+        (release / "release-manifest.json").write_text(json.dumps(manifest))
+        self.assertEqual(
+            [p["id"] for p in ack.seed_projects(release)],
+            [f"seed-{seeds_fixture.MANAGER}", "seed-ksud"],
+        )
+
     def test_a_release_without_seeds_adds_none_and_other_notices_are_refused(self) -> None:
         self.assertEqual(ack.seed_projects(self.release(seeds=False)), [])
         release = self.release()

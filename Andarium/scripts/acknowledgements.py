@@ -37,7 +37,9 @@ seeds/notices.json, which its manifest binds: its name, copyright holders,
 license and license text and, for a copyleft license, where its source is. The
 generator lists each seed as a project of the system group with that text and,
 for a copyleft one, a "Source code" text; the text is the notice's own,
-verbatim.
+verbatim. A seed whose copyright holder is this project (OWN_COPYRIGHT) is the
+application's own work, not software it carries from others, and is not
+listed.
 
 Magisk and BusyBox: the Android release may carry Magisk's files (root) and,
 with them, BusyBox. Their projects are shown only where the release carries
@@ -106,6 +108,8 @@ TRANSLATED_ID = "aot-libraries"
 ACCEPTED_RELEASE = "android/lineage-24/metadata/accepted-release.env"
 INSTALLED_AOT = ".build/android/aot"
 INSTALLED_RELEASES = ".build/android/releases"
+# The copyright holder of the seeds that are this project's own work.
+OWN_COPYRIGHT = "The iDroid project"
 # The license names a seed's SPDX identifier is shown as.
 LICENSE_NAMES = {
     "Apache-2.0": "Apache License 2.0",
@@ -440,7 +444,8 @@ def release_directory(root: Path, named: Path | None) -> Path:
 
 
 def seed_projects(release: Path) -> list[dict]:
-    """One project for each seed the release acknowledges, in its order."""
+    """One project for each seed the release acknowledges, in its order, but
+    the project's own."""
     try:
         manifest = json.loads((release / "release-manifest.json").read_text(encoding="utf-8"))
         record = manifest.get("seeds")
@@ -454,6 +459,8 @@ def seed_projects(release: Path) -> list[dict]:
         raise Problem(f"{release} is not an Android release with readable seeds: {error}") from error
     found = []
     for notice in notices:
+        if notice["copyright"] == OWN_COPYRIGHT:
+            continue
         name = LICENSE_NAMES.get(notice["license"], notice["license"])
         texts = [{"title": name, "text": notice["text"]}]
         if notice.get("source"):

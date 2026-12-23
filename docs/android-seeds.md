@@ -226,7 +226,7 @@ Every seed carries its license as a preload did in the image's notice:
 copyright holders, its SPDX license and its license text (by the text's
 SHA-256, each text once) and, for a copyleft license, where its source is. The
 release manifest records its digest beside the manifest's, the application's
-acknowledgements list each seed with that text, and the AOT artifact's
+acknowledgements list each seed but the project's own with that text, and the AOT artifact's
 `licences.json` gives a seed's rewritten files the same notice.
 
 The application bundle carries the release's `seeds/` with the release, and

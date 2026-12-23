@@ -20,12 +20,9 @@
  "project venus-protocol": "8772c5d40b5e1e13376398180e4eb657af76c3e5b98b5f6784690e65ac419f0d",
  "project llvm": "67f43b416d40dc234998009266a15b2f92af32a02ae844bc8a6f202b25ecf128",
  "project seed-com.duckduckgo.mobile.android": "5ef15c8a088d5ee7e790c0bd341a102ef9bd5fa40e1517d3d984b0925e037ce9",
- "project seed-app.iemu.idroid.devicechecker": "ed084651546fe3dd2012cddd1f7db9b3c693a1c5a5668d3c374cdf104e471227",
- "project seed-me.weishu.kernelsu": "d5f4d7218eb59593960729dd555f92f1e900de7568e3d27a38967a6eca4a0820",
- "project seed-ksud": "ca923f2563adee2b952b795f67a4056f92283e8c656cbdfe4187276f753375f7",
- "project seed-kernelsu-allowlist": "c38c94b74e42282ce86e503240af4cefb82b35217a41384de1f6df6765dec06d",
- "project seed-kernelsu-manager-preset": "5de8f394bdf5a89b643f8b10ac66f6d46d2838bb20829ed1620fdfbf1a442150",
- "shared generator": "f212011233b65bebdbdf45a63796f0385b8761cf3803574788197c6fba1498dd",
+ "project seed-me.weishu.kernelsu": "9063cd33677d84319aebd7c8e5917b00db578542a5507e505e008b14aa40fcb7",
+ "project seed-ksud": "64b6354c4188ce47bd0f8c811c47885cb3cd9536c4ad9b3ed11037f41b644712",
+ "shared generator": "309ade14e492a8a89b933722c395debbb82eb73d8c55c427f8b42382263b36c5",
  "sources": "adcd7b2a3bf9399843f982526efd7633fa8631c3e4f4fb5709e62151816aa2ef",
  "llvm archive": "922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888"
 }
