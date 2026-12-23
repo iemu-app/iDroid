@@ -8,6 +8,7 @@
 #include "host_sockets/host_sockets.hpp"
 #include "host_sockets/port_forwards.hpp"
 #include "host_sockets/translation.hpp"
+#include "lost_sockets.hpp"
 #include "require.hpp"
 
 #include <arpa/inet.h>
@@ -577,6 +578,35 @@ void portForwardsReportBusyPorts()
 		"the check binds it once the port is free");
 }
 
+/* The check after a suspension opens what iOS took, a UDP socket of every
+ * interface included, which keeps its name. */
+void portForwardsOutliveLostSockets()
+{
+	Run run;
+	GuestPortForwards forwards;
+	forwards.serve(true);
+	const auto web_port = free_port();
+	const auto web = forward(1, web_port, 80, GuestPortForwards::tcp);
+	require(forwards.change(nullptr, &web, nullptr) == 0, "TCP is served");
+	const auto game_port = free_port();
+	auto game = forward(2, game_port, 27015, GuestPortForwards::udp);
+	game.external = 1;
+	require(forwards.change(nullptr, &game, nullptr) == 0, "UDP is served");
+	if (!uml::testing::lose_internet_sockets())
+		return;
+	require(forwards.check() == 0 && state_of(forwards, 1)->listening == 1 &&
+			state_of(forwards, 2)->listening == 1,
+		"the check opens their sockets again");
+	const auto connection = dial(web_port);
+	require(run.proxy.next().port == htons(80), "a connection is handed in");
+	UniqueDescriptor client{::socket(AF_INET, SOCK_DGRAM, 0)};
+	const auto to = loopback(game_port);
+	require(::sendto(client.get(), "ping", 4, 0,
+			 reinterpret_cast<const sockaddr *>(&to), sizeof(to)) == 4 &&
+			run.proxy.read(run.proxy.next().socket, 4) == "ping",
+		"and so is a datagram");
+}
+
 /* A first free port below 1024 on the wildcard, or 0. */
 std::uint16_t free_privileged_port()
 {
@@ -671,6 +701,7 @@ int main()
 	portForwardsCarryTcp();
 	portForwardsCarryUdp();
 	portForwardsReportBusyPorts();
+	portForwardsOutliveLostSockets();
 	portForwardsTakePrivilegedPortsForThisDevice();
 	return 0;
 }

@@ -9,6 +9,7 @@
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/event.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -464,6 +465,11 @@ struct GuestPortForwards::Impl final {
 		    address.sin_family != AF_INET ||
 		    address.sin_port != htons(forward.host_port) ||
 		    address.sin_addr.s_addr != bound_address(record).s_addr)
+			return false;
+		/* A UDP socket iOS took back keeps its name and is readable
+		 * with nothing to read. */
+		pollfd entry{.fd = descriptor, .events = POLLIN, .revents = 0};
+		if (::poll(&entry, 1, 0) < 0 || (entry.revents & POLLHUP) != 0)
 			return false;
 		if (!stream)
 			return true;
