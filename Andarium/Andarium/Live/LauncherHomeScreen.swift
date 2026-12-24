@@ -112,6 +112,7 @@ struct LauncherAppIcon: View {
                     }
                     .scaleEffect(target ? 1.08 : 1)
                     .animation(.spring(duration: 0.2), value: target)
+                    .opacity(anchor != nil && model.leftOut == anchor ? 0 : 1)
                     .launcherAnchor(anchor, in: model)
                 if labeled {
                     Text(app.label)

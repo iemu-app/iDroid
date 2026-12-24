@@ -140,6 +140,10 @@ final class LauncherHomeModel {
     var leftLibrary = false
     /// Where the drag would land now, for the highlight of a folder to be.
     var hover: LauncherDrop?
+    /// The icon of the app whose card is out over Home, which Home leaves
+    /// out until the card is back on it, as iOS's does
+    /// (`LauncherHomeAnchoring.leaveOutIcon`).
+    var leftOut: LauncherAnchor?
     /// The weather widget's forecast, while a weather widget is on Home.
     private(set) var weather: LauncherWeatherSource?
     /// The App Library's suggestions, recently added apps and folders.
@@ -897,6 +901,12 @@ final class LauncherHomeContainer: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { laidOut() }
+    }
+
+    /// SwiftUI draws a change of the model now, for a copy taken at once.
+    func drawNow() {
+        hosting.view.setNeedsLayout()
+        hosting.view.layoutIfNeeded()
     }
 
     /// A rectangle of the home view in `view`'s coordinates, also while the

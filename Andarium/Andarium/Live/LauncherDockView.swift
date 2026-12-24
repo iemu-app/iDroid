@@ -346,6 +346,13 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
         return convertHome(frame, to: view)
     }
 
+    func leaveOutIcon(forPackage package: String?) {
+        let anchor = package.flatMap { model.anchor(forPackage: $0) }
+        guard model.leftOut != anchor else { return }
+        model.leftOut = anchor
+        drawNow()
+    }
+
     func revealDock(_ progress: CGFloat) {
         // Home shows its own dock.
         guard model.mode == .tablet, !model.shown, let host = floatingHost() else { return }

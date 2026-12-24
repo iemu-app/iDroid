@@ -952,10 +952,20 @@ final class NativeLauncher {
     /// front, in `view`'s points, for one app's scene outside PC mode; nil
     /// for the middle of the screen.
     func closeAnchor(in view: UIView) -> CGRect? {
+        closingPackage.flatMap { homeAnchors?.iconFrame(forPackage: $0, in: view) }
+    }
+
+    /// Home leaves out the icon the app in front closes onto while its card
+    /// is out over Home (`out`), or puts it back.
+    func leaveOutCloseIcon(_ out: Bool) {
+        homeAnchors?.leaveOutIcon(forPackage: out ? closingPackage : nil)
+    }
+
+    /// The package of the app in front where it closes onto its icon.
+    private var closingPackage: String? {
         let task = tasks.foregroundTask
-        guard bar?.kind != .taskbar, LauncherZoom.closesOntoIcon(task), let package = task?.component?.packageName
-        else { return nil }
-        return homeAnchors?.iconFrame(forPackage: package, in: view)
+        guard bar?.kind != .taskbar, LauncherZoom.closesOntoIcon(task) else { return nil }
+        return task?.component?.packageName
     }
 
     /// Whether the frame shown has Home's region in it: Home shows.

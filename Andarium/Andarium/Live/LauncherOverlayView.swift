@@ -378,7 +378,11 @@ final class LauncherOverlayView: UIView {
         }
         let made = LauncherMotionView(frame: bounds, screen: guest, card: card, dark: dark)
         // A phone's Home is upright: behind a turned picture it would not be.
-        if turns == 0, let home = launcher.lendableHome { made.lend(home) }
+        // The app's icon is out of it while the card is the app.
+        if turns == 0, let home = launcher.lendableHome {
+            launcher.leaveOutCloseIcon(true)
+            made.lend(home)
+        }
         addSubview(made)
         motion = made
         launcher.gestureDidChange(moving: true)
@@ -471,6 +475,8 @@ final class LauncherOverlayView: UIView {
         let relative = LauncherSpring.relativeVelocity(Double(velocity.y), from: Double(motion.card.frame.midY),
                                                        to: Double(target.midY))
         let done: () -> Void = { [weak self, weak motion, weak launcher] in
+            // The card is on its icon: Home's own takes its place under it.
+            launcher?.leaveOutCloseIcon(false)
             self?.cover(motion) { launcher.map { $0.homeRegionShown && !$0.home.shade } ?? true }
         }
         if let anchor {
@@ -529,6 +535,7 @@ final class LauncherOverlayView: UIView {
         ended.end()
         guard motion === ended else { return }
         motion = nil
+        launcher?.leaveOutCloseIcon(false)
         launcher?.gestureDidChange(moving: false)
     }
 

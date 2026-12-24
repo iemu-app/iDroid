@@ -10,6 +10,10 @@ protocol LauncherHomeAnchoring: AnyObject {
     /// The frame of `package`'s icon in `view`'s coordinates when it is on
     /// the page or the dock in front; nil otherwise.
     func iconFrame(forPackage package: String, in view: UIView) -> CGRect?
+    /// Leaves `package`'s icon (the one `iconFrame` gives, where it is the
+    /// app's own and not a folder's) out of Home while the app's card is out
+    /// over Home, as iOS's Home does; nil puts it back.
+    func leaveOutIcon(forPackage package: String?)
     /// Shows the dock over the app in front by `progress`, 0 hidden and 1
     /// shown, following a finger.
     func revealDock(_ progress: CGFloat)
