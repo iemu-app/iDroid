@@ -378,9 +378,10 @@ final class LauncherOverlayView: UIView {
         }
         let made = LauncherMotionView(frame: bounds, screen: guest, card: card, dark: dark)
         // A phone's Home is upright: behind a turned picture it would not be.
-        // The app's icon is out of it while the card is the app.
+        // The app's icon is out of it while the card, which becomes it, is
+        // the app.
         if turns == 0, let home = launcher.lendableHome {
-            launcher.leaveOutCloseIcon(true)
+            if card.hasIcon { launcher.leaveOutCloseIcon(true) }
             made.lend(home)
         }
         addSubview(made)

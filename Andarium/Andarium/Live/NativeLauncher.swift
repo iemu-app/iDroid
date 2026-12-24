@@ -693,8 +693,14 @@ final class NativeLauncher {
     }
 
     /// An app's icon, by its component.
+    /// `component`'s icon, or the icon of its package's first app where the
+    /// launcher lists no such activity: a task its app's launcher activity
+    /// started in a task of its own (Files') names another.
     func icon(for component: AndroidComponent?) -> UIImage? {
-        component.flatMap { icons[$0.identifier] }
+        guard let component else { return nil }
+        if let icon = icons[component.identifier] { return icon }
+        return apps.apps.first { $0.component.packageName == component.packageName }
+            .flatMap { icons[$0.component.identifier] }
     }
 
     // MARK: Home

@@ -28,6 +28,9 @@ final class LauncherMotionCard: UIView {
         set { content.alpha = newValue }
     }
 
+    /// Whether the card has the app's icon to become.
+    var hasIcon: Bool { icon.image != nil }
+
     init(content: UIView, size: CGSize, screen: CGRect, icon image: UIImage?) {
         self.content = content
         contentSize = size
