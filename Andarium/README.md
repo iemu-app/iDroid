@@ -677,7 +677,9 @@ show the end screen and require reopening the app.
   mailto: links (`GuestLink`); the device's voices as Android's
   text-to-speech engine (`GuestSpeech`, `SpeechBridge`, `SpeechPacer`);
   `UITextChecker` as its only spell checker (`SpellBridge`); and the device's
-  keyboard as its input method (`GuestTextInputView`, `GuestTextMirror`). An
+  keyboard as its input method (`GuestTextInputView`, `GuestTextMirror`), a
+  hardware keyboard's keys included, but for an editor that takes keys and not
+  text (`GuestKeyboardEditor.takesKeys`), which gets them as key presses. An
   image without the service refuses the connection, which is tried again at
   most every 30 s.
 - **WebView.** An Android WebView shows as a web view of the device

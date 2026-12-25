@@ -21,11 +21,13 @@ private final class GuestTextRange: UITextRange {
 /// draws nothing; as the first responder it brings up the device's keyboard,
 /// and the device's input methods (composition, autocorrection, dictation, a
 /// Mac's input sources) edit `GuestTextMirror`, whose edits `send` passes to
-/// the guest's keyboard service. Arrow, Tab, Escape, forward-delete, Home,
-/// End and Page keys and Command shortcuts go to Android as key presses, so
-/// Android's own editor moves, selects, copies and pastes; so do the device
-/// keyboard's own moves of the selection (its arrow keys, its space bar's
-/// trackpad).
+/// the guest's keyboard service. Arrow, Tab, Escape, Insert, forward-delete,
+/// Home, End, Page and function keys and Command shortcuts go to Android as
+/// key presses, so Android's own editor moves, selects, copies and pastes; so
+/// do the device keyboard's own moves of the selection (its arrow keys, its
+/// space bar's trackpad). For an editor that takes keys, not text, the other
+/// keys of a hardware keyboard pass to the display
+/// (`GuestMetalView.takesPassingKeys`).
 final class GuestTextInputView: UIView, UITextInput {
     var send: ((GuestKeyboardEdit, Int) -> Void)?
     /// The view stopped being the first responder while an editor was open,
@@ -354,6 +356,10 @@ final class GuestTextInputView: UIView, UITextInput {
         case .keyboardEnd: return (123, meta)
         case .keyboardPageUp: return (92, meta)
         case .keyboardPageDown: return (93, meta)
+        case .keyboardInsert: return (124, meta)
+        case .keyboardF1, .keyboardF2, .keyboardF3, .keyboardF4, .keyboardF5, .keyboardF6, .keyboardF7, .keyboardF8,
+             .keyboardF9, .keyboardF10, .keyboardF11, .keyboardF12:
+            return (131 + key.keyCode.rawValue - UIKeyboardHIDUsage.keyboardF1.rawValue, meta)
         default:
             break
         }

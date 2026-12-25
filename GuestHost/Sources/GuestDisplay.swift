@@ -1414,8 +1414,22 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
         if !isFirstResponder { hardwareInput?.releaseKeys() }
     }
 
+    /// Whether the view over the display that has the keys leaves them to the
+    /// guest as key presses, as for an editor that takes no text.
+    var takesPassingKeys: @MainActor () -> Bool = { false }
+
+    /// Where the keys the person presses go, while they are the guest's: the
+    /// display has them (it is the first responder). Keys a view over the
+    /// display has (an application's text field, the device's keyboard for an
+    /// editor of the guest's, a web page) pass here on their way up the
+    /// responder chain, and the system types with them only if nothing takes
+    /// them there.
+    private var hardwareKeys: GuestHardwareInput? {
+        isFirstResponder || takesPassingKeys() ? hardwareInput : nil
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard let hardwareInput else {
+        guard let hardwareInput = hardwareKeys else {
             super.pressesBegan(presses, with: event)
             return
         }
@@ -1436,7 +1450,7 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard hardwareInput != nil else {
+        guard hardwareKeys != nil else {
             super.pressesChanged(presses, with: event)
             return
         }
@@ -1445,26 +1459,28 @@ class GuestMetalView: MTKView, UIGestureRecognizerDelegate, UIPointerInteraction
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard let hardwareInput else {
-            super.pressesEnded(presses, with: event)
-            return
-        }
+        // A key that went down in the guest comes up there, whoever has the
+        // keys by now.
         let usages = presses.compactMap { $0.key.map { UInt32(truncatingIfNeeded: $0.keyCode.rawValue) } }
         for usage in HardwareKeyboardState.ordered(usages, pressing: false) {
-            hardwareInput.keyUp(usage: usage)
+            hardwareInput?.keyUp(usage: usage)
+        }
+        guard hardwareKeys != nil else {
+            super.pressesEnded(presses, with: event)
+            return
         }
         let others = presses.filter { $0.key == nil }
         if !others.isEmpty { super.pressesEnded(others, with: event) }
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard let hardwareInput else {
+        // The system took the keys (Command-H, an alert): none of the ones
+        // held will come up on its own.
+        hardwareInput?.releaseKeys()
+        guard hardwareKeys != nil else {
             super.pressesCancelled(presses, with: event)
             return
         }
-        // The system took the keys (Command-H, an alert): none of the ones
-        // held will come up on its own.
-        hardwareInput.releaseKeys()
         let others = presses.filter { $0.key == nil }
         if !others.isEmpty { super.pressesCancelled(others, with: event) }
     }

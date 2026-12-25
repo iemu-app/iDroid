@@ -18,6 +18,10 @@ public struct GuestKeyboardEditor: Equatable, Sendable {
         self.actionLabel = actionLabel
         self.hint = hint
     }
+
+    /// The editor takes key presses, not text (Android's `TYPE_NULL`, a
+    /// terminal's): a hardware keyboard's keys go to it as they are.
+    public var takesKeys: Bool { inputType & 0xF == 0 }
 }
 
 /// The editor's text around its selection as the guest reports it, and the

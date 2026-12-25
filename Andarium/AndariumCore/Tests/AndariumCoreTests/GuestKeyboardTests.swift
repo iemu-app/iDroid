@@ -14,6 +14,16 @@ struct GuestKeyboardTests {
         return try #require(messages.first)
     }
 
+    /// A terminal's editor (Android's `TYPE_NULL`, whatever flags it has)
+    /// takes keys; a text field takes text.
+    @Test func anEditorWithoutATextClassTakesKeys() {
+        #expect(GuestKeyboardEditor(inputType: 0).takesKeys)
+        #expect(GuestKeyboardEditor(inputType: 0x80000).takesKeys)
+        #expect(!GuestKeyboardEditor(inputType: 1).takesKeys)
+        #expect(!GuestKeyboardEditor(inputType: 0x4001).takesKeys)
+        #expect(!GuestKeyboardEditor(inputType: 2).takesKeys)
+    }
+
     @Test func everyKeyboardMessageSurvivesItsFrame() throws {
         let messages: [HostServicesMessage] = [
             .keyboard(.start(

@@ -39,6 +39,31 @@ private final class FakeTouch: UITouch {
     override func location(in view: UIView?) -> CGPoint { point }
 }
 
+/// A press of a hardware key, for the view's press methods.
+private final class FakePress: UIPress {
+    private final class Key: UIKey {
+        var usage = UIKeyboardHIDUsage.keyboardA
+        override var keyCode: UIKeyboardHIDUsage { usage }
+        override var modifierFlags: UIKeyModifierFlags { [] }
+    }
+
+    private let pressed = Key()
+    override var key: UIKey? { pressed }
+
+    init(_ usage: UIKeyboardHIDUsage) {
+        super.init()
+        pressed.usage = usage
+    }
+}
+
+/// The responder above the display: the keys that pass it.
+private final class PassedKeysController: UIViewController {
+    private(set) var began = 0
+    private(set) var ended = 0
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) { began += presses.count }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) { ended += presses.count }
+}
+
 /// What the guest view does with hardware keys and the system pointer, before
 /// the application decides what the guest has.
 @MainActor
@@ -501,6 +526,47 @@ struct GuestHardwareInputTests {
         editor.resignFirstResponder()
         view.reclaimHardwareFocus()
         #expect(view.isFirstResponder)
+    }
+
+    /// The system types a key into the view that has the keys only if nothing
+    /// above that view takes it: PC mode's search field and the view that
+    /// types into the guest are over the display.
+    @Test func theDisplayPassesOnTheKeysOfAViewOverIt() async throws {
+        let lease = try await HostWindow.take()
+        defer { lease.give() }
+        let controller = PassedKeysController()
+        lease.window.rootViewController = controller
+        controller.view.layoutIfNeeded()
+        let sink = RecordingSink()
+        let view = GuestMetalView(frame: controller.view.bounds, device: nil)
+        view.hardwareInput = makeInput(sink)
+        controller.view.addSubview(view)
+        view.setHardwareFocus(true)
+        #expect(await eventually { view.isFirstResponder })
+        let key = FakePress(.keyboardA)
+        view.pressesBegan([key], with: nil)
+        view.pressesEnded([key], with: nil)
+        #expect(sink.events == [.keyboardUsed, .key(0x04, true), .key(0x04, false)])
+        #expect(controller.began == 0 && controller.ended == 0)
+
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        view.addSubview(field)
+        #expect(field.becomeFirstResponder())
+        view.pressesBegan([key], with: nil)
+        view.pressesEnded([key], with: nil)
+        #expect(sink.events.count == 3, "the guest took a key typed into a field over it")
+        #expect(controller.began == 1 && controller.ended == 1)
+
+        // An editor of the guest's that takes keys, not text, gets them as
+        // they are, and one held as that changes comes up in the guest.
+        view.takesPassingKeys = { true }
+        view.pressesBegan([key], with: nil)
+        #expect(sink.events.last == .key(0x04, true))
+        #expect(controller.began == 1)
+        view.takesPassingKeys = { false }
+        view.pressesEnded([key], with: nil)
+        #expect(sink.events.last == .key(0x04, false))
+        #expect(controller.ended == 2)
     }
 
     @Test func aTouchOnTheDisplayTakesTheKeysBackFromAViewOutsideIt() async throws {

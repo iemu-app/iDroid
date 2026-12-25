@@ -151,6 +151,9 @@ final class HostServices {
     func attach(_ screen: GuestMetalView) {
         guard self.screen !== screen else { return }
         self.screen = screen
+        screen.takesPassingKeys = { [weak input] in
+            input?.isFirstResponder == true && input?.mirror.editor?.takesKeys == true
+        }
         launcher.attach(screen)
         input.removeFromSuperview()
         input.frame = screen.bounds

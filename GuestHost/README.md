@@ -153,7 +153,11 @@ team IDs.
 - **Hardware input.** `GuestHardwareInputRuntime.swift` connects the system's
   keyboard and mouse to the runtime. Keyboard (HID Keyboard/Keypad usages) and
   system pointer routing (`GuestHardwareInput.swift`) are active only when an
-  application supplies `hardwareInput`. The on-screen text path can be used
+  application supplies `hardwareInput`. The display takes keys while it has
+  the keyboard focus; the keys of a view over it (a text field, a web page)
+  pass on up to the system, which types them there, unless the application
+  says that view leaves them to the guest (`takesPassingKeys`). The on-screen
+  text path can be used
   alongside hardware input without giving up hardware focus when the keyboard
   hides. Pointer touches remain mouse or finger for their lifetime, the system
   pointer hides only over the display, and focus/scene loss releases all held
