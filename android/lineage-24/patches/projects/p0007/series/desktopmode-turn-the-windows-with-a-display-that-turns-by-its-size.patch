@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:03:14 +0800
+Subject: [PATCH] desktopmode: turn the windows with a display that turns by
+ its size
+
+A display can turn a quarter with its rotation unchanged, its width and
+height swapped, as one that follows a window or a virtual device does. The
+shell took that for a new resolution: a window too tall for the turned
+screen filled it, and stayed that way when the display turned back. The
+windows now turn as on a display that rotates: width and height change
+places and the window keeps its place, so turning back gives it its bounds
+back. A window that fills the screen or is tiled is handled as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../wm/shell/desktopmode/DesktopModeUtils.kt  | 33 +++++++++++++++++++
+ .../desktopmode/DesktopTasksController.kt     |  6 ++++
+ 2 files changed, 39 insertions(+)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeUtils.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeUtils.kt
+index 8a85cb45c6b2b7e3f63d264f950c6580fabccaf6..eb14dce7dd903df9f3c7cf83f39b448a5da5cc77 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeUtils.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopModeUtils.kt
+@@ -54,6 +54,7 @@ import com.android.wm.shell.recents.RecentTasksController
+ import kotlin.math.ceil
+ import kotlin.math.max
+ import kotlin.math.min
++import kotlin.math.roundToInt
+ 
+ @JvmField
+ val DESKTOP_MODE_INITIAL_BOUNDS_SCALE: Float =
+@@ -62,6 +63,38 @@ val DESKTOP_MODE_INITIAL_BOUNDS_SCALE: Float =
+ val DESKTOP_MODE_LANDSCAPE_APP_PADDING: Int =
+     SystemProperties.getInt("persist.wm.debug.desktop_mode_landscape_app_padding", 25)
+ 
++/**
++ * Whether the display turned a quarter by changing its size alone, its rotation the same: a display
++ * that follows a window or a virtual device does.
++ */
++fun isTurnedBySize(source: DisplayLayout, dest: DisplayLayout): Boolean =
++    source.rotation() == dest.rotation() &&
++        source.densityDpi() == dest.densityDpi() &&
++        source.width() == dest.height() &&
++        source.height() == dest.width() &&
++        source.width() != source.height()
++
++/**
++ * The bounds of a desktop window after the display turned a quarter ([isTurnedBySize]): its width
++ * and height change places, as they do on a display that rotates, and it keeps its place within the
++ * stable bounds, so turning back gives the window its bounds back. It is no larger than the stable
++ * bounds.
++ */
++fun calculateTurnedTaskBounds(bounds: Rect, source: Rect, dest: Rect): Rect {
++    fun place(offset: Int, room: Int, newRoom: Int): Int =
++        if (room > 0) (offset.toDouble() * newRoom / room).roundToInt().coerceIn(0, newRoom)
++        else newRoom / 2
++    val width = min(bounds.height(), dest.width())
++    val height = min(bounds.width(), dest.height())
++    val left =
++        dest.left +
++            place(bounds.left - source.left, source.width() - bounds.width(), dest.width() - width)
++    val top =
++        dest.top +
++            place(bounds.top - source.top, source.height() - bounds.height(), dest.height() - height)
++    return Rect(left, top, left + width, top + height)
++}
++
+ /** Calculates the initial bounds to enter desktop, centered on the display. */
+ fun calculateDefaultDesktopTaskBounds(displayLayout: DisplayLayout): Rect {
+     // TODO(b/319819547): Account for app constraints so apps do not become letterboxed
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
+index 6594790897fa76b2dcb00481e1ee64e83bb28a50..f18002df7194da480db236bf4468701ff93a85c9 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/desktopmode/DesktopTasksController.kt
+@@ -5059,6 +5059,12 @@ class DesktopTasksController(
+                     destStableBounds.right,
+                     destStableBounds.bottom,
+                 )
++            } else if (
++                isTurnedBySize(sourceLayout, destLayout) &&
++                    (bounds.width() < sourceStableBounds.width() ||
++                        bounds.height() < sourceStableBounds.height())
++            ) {
++                calculateTurnedTaskBounds(bounds, sourceStableBounds, destStableBounds)
+             } else if (
+                 destWidthMargin >= 0 &&
+                     destHeightMargin >= 0 &&

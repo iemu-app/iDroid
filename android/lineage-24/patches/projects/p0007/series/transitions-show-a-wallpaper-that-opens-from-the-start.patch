@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:03:14 +0800
+Subject: [PATCH] transitions: show a wallpaper that opens from the start
+
+The start of a transition that opens something hides what opens, for its
+animation to bring in. A wallpaper has none of its own, so it stayed
+hidden until the transition was over: from Home to a desktop, the windows
+moved in over black. It now shows from the start, behind everything else.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../wm/shell/transition/DefaultTransitionHandler.java    | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+index 89810e0f43a1c64a154019a7cd0a27186fdd5892..41c6d4f6ca3a87d37bf4d902f1a0bfbb57d42869 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+@@ -402,6 +402,15 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
+             }
+             if (change.hasFlags(TransitionInfo.FLAGS_IS_NON_APP_WINDOW)) {
+                 // Wallpaper, IME, and system windows don't need any default animations.
++                if (change.hasFlags(FLAG_IS_WALLPAPER)
++                        && TransitionUtil.isOpeningType(change.getMode())
++                        && TransitionUtil.isOpeningType(info.getType())) {
++                    // Transitions#setupStartState hid it for an animation to bring in, and
++                    // Transitions#setupAnimHierarchy put it among what opens: it shows from the
++                    // start, behind everything else.
++                    startTransaction.setAlpha(change.getLeash(), 1.f);
++                    startTransaction.setLayer(change.getLeash(), 0);
++                }
+                 continue;
+             }
+             final boolean isTask = change.getTaskInfo() != null;

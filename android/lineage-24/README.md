@@ -157,6 +157,9 @@ made in Settings stays.
 The product declares `android.software.freeform_window_management`, which
 Android's desktop windows need; the overlay that puts iDroid's home screen in
 place turns them on for large screens (a smallest width of 600 dp or more).
+The display turns with the device by swapping its width and height, its
+rotation unchanged; the windows turn with it as on a display that rotates, and
+the wallpaper behind them shows from the start of a transition (route `p0007`).
 Trebuchet's is one empty page with a dock of Files and Settings: no
 widget, no second page and no other item; the app drawer lists the same two. The Launcher3 resource
 overlay owns the layouts and the verifier requires them. The launcher reads its
