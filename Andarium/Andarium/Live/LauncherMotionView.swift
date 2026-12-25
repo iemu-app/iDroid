@@ -158,6 +158,14 @@ final class LauncherMotionView: UIView {
         giveBack()
     }
 
+    /// Keeps `view` where it shows, under the card and over what is behind
+    /// it, for as long as the motion lasts.
+    func keep(_ view: UIView) {
+        let center = view.superview?.convert(view.center, to: self) ?? view.center
+        insertSubview(view, belowSubview: card)
+        view.center = center
+    }
+
     /// A lent Home goes back to the launcher.
     func giveBack() {
         if let home = lent, home.superview === backdrop { home.removeFromSuperview() }

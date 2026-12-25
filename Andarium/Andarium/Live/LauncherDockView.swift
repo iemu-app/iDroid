@@ -69,7 +69,7 @@ struct LauncherDockBar: View {
             }
             ForEach(content.recents) { app in
                 if floating {
-                    button(app, icon: icon)
+                    button(app, icon: icon, anchor: .recent(app.key))
                 } else {
                     LauncherAppIcon(model: model, app: app, place: .recent, size: icon, anchor: .recent(app.key),
                                     labeled: false)
@@ -101,7 +101,7 @@ struct LauncherDockBar: View {
             switch item {
             case let .app(app):
                 if floating {
-                    button(app, icon: icon)
+                    button(app, icon: icon, anchor: .dock(item.id))
                 } else {
                     LauncherAppIcon(model: model, app: app, place: .dock, target: target, size: icon,
                                     anchor: .dock(item.id), labeled: false)
@@ -132,10 +132,12 @@ struct LauncherDockBar: View {
         }
     }
 
-    /// An app of the floating dock: a tap opens it.
-    private func button(_ app: LauncherApp, icon: CGFloat) -> some View {
+    /// An app of the floating dock: a tap opens it. Its icon is left out
+    /// while its card is out, as Home's is.
+    private func button(_ app: LauncherApp, icon: CGFloat, anchor: LauncherAnchor) -> some View {
         Button { model.launch(app) } label: {
             LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: icon)
+                .opacity(model.leftOut == anchor ? 0 : 1)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(app.label)
@@ -203,7 +205,7 @@ final class LauncherFloatingDock: UIView {
     private let press = UILongPressGestureRecognizer()
     /// The app a finger holds lifted out of the bar.
     private var drag: LauncherDockDragView?
-    /// The gap below the bar.
+    /// The gap below the bar, Home's dock's.
     private static let gap: CGFloat = 12
 
     init(model: LauncherHomeModel, drops: LauncherDockDropping?) {
@@ -362,6 +364,7 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
             dock.follow(0)
         }
         floatingDock = dock
+        model.dockOut = true
         dock.place(in: host, bottom: floatingBottom())
         dock.follow(progress)
     }
@@ -375,6 +378,8 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
         let fresh = dock.superview == nil
         if dock.superview !== host { host.addSubview(dock) }
         floatingDock = dock
+        // Home is behind the cards, with its own dock as they go.
+        model.dockOut = false
         dock.place(in: host, bottom: floatingBottom())
         if fresh { dock.follow(0) }
         UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0,
@@ -391,11 +396,23 @@ extension LauncherHomeContainer: LauncherHomeAnchoring {
             return
         }
         floatingDock = nil
+        model.dockOut = false
         UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
             dock.follow(0)
         } completion: { _ in
             dock.removeFromSuperview()
         }
+    }
+
+    func leaveDock(to motion: LauncherMotionView) {
+        guard let dock = floatingDock else { return }
+        floatingDock = nil
+        motion.keep(dock)
+        // One a quick swipe caught on its way up goes on up.
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { dock.follow(1) }
+        // The motion has its copy of Home by now: Home comes back with its own.
+        model.dockOut = false
+        drawNow()
     }
 }
 

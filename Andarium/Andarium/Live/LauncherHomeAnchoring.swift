@@ -19,4 +19,8 @@ protocol LauncherHomeAnchoring: AnyObject {
     func revealDock(_ progress: CGFloat)
     /// Ends a reveal: the dock stays shown or goes, animated.
     func settleDock(shown: Bool)
+    /// Ends a reveal as the app goes Home: the dock, which is in the place of
+    /// Home's own, stays there, under the app's card in `motion`, and goes
+    /// with the motion once Home shows.
+    func leaveDock(to motion: LauncherMotionView)
 }

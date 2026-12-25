@@ -397,7 +397,7 @@ final class NativeLauncher {
         homeContainer.floatingBottom = { [weak self] in
             guard let self, let screen = self.screen else { return 0 }
             let guest = screen.guestScreenRect ?? screen.bounds
-            return screen.bounds.maxY - guest.maxY + self.homeBottomInset
+            return screen.bounds.maxY - guest.maxY + self.homeFoot
         }
         // The motion finds icons and the tablet's dock on Home, which this
         // launcher keeps for as long as it lives.
@@ -716,7 +716,7 @@ final class NativeLauncher {
     private func updateInsets() {
         let window = homeContainer.window ?? screen?.window
         let top = max(window?.safeAreaInsets.top ?? 0, 28) + 8
-        let insets = UIEdgeInsets(top: top, left: 0, bottom: homeBottomInset + 8, right: 0)
+        let insets = UIEdgeInsets(top: top, left: 0, bottom: homeFoot, right: 0)
         guard homeModel.insets != insets else { return }
         homeModel.insets = insets
         overlay.stateChanged()
@@ -748,6 +748,10 @@ final class NativeLauncher {
         else { return bottomInset }
         return max(bottomInset, rect.height)
     }
+
+    /// The height at Home's foot under its dock's margin, on Home and over
+    /// an app alike: the dock out over an app becomes Home's own in place.
+    private var homeFoot: CGFloat { homeBottomInset + 8 }
 
     /// The bottom gesture inset in the view's points.
     var bottomInset: CGFloat {
@@ -1000,6 +1004,12 @@ final class NativeLauncher {
         guard let homeAnchors else { return }
         dockShown = shown
         homeAnchors.settleDock(shown: shown)
+    }
+
+    /// The app goes Home under `motion`: the dock out over it is Home's.
+    func leaveDock(to motion: LauncherMotionView) {
+        dockShown = false
+        homeAnchors?.leaveDock(to: motion)
     }
 
     /// A tablet's cards have its dock in them, as iPadOS's app switcher has:

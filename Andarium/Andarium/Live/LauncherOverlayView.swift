@@ -426,8 +426,10 @@ final class LauncherOverlayView: UIView {
             launcher.homeAgain()
             settleBack(velocity: velocity)
         case .home:
-            if dockStage { launcher.settleDock(shown: false) }
             goHome(velocity: velocity)
+            if dockStage {
+                if let motion { launcher.leaveDock(to: motion) } else { launcher.settleDock(shown: false) }
+            }
         case .overview:
             // The cards have the dock in them.
             if dockStage { launcher.settleDock(shown: true) }

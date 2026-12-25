@@ -144,6 +144,9 @@ final class LauncherHomeModel {
     /// out until the card is back on it, as iOS's does
     /// (`LauncherHomeAnchoring.leaveOutIcon`).
     var leftOut: LauncherAnchor?
+    /// The dock is out over the app in front (`LauncherFloatingDock`): it
+    /// stands where Home's own is, which Home leaves out behind the app.
+    var dockOut = false
     /// The weather widget's forecast, while a weather widget is on Home.
     private(set) var weather: LauncherWeatherSource?
     /// The App Library's suggestions, recently added apps and folders.
@@ -686,7 +689,7 @@ struct LauncherHomeView: View {
                     LauncherDockBar(model: model, floating: false)
                         .frame(width: size.width, height: height)
                         .offset(y: size.height - model.insets.bottom - (onScreen ? height : 0))
-                        .opacity(onScreen ? 1 : 0)
+                        .opacity(onScreen && !model.dockOut ? 1 : 0)
                         .allowsHitTesting(onScreen)
                         .accessibilityHidden(!onScreen)
                 }

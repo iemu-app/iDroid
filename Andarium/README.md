@@ -720,7 +720,8 @@ show the end screen and require reopening the app.
   `LauncherProjection`), and apps open out of and close onto their icons
   (`LauncherMotionView`, `LauncherSpring`). On a large screen the device draws
   Android's navigation bar (`LauncherBarView`, `LauncherMode`): a tablet's
-  dock and Slide Over (`LauncherSlideOver`), or PC mode's taskbar with desktop
+  dock, which comes out over an app in the place it has on Home, and Slide
+  Over (`LauncherSlideOver`), or PC mode's taskbar with desktop
   windows (`LauncherTaskbarView`, `launcher.desktop`), switchable on Home or in
   a running guest's Settings.
 - **Free space, statistics, graphics memory, network, notices and records.**
