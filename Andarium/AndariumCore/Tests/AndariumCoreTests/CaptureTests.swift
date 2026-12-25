@@ -267,10 +267,11 @@ struct CaptureStreamTests {
         _ = guest.read(count: 12)
         guest.write(requestBytes(id: 1, kind: 2))
         #expect(eventually { seen.drawn.count == 1 })
-        let first = guest.peer
+        let attempts = guest.attempts
         guest.closeLatest()
         #expect(eventually { seen.happened.contains(.lost) })
-        #expect(captureEventually(4) { guest.peer != nil && guest.peer != first && guest.peer != -1 })
+        // The new connection may have the old one's descriptor.
+        #expect(captureEventually(4) { guest.attempts > attempts && guest.peer != nil && guest.peer != -1 })
         seen.answer(0, .none)
         guest.hello()
         #expect(guest.read(count: 12) == Array(CaptureProtocol.hostHello()))
