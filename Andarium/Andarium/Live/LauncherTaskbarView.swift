@@ -355,6 +355,10 @@ final class LauncherAppMenuView: UIView, UITableViewDataSource, UITableViewDeleg
         content.image = launcher?.icon(for: app.component) ?? UIImage(systemName: "app.dashed")
         content.imageProperties.maximumSize = CGSize(width: 34, height: 34)
         content.imageProperties.cornerRadius = 8
+        // The menu is a panel, whose table has no margins of its own: the
+        // icons line up with the field.
+        content.axesPreservingSuperviewLayoutMargins = []
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
         cell.contentConfiguration = content
         cell.backgroundColor = .clear
         return cell
