@@ -21,6 +21,11 @@ capture as it was. A mirror never waits: it composes with its newest picture
 and asks for the next 100 ms after the last answer, or twice as long as that
 answer took if longer, the stream waking it to compose again when the next
 one comes or is due. With no host connected nothing is asked.
+
+A capture takes what it needs of the display on the main thread, with the
+rest of the display state: once its layers have their release fences
+attached, the main thread may wait for it with the state lock held, so its
+own thread must not ask for that lock.
 ---
  services/surfaceflinger/Android.bp            |   1 +
  .../include/compositionengine/HostPictures.h  |  56 ++
@@ -33,8 +38,8 @@ one comes or is due. With no host connected nothing is asked.
  services/surfaceflinger/LayerFE.cpp           |  36 +
  services/surfaceflinger/LayerFE.h             |   5 +
  services/surfaceflinger/SurfaceFlinger.cpp    | 108 ++-
- services/surfaceflinger/SurfaceFlinger.h      |  13 +
- 12 files changed, 1313 insertions(+), 2 deletions(-)
+ services/surfaceflinger/SurfaceFlinger.h      |  21 +
+ 12 files changed, 1321 insertions(+), 2 deletions(-)
  create mode 100644 services/surfaceflinger/CompositionEngine/include/compositionengine/HostPictures.h
  create mode 100644 services/surfaceflinger/HostCapture.cpp
  create mode 100644 services/surfaceflinger/HostCapture.h
@@ -1374,7 +1379,7 @@ index 2f0fda60cc921169d2485a93e06ae574867e0153..9de26c349b58e0429a49d273342660ea
              compositionengine::LayerFE::LayerSettings&,
              compositionengine::LayerFE::ClientCompositionTargetSettings&) const;
 diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
-index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b425116f54 100644
+index 9128394aa18b24846745d673566117732774fb07..14664b499d2d92d093dde19cf0cdd696945297e7 100644
 --- a/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -154,6 +154,7 @@
@@ -1405,7 +1410,7 @@ index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b4
      auto optionalOffloadedRefreshArgs =
              addOutputsToRefreshArgs(pacesetterId, refreshArgs, frameTargeters);
  
-@@ -5287,6 +5294,98 @@ void SurfaceFlinger::doCommitTransactions() {
+@@ -5287,6 +5294,91 @@ void SurfaceFlinger::doCommitTransactions() {
      mCurrentState.colorMatrixChanged = false;
  }
  
@@ -1469,18 +1474,10 @@ index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b4
 +        args.sourceCrop.isEmpty()) {
 +        return nullptr;
 +    }
-+    ui::Transform panel;
-+    ui::Size panelSize;
-+    ui::LayerStack internalStack;
-+    {
-+        Mutex::Autolock lock(mStateLock);
-+        const auto internal = getFrontInternalDisplayLocked();
-+        if (!internal) return nullptr;
-+        const auto& state = internal->getCompositionDisplay()->getState();
-+        panel = state.transform;
-+        panelSize = state.displaySpace.getBounds();
-+        internalStack = internal->getLayerStack();
-+    }
++    // This thread takes no mStateLock: the main thread may hold it while it
++    // waits for the capture to release a buffer.
++    if (!args.hostDisplay) return nullptr;
++    ui::Transform panel = args.hostDisplay->transform;
 +    const bool layers = std::holds_alternative<uint32_t>(args.captureTypeVariant);
 +    // A capture of layers draws them in its own space, from which
 +    // args.transform's inverse leads back to the layer stack.
@@ -1490,13 +1487,14 @@ index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b4
 +                     static_cast<float>(args.size.height) / args.sourceCrop.getHeight());
 +    const int64_t budget =
 +            layers ? hostcapture::kLayerCaptureBudgetNs : hostcapture::kDisplayCaptureBudgetNs;
-+    auto pictures = stream.capture(panel, panelSize, scale, hostcapture::now() + budget);
++    auto pictures =
++            stream.capture(panel, args.hostDisplay->size, scale, hostcapture::now() + budget);
 +    std::vector<const compositionengine::LayerFECompositionState*> snapshots;
 +    snapshots.reserve(args.layers.size());
 +    for (const auto& [_, layerFE] : args.layers) snapshots.push_back(layerFE->mSnapshot.get());
 +    // The picture over the display goes on a capture of the whole internal
 +    // display.
-+    const bool top = !layers && args.snapshotRequest.layerStack == internalStack;
++    const bool top = !layers && args.snapshotRequest.layerStack == args.hostDisplay->layerStack;
 +    if (!pictures->ask(snapshots, args.sourceCrop, top)) return nullptr;
 +    return pictures;
 +}
@@ -1504,6 +1502,20 @@ index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b4
  void SurfaceFlinger::invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty) {
      const auto& displays = FTL_FAKE_GUARD(mStateLock, mDisplays);
      for (const auto& [token, displayDevice] : displays) {
+@@ -8792,6 +8884,13 @@ status_t SurfaceFlinger::setScreenshotDisplayState(ScreenshotArgs& args) {
+         display = getPacesetterDisplayLocked();
+     }
+ 
++    if (const auto internal = getFrontInternalDisplayLocked()) {
++        const auto& state = internal->getCompositionDisplay()->getState();
++        args.hostDisplay = {.transform = state.transform,
++                            .size = state.displaySpace.getBounds(),
++                            .layerStack = internal->getLayerStack()};
++    }
++
+     if (display != nullptr) {
+         const auto& state = display->getCompositionDisplay()->getState();
+         args.displayBrightnessNits = state.displayBrightnessNits;
 @@ -8888,6 +8987,8 @@ ftl::SharedFuture<FenceResult> SurfaceFlinger::renderScreenImpl(
      const bool enableLocalTonemapping =
              FlagManager::getInstance().local_tonemap_screenshots() && !args.preserveDisplayColors;
@@ -1535,7 +1547,7 @@ index 9128394aa18b24846745d673566117732774fb07..bbd99a154abe32971647848ec65318b4
          const float colorSaturation = args.isGrayscale ? 0 : 1;
          compositionengine::CompositionRefreshArgs refreshArgs{
 diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
-index 9d8ef0345470fb6f9cd8b2644dcf525507f02976..21dfc4486c0ad19a081d00af6d4beccf72f661e1 100644
+index 9d8ef0345470fb6f9cd8b2644dcf525507f02976..93cdbc580696058f1cbff368a3ea3c74f6c97a70 100644
 --- a/services/surfaceflinger/SurfaceFlinger.h
 +++ b/services/surfaceflinger/SurfaceFlinger.h
 @@ -175,6 +175,10 @@ namespace renderengine {
@@ -1549,17 +1561,32 @@ index 9d8ef0345470fb6f9cd8b2644dcf525507f02976..21dfc4486c0ad19a081d00af6d4beccf
  enum {
      eTransactionNeeded = 0x01,
      eTraversalNeeded = 0x02,
-@@ -1043,6 +1047,9 @@ private:
+@@ -1015,6 +1019,15 @@ private:
+         // Current listener for the screenshot result
+         sp<IScreenCaptureListener> captureListener{nullptr};
+ 
++        // The internal display, where the host draws: its panel's space and
++        // size, and its layer stack.
++        struct HostDisplay {
++            ui::Transform transform;
++            ui::Size size;
++            ui::LayerStack layerStack;
++        };
++        std::optional<HostDisplay> hostDisplay;
++
+         // If true, will force using DPU readback optimization for the screenshot.
+         bool requireDpuReadback{false};
+ 
+@@ -1043,6 +1056,8 @@ private:
              const std::shared_ptr<renderengine::ExternalTexture>& hdrBuffer = nullptr,
              const std::shared_ptr<renderengine::ExternalTexture>& gainmapBuffer = nullptr);
  
-+    std::shared_ptr<hostcapture::CapturePictures> hostPicturesForCapture(const ScreenshotArgs&)
-+            EXCLUDES(mStateLock);
++    std::shared_ptr<hostcapture::CapturePictures> hostPicturesForCapture(const ScreenshotArgs&);
 +
      ftl::SharedFuture<FenceResult> renderScreenImpl(
              ScreenshotArgs& args, const std::shared_ptr<renderengine::ExternalTexture>&,
              ScreenCaptureResults&);
-@@ -1158,6 +1165,12 @@ private:
+@@ -1158,6 +1173,12 @@ private:
      // region of all screens presenting this layer stack.
      void invalidateLayerStack(const LayerFilter& layerFilter, const Region& dirty);
  
