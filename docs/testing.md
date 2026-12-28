@@ -373,6 +373,13 @@ edge's deferral needs. After a swipe up from the bottom, completed or taken
 back, the next one within two seconds must go home, and so must a swipe up
 over the launcher's cards, the app under them still running.
 
+On an iPhone, which the Simulator shows as well, also swipe up with the
+device's keyboard open in an Android application: it goes to Android's Home, to
+the cards after a pause, or to the next task sideways, the keyboard in the
+application's card; pulled back down, the keyboard is where it was and types. A
+tap on the globe key, and holding it and sliding to a keyboard, stay the
+keyboard's.
+
 ### Window layout (device only)
 
 Window layout follows iPadOS windowing, which only a device has. Whenever the

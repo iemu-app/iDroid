@@ -31,6 +31,9 @@ final class LauncherMotionCard: UIView {
     /// Whether the card has the app's icon to become.
     var hasIcon: Bool { icon.image != nil }
 
+    /// Whether `view` is what the card shows.
+    func shows(_ view: UIView) -> Bool { content === view }
+
     init(content: UIView, size: CGSize, screen: CGRect, icon image: UIImage?) {
         self.content = content
         contentSize = size

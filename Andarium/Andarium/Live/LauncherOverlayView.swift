@@ -6,7 +6,8 @@ import UIKit
 /// The native launcher's views over the guest's display, a subview of it
 /// that covers it and takes no touch of its own but these: in gesture
 /// navigation, every touch that starts in the bottom gesture inset, which
-/// Android never sees (`LauncherGesture`); the multitasking cards while
+/// Android never sees (`LauncherGesture`), and there on the device's keyboard
+/// a swipe (`KeyboardSwipes`); the multitasking cards while
 /// they show (`LauncherOverviewView`); a large screen's navigation bar,
 /// which it draws (`LauncherBarView`); and Slide Over's handle and tab in
 /// tablet mode (`LauncherSlideOverView`). In three-button navigation the cards
@@ -16,7 +17,7 @@ import UIKit
 /// bar and three-button navigation bar over Home, where the frame between
 /// their icons is transparent, and Slide Over's panel. Its coordinates are
 /// those of Android's picture, which `LauncherOverlayFrame` turns it to.
-final class LauncherOverlayView: UIView {
+final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     private weak var launcher: NativeLauncher?
     private var gesture = LauncherGesture()
     private weak var tracked: UITouch?
@@ -25,6 +26,9 @@ final class LauncherOverlayView: UIView {
     private var motion: LauncherMotionView?
     /// What the display showed as the finger went down, for a swipe's card.
     private var shown: UIView?
+    /// The device's keyboard while a swipe that began on it goes, and until
+    /// the app it was over is back.
+    private var keyboard: LauncherHeldKeyboard?
     /// Whether the swipe was holding at its last move, for the haptic as it begins.
     private var held = false
     private let haptics = InterfaceImpact { !HapticsLaunch.silences(in: ProcessInfo.processInfo.environment) }
@@ -260,7 +264,14 @@ final class LauncherOverlayView: UIView {
     // MARK: The gesture bar
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard tracked == nil, let touch = touches.first, gestures, let launcher else { return }
+        guard tracked == nil, let touch = touches.first, gestures else { return }
+        begin(touch, at: touch.location(in: self), time: touch.timestamp)
+    }
+
+    /// A swipe of `touch`, from `point`; one that began on the device's
+    /// keyboard, in `window`, holds it.
+    private func begin(_ touch: UITouch, at point: CGPoint, time: TimeInterval, on window: UIWindow? = nil) {
+        guard let launcher else { return }
         tracked = touch
         let guest = guestRect
         gesture.track = LauncherGestureTrack(dockStage: overview == nil && launcher.dockStage, size: guest.size)
@@ -274,17 +285,34 @@ final class LauncherOverlayView: UIView {
             endMotion()
             if gesture.track.dockStage, launcher.dockShown { caught = CGPoint(x: 0, y: gesture.track.cardStart) }
         }
-        gesture.begin(at: touch.location(in: self), time: touch.timestamp, caught: caught)
+        gesture.begin(at: point, time: time, caught: caught)
         held = false
         if motion == nil, overview == nil {
             // The frame of the task in front, before the swipe moves it.
             if !launcher.home.visible, let task = launcher.tasks.foregroundTask { launcher.capture(task.id) }
             shown = copyShown()
         }
+        if let window, keyboard == nil {
+            keyboard = LauncherHeldKeyboard(window, of: touch, under: self)
+            if let copy = shown {
+                // A copy of the display takes no views of its own.
+                let app = UIView(frame: copy.frame)
+                app.addSubview(copy)
+                shown = app
+            }
+        }
         haptics.prepare()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         ticker = link
+    }
+
+    /// A swipe up from the keyboard's foot is the gesture bar's, which the
+    /// keyboard lies over.
+    func takeKeyboardSwipe(_ touch: UITouch, from start: CGPoint, at time: TimeInterval, on keyboard: UIWindow) -> Bool {
+        guard tracked == nil, gestures, turns == 0 else { return false }
+        begin(touch, at: start, time: time, on: keyboard)
+        return true
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -385,6 +413,8 @@ final class LauncherOverlayView: UIView {
             made.lend(home)
         }
         addSubview(made)
+        // The keyboard over the app goes with it.
+        if made.card.shows(copy) { keyboard?.join(copy) }
         motion = made
         launcher.gestureDidChange(moving: true)
         return made
@@ -415,18 +445,25 @@ final class LauncherOverlayView: UIView {
         defer { shown = nil }
         if overview != nil {
             if outcome == .home {
+                putKeyboardAway(.sliding)
                 launcher.goHome()
                 hideOverview(animated: true)
             }
             endMotion()
+            giveKeyboardBack()
             return
         }
+        // The app comes back with its keyboard (`motionEnded`), or without a
+        // motion has it now; anything else puts the keyboard away.
+        defer { if motion == nil { giveKeyboardBack() } }
         switch outcome {
         case .home where launcher.home.visible:
+            putKeyboardAway(.sliding)
             launcher.homeAgain()
             settleBack(velocity: velocity)
         case .home:
             goHome(velocity: velocity)
+            putKeyboardAway(.withCard)
             if dockStage {
                 if let motion { launcher.leaveDock(to: motion) } else { launcher.settleDock(shown: false) }
             }
@@ -434,7 +471,9 @@ final class LauncherOverlayView: UIView {
             // The cards have the dock in them.
             if dockStage { launcher.settleDock(shown: true) }
             openCards(velocity: velocity)
+            putKeyboardAway(.fading)
         case .dock:
+            putKeyboardAway(.sliding)
             launcher.settleDock(shown: true)
             settleBack(velocity: velocity)
         case let .switchTask(direction):
@@ -444,6 +483,16 @@ final class LauncherOverlayView: UIView {
             if dockStage { launcher.settleDock(shown: false) }
             settleBack(velocity: velocity)
         }
+    }
+
+    private func giveKeyboardBack() {
+        keyboard?.giveBack()
+        keyboard = nil
+    }
+
+    private func putKeyboardAway(_ leaving: LauncherHeldKeyboard.Leaving) {
+        keyboard?.putAway(from: self, leaving: leaving)
+        keyboard = nil
     }
 
     /// The app springs back to full size; a finger may catch it on the way.
@@ -512,6 +561,7 @@ final class LauncherOverlayView: UIView {
         guard let launcher else { return }
         guard let target = launcher.tasks.target(of: direction) else { return settleBack(velocity: velocity) }
         launcher.bringToFront(target, hostMotion: true)
+        putKeyboardAway(.withCard)
         guard let motion else { return }
         let slid = motion.slideAway(spring: .switchTask, velocity: velocity.x) { [weak self, weak motion, weak launcher] in
             self?.cover(motion) { launcher?.tasks.foreground == target.id }
@@ -538,6 +588,7 @@ final class LauncherOverlayView: UIView {
         ended.end()
         guard motion === ended else { return }
         motion = nil
+        giveKeyboardBack()
         launcher?.leaveOutCloseIcon(false)
         launcher?.gestureDidChange(moving: false)
     }

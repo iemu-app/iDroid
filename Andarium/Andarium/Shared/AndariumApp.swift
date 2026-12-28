@@ -6,6 +6,12 @@ import UIKit
 
 @main
 final class AndariumApp: UIResponder, UIApplicationDelegate {
+    static func main() {
+        _ = UIApplicationMain(
+            CommandLine.argc, CommandLine.unsafeArgv, NSStringFromClass(AndariumApplication.self),
+            NSStringFromClass(AndariumApp.self))
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Mesa reads its disk cache's location and limit from the process
         // environment when the runtime thread creates the guest's screen.
@@ -71,10 +77,21 @@ final class AndariumProcess {
 /// it, or Andarium's own), passes `touchBegan` once the window has delivered
 /// it, so what reacts to touches in general (`SessionTouches`) sees them all.
 /// A swipe up from the bottom edge, whoever takes it, tells the root
-/// (`ScreenEdgeReleases`) as it ends.
+/// (`ScreenEdgeReleases`) as it ends; one that begins on the device's keyboard
+/// comes from `keyboardSwipes`.
 final class AndariumWindow: UIWindow {
     var touchBegan: (@MainActor (UITouch) -> Void)?
     private var edgeSwipes = EdgeSwipeTracker()
+    private(set) lazy var keyboardSwipes = KeyboardSwipes(window: self)
+
+    override init(windowScene: UIWindowScene) {
+        super.init(windowScene: windowScene)
+        // It follows the keyboard's frame from the start.
+        _ = keyboardSwipes
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func sendEvent(_ event: UIEvent) {
         super.sendEvent(event)
@@ -85,11 +102,16 @@ final class AndariumWindow: UIWindow {
         }
     }
 
-    private func trackEdgeSwipe(_ touch: UITouch) {
+    /// A touch began at `y`, or did on the keyboard before it was a swipe.
+    func edgeSwipeBegan(_ touch: UITouch, y: Double) {
+        edgeSwipes.began(ObjectIdentifier(touch).hashValue, y: y, height: Double(bounds.height))
+    }
+
+    func trackEdgeSwipe(_ touch: UITouch) {
         let id = ObjectIdentifier(touch).hashValue
         let y = Double(touch.location(in: self).y)
         switch touch.phase {
-        case .began: edgeSwipes.began(id, y: y, height: Double(bounds.height))
+        case .began: edgeSwipeBegan(touch, y: y)
         case .moved: edgeSwipes.moved(id, y: y)
         case .ended, .cancelled:
             let released = edgeSwipes.ended(id)

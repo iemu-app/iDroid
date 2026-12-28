@@ -106,7 +106,10 @@ another device's comes from its safe area. A display whose interface turns has
 one shape per orientation, with no housing; a Mac passes none. Such a run
 defers the system gestures of all four edges (`SessionGestureDeferral`), and
 once a swipe up from the bottom edge ends, iOS has that edge for two seconds
-(`EdgeSwipeTracker`).
+(`EdgeSwipeTracker`). On an iPhone a swipe that begins on the device's keyboard,
+which lies over the edge, is Android's as well (`KeyboardSwipes`), and the
+keyboard goes with the application; iPadOS defers nothing while its keyboard is
+up, so there it leaves for the iPad's Home Screen.
 
 Everything behind the guest display stays black
 in both light and dark appearance (`AndariumHostingController`); Android is not
