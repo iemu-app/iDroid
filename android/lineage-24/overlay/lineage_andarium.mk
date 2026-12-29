@@ -1126,7 +1126,6 @@ PRODUCT_DEXPREOPT_SPEED_APPS += \
     GmsCore \
     IDroidLauncher \
     MediaProvider \
-    MicrogCompanion \
     SettingsProvider \
     SystemUI
 # The classes a boot defines from dex files (tools/class-profiles.py): those of

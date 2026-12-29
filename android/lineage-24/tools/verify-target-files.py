@@ -5587,7 +5587,7 @@ def check_app_dexpreopt(seen: set[str]) -> None:
 # of the inherited products). Every other application of the system and system_ext partitions and of the APEXes compiles verify; one on
 # the product partition compiles verify or speed, as an overlay of the product compiles its preloads speed (iDroid's
 # does). The system server's jars compile speed.
-SPEED_APPS = frozenset({"GmsCore", "MicrogCompanion", "MediaProvider", "IDroidLauncher"})
+SPEED_APPS = frozenset({"GmsCore", "MediaProvider", "IDroidLauncher"})
 PLATFORM_SPEED_APPS = frozenset(
     {
         "CarSystemUI",

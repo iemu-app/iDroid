@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 15:46:18 +0800
+Subject: [PATCH] permission: let the user's own Play Store have its privileged
+ permissions
+
+An image with microG carries no Play Store, but its user may install
+Google's. Android grants a privileged permission to an application of the
+image only, and without them the store fails at its first use of
+MANAGE_USERS or WRITE_SECURE_SETTINGS and cannot install an application.
+
+A package under /data gets a privileged permission when it is the Play
+Store by its package name, Google's own signer or one that proves its
+rotation from it signed it, and the image's allowlist in system_ext names
+the permission for it. Any other signer, microG's Companion included, gets
+none, and neither does any other package.
+---
+ .../com/android/internal/content/MicrogUtils.java | 12 ++++++++++++
+ .../access/permission/AppIdPermissionPolicy.kt    | 15 +++++++++++++++
+ 2 files changed, 27 insertions(+)
+
+diff --git a/core/java/com/android/internal/content/MicrogUtils.java b/core/java/com/android/internal/content/MicrogUtils.java
+index f76facbfa8f3728d404816f20fbf95993b6c4a8f..d98ff067f47cc5d3f5e02df21de0c6fe4910448a 100644
+--- a/core/java/com/android/internal/content/MicrogUtils.java
++++ b/core/java/com/android/internal/content/MicrogUtils.java
+@@ -52,6 +52,18 @@ public final class MicrogUtils {
+                 && Signature.areExactMatch(signingDetails, new Signature[]{REAL_SIGNATURE});
+     }
+ 
++    /**
++     * Whether the package is Google's own Play Store: its package name with Google's real signer,
++     * the certificate microG presents. A newer signer counts when it proves its rotation from
++     * that one.
++     */
++    public static boolean isGooglePlayStore(@NonNull AndroidPackage pkg) {
++        SigningDetails signingDetails = pkg.getSigningDetails();
++        return COMPANION_PACKAGE_NAME.equals(pkg.getPackageName())
++                && signingDetails != null
++                && signingDetails.hasCertificate(FAKE_SIGNATURE);
++    }
++
+     /**
+      * Returns the signature requested via the package's fake-signature metadata, or null if the
+      * package isn't microG signed or the requested signature isn't {@link #FAKE_SIGNATURE}.
+diff --git a/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt b/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
+index 8ba08f95f56494dffcd7ba7889a8e58d28084a88..7b5dd9e462b2f250a3ab29e2aed7307a041ce3f9 100644
+--- a/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
++++ b/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
+@@ -28,6 +28,7 @@ import android.health.connect.HealthPermissions
+ import android.os.Build
+ import android.permission.flags.Flags
+ import android.util.Slog
++import com.android.internal.content.MicrogUtils
+ import com.android.internal.os.RoSystemProperties
+ import com.android.internal.pm.permission.CompatibilityPermissionInfo
+ import com.android.internal.pm.pkg.component.ParsedUsesPermission
+@@ -1785,6 +1786,20 @@ class AppIdPermissionPolicy : SchemePolicy() {
+                 return true
+             }
+         }
++        if (
++            permission.isPrivileged &&
++                !packageState.isSystem &&
++                MicrogUtils.isGooglePlayStore(androidPackage) &&
++                newState.externalState.permissionAllowlist.getSystemExtPrivilegedAppAllowlistState(
++                    packageName,
++                    permission.name,
++                ) == true
++        ) {
++            // The image carries no Play Store. When the user installs Google's own, it gets the
++            // privileged permissions that the image's allowlist names for it, as a preloaded one
++            // would.
++            return true
++        }
+         if (permission.isPre23 && androidPackage.targetSdkVersion < Build.VERSION_CODES.M) {
+             // If this was a previously normal/dangerous permission that got moved
+             // to a system permission as part of the runtime permission redesign, then

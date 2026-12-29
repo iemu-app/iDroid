@@ -52,3 +52,4 @@ patch	pm-let-a-product-compile-an-application-again-after-its-install.patch
 patch	pm-adopt-the-packages-the-host-seeded-under-data-app.patch
 patch	transitions-show-a-wallpaper-that-opens-from-the-start.patch
 patch	desktopmode-turn-the-windows-with-a-display-that-turns-by-its-size.patch
+patch	permission-let-the-user-s-own-Play-Store-have-its-privileged-permiss.patch
