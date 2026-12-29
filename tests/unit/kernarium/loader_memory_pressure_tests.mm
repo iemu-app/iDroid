@@ -477,8 +477,8 @@ void forwardCheckTests()
  * processes that wait on a held GPU, 56 no media cushion, 57 no stylus, 58 no
  * clipboard bit, 59 no x86-64 flavor, 60 no image boot request, 61 no memory
  * planning setter, 62 no port-forward requests, 63 no image data layout, 64
- * no data layout mismatch result, 65 no guest data folders, 66 no audio
- * session hold and 67 the display edges and the clipboard bit. */
+ * no data layout mismatch result and 65 none of this fork's additions. 67 to 69
+ * were the fork's numbers before its first release. */
 void tableTests()
 {
     kernarium_runtime_api api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
@@ -498,7 +498,7 @@ void tableTests()
     api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
 
     for (const uint32_t version : {39U, 40U, 41U, 42U, 43U, 44U, 45U, 46U, 47U, 48U, 49U, 50U, 51U, 52U, 53U, 54U,
-             55U, 56U, 57U, 58U, 59U, 60U, 61U, 62U, 63U, 64U, 65U, 66U, 67U, 68U, KERNARIUM_RUNTIME_API_VERSION + 1U}) {
+             55U, 56U, 57U, 58U, 59U, 60U, 61U, 62U, 63U, 64U, 65U, 67U, 68U, 69U, KERNARIUM_RUNTIME_API_VERSION + 1U}) {
         api = fullTable(version);
         check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table of another version was taken");
     }
