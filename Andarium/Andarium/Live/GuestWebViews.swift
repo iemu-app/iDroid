@@ -616,6 +616,26 @@ final class GuestWebViews: NSObject {
         return made
     }
 
+    /// The applications whose pages take the cookies of other sites within them.
+    private var thirdPartyCookies: Set<Int> = []
+
+    /// WebKit blocks third-party cookies in every data store, and lets the person allow them only for all of
+    /// iDroid, in Settings, which ends it. An application of Android allows them for a view of its own, so its
+    /// store does while a view asks for them. That takes a method WebKit does not publish: a build for a
+    /// marketplace goes without it, and so does a WebKit without the method, where they stay blocked.
+    private func applyThirdPartyCookies(_ uid: Int) {
+        #if !ALTSTORE
+        let asked = entries.values.contains { $0.uid == uid && $0.options.thirdPartyCookies == true }
+        guard asked != thirdPartyCookies.contains(uid) else { return }
+        let store = store(uid)
+        let selector = NSSelectorFromString("_setResourceLoadStatisticsEnabled:")
+        guard store.responds(to: selector), let method = store.method(for: selector) else { return }
+        typealias Setter = @convention(c) (NSObject, Selector, Bool) -> Void
+        unsafeBitCast(method, to: Setter.self)(store, selector, !asked)
+        if asked { thirdPartyCookies.insert(uid) } else { thirdPartyCookies.remove(uid) }
+        #endif
+    }
+
     private var cookiesQueued: Set<Int> = []
     /// The last change of each application's own under way, and the number of the last one its cookies hold.
     private var cookieChanges: [Int: Task<Void, Never>] = [:]
@@ -684,6 +704,7 @@ final class GuestWebViews: NSObject {
         cookieWatchers.removeAll()
         cookieChanges.removeAll()
         cookiesApplied.removeAll()
+        thirdPartyCookies.removeAll()
         abandonQuestions(owner: nil)
         timersPaused.removeAll()
         for window in Array(windowTasks.keys) { failWindowTasks(window) }
@@ -798,6 +819,7 @@ final class GuestWebViews: NSObject {
         detach(entry)
         entry.container.removeFromSuperview()
         for (_, uploads) in entry.uploads { uploads.remove() }
+        applyThirdPartyCookies(entry.uid)
     }
 
     /// A window the page opened takes the place of the entry's web view.
@@ -1480,6 +1502,7 @@ extension GuestWebViews {
             guard let entry = entries[id] else { return }
             let before = entry.options
             entry.options = before.updated(with: options)
+            applyThirdPartyCookies(entry.uid)
             // Playback without a gesture is the configuration's: a view with no page yet is made again.
             if entry.options.autoplay ?? false != before.autoplay ?? false, entry.view.url == nil,
                !entry.view.isLoading {
@@ -1511,6 +1534,9 @@ extension GuestWebViews {
                 y: WebViewFling.target(offset: offset.y, velocity: vy, content: scrollView.contentSize.height,
                                        visible: scrollView.bounds.height))
             scrollView.setContentOffset(target, animated: true)
+        case let .touch(id, action, x, y, time):
+            guard let entry = entries[id] else { return }
+            touch(entry, action, x: x, y: y, time: time)
         case let .clearCache(id, disk):
             guard let uid = entries[id]?.uid else { return }
             var types: Set<String> = [WKWebsiteDataTypeMemoryCache]
@@ -1561,6 +1587,21 @@ extension GuestWebViews {
         view.configuration.defaultWebpagePreferences.allowsContentJavaScript = settings.javaScript
         view.configuration.preferences.javaScriptCanOpenWindowsAutomatically = settings.popups
         view.customUserAgent = settings.userAgent
+    }
+
+    /// A touch a program of the guest made. Its long press goes to the application as the person's does
+    /// (`longPress`); without the application, there is no menu to show it.
+    private func touch(_ entry: Entry, _ action: WebViewTouch.Action, x: Double, y: Double, time: Double) {
+        let view = entry.view
+        if action == .down { view.evaluateJavaScript(WebViewTouch.captureScript) }
+        let script = WebViewTouch.call(action, x: x * view.bounds.width / view.pageZoom,
+                                       y: y * view.bounds.height / view.pageZoom, time: time)
+        view.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+            guard action == .press, let self, case let .success(touched) = result else { return }
+            let hit = WebViewPage.hitTest(touched, link: nil)
+            self.send?(.longPress(id: entry.id, request: self.request(), type: hit.type, extra: hit.extra,
+                                  href: hit.href, src: hit.src, title: hit.title))
+        }
     }
 
     /// Applies the entry's options to its view; each the application left unset keeps WebKit's own.

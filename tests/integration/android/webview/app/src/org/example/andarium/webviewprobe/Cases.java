@@ -5,6 +5,8 @@ import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ServiceWorkerClient;
@@ -37,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * The cases, in the order they run. Each is one WebView API or callback with the result an application expects of
@@ -178,6 +181,10 @@ final class Cases {
             new Spec("finished.fragment", Cases::finishedFragment),
             new Spec("finished.cookie", Cases::finishedCookie),
             new Spec("finished.error", Cases::finishedError),
+            new Spec("touch.tap", Cases::touchTap),
+            new Spec("touch.scroll", Cases::touchScroll),
+            new Spec("touch.press", Cases::touchPress),
+            new Spec("cookie.framed", Cases::framedCookie),
             new Spec("commit.visible", Cases::commitVisible),
             new Spec("icons", Cases::icons),
             new Spec("dialog.alert", Cases::dialogAlert),
@@ -845,6 +852,127 @@ final class Cases {
             r.check(started >= 0 && started < error && error < finished, "started " + started + ", error " + error
                     + ", finished " + finished);
         });
+    }
+
+    // ---- Touches a program makes, which have no finger on the device ----
+
+    private static final String TOUCH = Run.ORIGIN + "/touch.html";
+
+    /** One touch along `points` (x, y in the page's CSS pixels), `ms` in all, then `then`. */
+    private static void touch(Run r, WebView w, int ms, Runnable then, double... points) {
+        r.eval(w, "innerWidth", width -> {
+            float scale = (float) (w.getWidth() / Double.parseDouble(width));
+            int last = points.length / 2 - 1;
+            long down = SystemClock.uptimeMillis();
+            for (int i = 0; i <= last; i++) {
+                float x = (float) points[2 * i] * scale;
+                float y = (float) points[2 * i + 1] * scale;
+                int action = i == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_MOVE;
+                r.after(last == 0 ? 0 : (long) ms * i / last, () -> send(w, down, action, x, y));
+                if (i == last) r.after(ms + 5, () -> { send(w, down, MotionEvent.ACTION_UP, x, y); then.run(); });
+            }
+        });
+    }
+
+    private static void send(WebView w, long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        w.dispatchTouchEvent(event);
+        event.recycle();
+    }
+
+    /** Taps the middle of the element `id`. */
+    private static void tap(Run r, WebView w, String id, Runnable then) {
+        r.evalJson(w, "(function (b) { return {x: b.left + b.width / 2, y: b.top + b.height / 2}; })("
+                + "document.getElementById('" + id + "').getBoundingClientRect())", at -> touch(r, w, 40,
+                        () -> r.after(250, then), at.optDouble("x"), at.optDouble("y")));
+    }
+
+    /** A swipe of 200 CSS pixels up from the middle of the element `id`, in ten steps. */
+    private static void swipe(Run r, WebView w, String id, Runnable then) {
+        r.evalJson(w, "(function (b) { return {x: b.left + b.width / 2, y: b.top + b.height / 2}; })("
+                + "document.getElementById('" + id + "').getBoundingClientRect())", at -> {
+                    double[] points = new double[22];
+                    for (int i = 0; i <= 10; i++) {
+                        points[2 * i] = at.optDouble("x") + i;
+                        points[2 * i + 1] = at.optDouble("y") - 20 * i;
+                    }
+                    touch(r, w, 160, () -> r.after(1500, then), points);
+                });
+    }
+
+    /** A program's taps click, check, follow a link, focus, and open a file input as a person's do. */
+    static void touchTap(Run r) {
+        WebView w = r.web();
+        w.loadUrl(TOUCH);
+        r.finished(TOUCH, () -> tap(r, w, "button", () -> tap(r, w, "check", () -> tap(r, w, "link",
+                () -> tap(r, w, "text", () -> r.eval(w, "document.activeElement.id", focused -> tap(r, w, "file",
+                        () -> r.evalJson(w, "{clicks: got.clicks, order: got.order, hash: location.hash,"
+                                + " checked: document.getElementById('check').checked}", page -> r.check(
+                                page.optInt("clicks") == 1 && page.optBoolean("checked")
+                                        && "#went".equals(page.optString("hash")) && "\"text\"".equals(focused)
+                                        && page.optString("order").equals("pointerdown touchstart pointerup touchend "
+                                                + "mousedown mouseup click ") && r.hasPrefix("filechooser "),
+                                "page " + page + ", focus " + focused + ", file chooser "
+                                        + r.hasPrefix("filechooser "))))))))));
+    }
+
+    /** A program's swipe scrolls what is under it, glides on, and leaves a drag to the page that takes it. */
+    static void touchScroll(Run r) {
+        WebView w = r.web();
+        w.loadUrl(TOUCH);
+        r.finished(TOUCH, () -> swipe(r, w, "pad", () -> r.evalJson(w, "{drags: got.drags, captured: !!got.captured,"
+                + " y: Math.round(scrollY)}", pad -> swipe(r, w, "list", () -> r.evalJson(w, "{list: Math.round("
+                + "document.getElementById('list').scrollTop), y: Math.round(scrollY)}", list -> swipe(r, w, "text",
+                () -> r.evalJson(w, "{y: Math.round(scrollY), focus: document.activeElement.id}", page -> r.check(
+                        pad.optInt("drags") >= 9 && pad.optBoolean("captured") && pad.optInt("y") == 0
+                                && list.optInt("list") > 210 && list.optInt("y") == 0 && page.optInt("y") > 210
+                                && !"text".equals(page.optString("focus")),
+                        "pad " + pad + ", list " + list + ", page " + page))))))));
+    }
+
+    /** A program's long press is the application's long click, with what it is on. */
+    static void touchPress(Run r) {
+        WebView w = r.web();
+        AtomicReference<WebView.HitTestResult> hit = new AtomicReference<>();
+        w.setOnLongClickListener(view -> {
+            hit.set(w.getHitTestResult());
+            return true;
+        });
+        w.loadUrl(TOUCH);
+        r.finished(TOUCH, () -> r.evalJson(w, "(function (b) { return {x: b.left + b.width / 2, y: b.top + b.height"
+                + " / 2}; })(document.getElementById('link').getBoundingClientRect())", at -> touch(r, w, 900,
+                () -> r.after(300, () -> r.eval(w, "location.hash", hash -> r.check(hit.get() != null
+                        && hit.get().getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE
+                        && (TOUCH + "#went").equals(hit.get().getExtra()) && "\"\"".equals(hash), "long click "
+                        + (hit.get() == null ? "none" : hit.get().getType() + " " + hit.get().getExtra())
+                        + ", hash " + hash))), at.optDouble("x"), at.optDouble("y"))));
+    }
+
+    /**
+     * A framed page of another site has its cookies only in a view that accepts them
+     * (setAcceptThirdPartyCookies), from the next load on.
+     */
+    static void framedCookie(Run r) {
+        WebView w = r.web();
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setCookie(Run.ORIGIN + "/", "framed=1; Secure; SameSite=None; Path=/");
+        framed(r, w, "/one.html", before -> {
+            cookies.setAcceptThirdPartyCookies(w, true);
+            framed(r, w, "/two.html", allowed -> {
+                cookies.setAcceptThirdPartyCookies(w, false);
+                framed(r, w, "/three.html", after -> r.check("\"cookies []\"".equals(before)
+                        && allowed.contains("framed=1") && "\"cookies []\"".equals(after), "by default " + before
+                        + ", accepted " + allowed + ", no longer " + after));
+            });
+        });
+    }
+
+    private static void framed(Run r, WebView w, String path, Consumer<String> heard) {
+        String page = Run.DATA_ORIGIN + path;
+        w.loadDataWithBaseURL(page, "<title>Framing</title><script>var heard = ''; onmessage = function (e) {"
+                + " heard = e.data; };</script><iframe src='" + Run.ORIGIN + "/framed.html'></iframe>", "text/html",
+                "utf-8", null);
+        r.finished(page, () -> r.after(1000, () -> r.eval(w, "heard", heard::accept)));
     }
 
     /** A cookie the page set just before it said it is done is there to read in that onPageFinished. */

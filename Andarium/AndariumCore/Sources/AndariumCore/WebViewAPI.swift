@@ -23,6 +23,9 @@ public enum WebViewAPIMessage: Equatable, Sendable {
     case zoom(id: Int, by: Double?, initial: Double?)
     /// The page scrolls on with this velocity, in points a second (`flingScroll`).
     case fling(id: Int, vx: Double, vy: Double)
+    /// A touch a program of the guest made on the view (`WebViewTouch`): where, as parts of its width and
+    /// height, and when, in milliseconds.
+    case touch(id: Int, action: WebViewTouch.Action, x: Double, y: Double, time: Double)
     /// The HTTP cache of the application's pages goes, from memory and, with `disk`, from disk too.
     case clearCache(id: Int, disk: Bool)
     /// The back list starts at the current page from now on (`clearHistory`).
@@ -85,6 +88,8 @@ public enum WebViewAPIMessage: Equatable, Sendable {
             return (header, Data())
         case let .fling(id, vx, vy):
             return (["t": "webview.fling", "id": id, "vx": vx, "vy": vy], Data())
+        case let .touch(id, action, x, y, time):
+            return (["t": "webview.touch", "id": id, "action": action.rawValue, "x": x, "y": y, "time": time], Data())
         case let .clearCache(id, disk):
             return (["t": "webview.cache.clear", "id": id, "disk": disk], Data())
         case let .clearHistory(id):
@@ -169,6 +174,12 @@ public enum WebViewAPIMessage: Equatable, Sendable {
         case "webview.zoom": return .zoom(id: try int("id"), by: double("by"), initial: double("initial"))
         case "webview.fling":
             return .fling(id: try int("id"), vx: double("vx") ?? 0, vy: double("vy") ?? 0)
+        case "webview.touch":
+            guard let action = WebViewTouch.Action(rawValue: string("action")) else {
+                throw HostServicesMessage.Failure.malformed
+            }
+            return .touch(id: try int("id"), action: action, x: double("x") ?? 0, y: double("y") ?? 0,
+                          time: double("time") ?? 0)
         case "webview.cache.clear": return .clearCache(id: try int("id"), disk: bool("disk"))
         case "webview.history.clear": return .clearHistory(id: try int("id"))
         case "webview.go": return .go(id: try int("id"), steps: try int("steps"))
@@ -250,10 +261,14 @@ public struct WebViewOptions: Equatable, Sendable {
     public var fontSize: Int?
     /// Whether a page of a file may request other files (`setAllowFileAccessFromFileURLs`).
     public var fileRequests: Bool?
+    /// Whether the view's pages accept the cookies of other sites within them
+    /// (`setAcceptThirdPartyCookies`).
+    public var thirdPartyCookies: Bool?
 
     public init(zoom: Bool? = nil, textZoom: Int? = nil, background: Int? = nil, inspectable: Bool? = nil,
                 muted: Bool? = nil, autoplay: Bool? = nil, files: Bool? = nil, dark: Bool? = nil,
-                minimumFontSize: Int? = nil, fontSize: Int? = nil, fileRequests: Bool? = nil) {
+                minimumFontSize: Int? = nil, fontSize: Int? = nil, fileRequests: Bool? = nil,
+                thirdPartyCookies: Bool? = nil) {
         self.zoom = zoom
         self.textZoom = textZoom
         self.background = background
@@ -265,6 +280,7 @@ public struct WebViewOptions: Equatable, Sendable {
         self.minimumFontSize = minimumFontSize
         self.fontSize = fontSize
         self.fileRequests = fileRequests
+        self.thirdPartyCookies = thirdPartyCookies
     }
 
     init(fields: [String: Any]) {
@@ -273,7 +289,8 @@ public struct WebViewOptions: Equatable, Sendable {
                   muted: fields["muted"] as? Bool, autoplay: fields["autoplay"] as? Bool,
                   files: fields["files"] as? Bool, dark: fields["dark"] as? Bool,
                   minimumFontSize: fields["minFont"] as? Int, fontSize: fields["font"] as? Int,
-                  fileRequests: fields["fileRequests"] as? Bool)
+                  fileRequests: fields["fileRequests"] as? Bool,
+                  thirdPartyCookies: fields["thirdParty"] as? Bool)
     }
 
     var fields: [String: Any] {
@@ -289,6 +306,7 @@ public struct WebViewOptions: Equatable, Sendable {
         if let minimumFontSize { fields["minFont"] = minimumFontSize }
         if let fontSize { fields["font"] = fontSize }
         if let fileRequests { fields["fileRequests"] = fileRequests }
+        if let thirdPartyCookies { fields["thirdParty"] = thirdPartyCookies }
         return fields
     }
 
@@ -298,7 +316,8 @@ public struct WebViewOptions: Equatable, Sendable {
                        background: newer.background ?? background, inspectable: newer.inspectable ?? inspectable,
                        muted: newer.muted ?? muted, autoplay: newer.autoplay ?? autoplay, files: newer.files ?? files,
                        dark: newer.dark ?? dark, minimumFontSize: newer.minimumFontSize ?? minimumFontSize,
-                       fontSize: newer.fontSize ?? fontSize, fileRequests: newer.fileRequests ?? fileRequests)
+                       fontSize: newer.fontSize ?? fontSize, fileRequests: newer.fileRequests ?? fileRequests,
+                       thirdPartyCookies: newer.thirdPartyCookies ?? thirdPartyCookies)
     }
 
     /// The opaque colour the device shows under the page for Android's ARGB

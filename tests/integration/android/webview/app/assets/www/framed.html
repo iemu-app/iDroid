@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Framed</title>
+<script>
+// Tells the page it is framed in which of its cookies it has.
+if (parent !== window) parent.postMessage('cookies [' + document.cookie + ']', '*');
+</script>
+</head>
+<body></body>
+</html>
