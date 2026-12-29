@@ -273,20 +273,21 @@ final class GuestWebViews: NSObject {
             create(id: id, uid: uid)
         case let .destroy(id):
             destroy(id)
-        case let .load(id, url, headers):
+        case let .load(id, url, headers, cache):
             guard let entry = entries[id] else { return }
             guard let target = URL(string: url) else {
-                send?(.error(id: id, url: url, code: Self.errorBadURL, description: "Bad URL"))
+                fail(entry, url: url, code: Self.errorBadURL, description: "Bad URL", started: false)
                 return
             }
             var request = URLRequest(url: target)
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+            request.cachePolicy = Self.cachePolicy(cache)
             entry.requested = true
             entry.view.load(request)
         case let .post(id, url, body):
             guard let entry = entries[id] else { return }
             guard let target = URL(string: url) else {
-                send?(.error(id: id, url: url, code: Self.errorBadURL, description: "Bad URL"))
+                fail(entry, url: url, code: Self.errorBadURL, description: "Bad URL", started: false)
                 return
             }
             var request = URLRequest(url: target)
@@ -374,17 +375,29 @@ final class GuestWebViews: NSObject {
             cookieWatchers[uid] = watcher
             store(uid).httpCookieStore.add(watcher)
             sendCookies(uid)
-        case let .setCookie(uid, url, value, _):
-            guard let target = URL(string: url) else { return }
-            let cookieStore = store(uid).httpCookieStore
-            for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: target) {
-                cookieStore.setCookie(cookie)
+        case let .setCookie(uid, url, value, number, _):
+            let cookies = URL(string: url).map {
+                HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: $0)
+            } ?? []
+            changeCookies(uid, number: number) { store, done in
+                for cookie in cookies {
+                    done.enter()
+                    store.setCookie(cookie) { done.leave() }
+                }
             }
-        case let .removeCookies(uid, sessionOnly, _):
-            let cookieStore = store(uid).httpCookieStore
-            cookieStore.getAllCookies { cookies in
-                for cookie in cookies where !sessionOnly || cookie.isSessionOnly { cookieStore.delete(cookie) }
+        case let .removeCookies(uid, sessionOnly, number, _):
+            changeCookies(uid, number: number) { store, done in
+                done.enter()
+                store.getAllCookies { cookies in
+                    for cookie in cookies where !sessionOnly || cookie.isSessionOnly {
+                        done.enter()
+                        store.delete(cookie) { done.leave() }
+                    }
+                    done.leave()
+                }
             }
+        case let .acceptCookies(uid, accept, _):
+            store(uid).httpCookieStore.setCookiePolicy(accept ? .allow : .disallow) {}
         case let .response(request, status, mime, encoding, headers):
             guard let load = loads[request], !load.responded, let url = load.task.request.url else { return }
             var fields = headers.filter { $0.key.caseInsensitiveCompare("Content-Type") != .orderedSame }
@@ -523,6 +536,7 @@ final class GuestWebViews: NSObject {
         // The device's own: what a touch began on, out of the page's sight.
         controller.addUserScript(WKUserScript(source: WebViewPage.touchScript, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: .defaultClient))
+        add(WebViewPage.fileScript(requests: entry.options.fileRequests ?? true))
         // The console first: the listeners' script may take window.webkit away.
         if entry.console != entry.consoleListening {
             if entry.console {
@@ -545,6 +559,10 @@ final class GuestWebViews: NSObject {
         }
         if listening { add(WebViewInjection.listenerScript(entry.listeners)) }
         for script in entry.scripts { add(WebViewInjection.documentStartScript(script.source, rules: script.rules)) }
+        if let size = entry.options.fontSize, size != WebViewPage.defaultFontSize {
+            controller.addUserScript(WKUserScript(source: WebViewPage.fontSizeScript(size), injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false, in: .defaultClient))
+        }
         if entry.options.muted == true {
             controller.addUserScript(WKUserScript(source: "(async function (muted) {\n\(WebViewPageAPI.mute)\n})(true);",
                                                   injectionTime: .atDocumentEnd, forMainFrameOnly: false,
@@ -599,6 +617,19 @@ final class GuestWebViews: NSObject {
     }
 
     private var cookiesQueued: Set<Int> = []
+    /// The last change of each application's own under way, and the number of the last one its cookies hold.
+    private var cookieChanges: [Int: Task<Void, Never>] = [:]
+    private var cookiesApplied: [Int: Int] = [:]
+
+    /// Sends the guest an application's cookies as they are, with the changes they hold by the time they
+    /// are asked for.
+    private func readCookies(_ uid: Int, then: @escaping () -> Void = {}) {
+        let applied = cookiesApplied[uid] ?? 0
+        store(uid).httpCookieStore.getAllCookies { [weak self] cookies in
+            self?.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie), applied: applied))
+            then()
+        }
+    }
 
     /// An application's cookies go to the guest once per turn of the main loop.
     fileprivate func sendCookies(_ uid: Int) {
@@ -606,9 +637,25 @@ final class GuestWebViews: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.cookiesQueued.remove(uid)
-            self.store(uid).httpCookieStore.getAllCookies { [weak self] cookies in
-                self?.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie)))
-            }
+            self.readCookies(uid)
+        }
+    }
+
+    /// The application's own changes of its cookies happen in their order, and the copy the guest gets
+    /// after each says that it holds it.
+    private func changeCookies(_ uid: Int, number: Int,
+                               _ change: @escaping (WKHTTPCookieStore, DispatchGroup) -> Void) {
+        let before = cookieChanges[uid]
+        let store = store(uid).httpCookieStore
+        cookieChanges[uid] = Task { @MainActor [weak self] in
+            await before?.value
+            let done = DispatchGroup()
+            change(store, done)
+            await withCheckedContinuation { continuation in done.notify(queue: .main) { continuation.resume() } }
+            self?.cookiesApplied[uid] = max(number, self?.cookiesApplied[uid] ?? 0)
+            let cookies = await store.allCookies()
+            guard let self else { return }
+            self.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie), applied: self.cookiesApplied[uid] ?? 0))
         }
     }
 
@@ -635,6 +682,8 @@ final class GuestWebViews: NSObject {
         windows.removeAll()
         for (uid, watcher) in cookieWatchers { store(uid).httpCookieStore.remove(watcher) }
         cookieWatchers.removeAll()
+        cookieChanges.removeAll()
+        cookiesApplied.removeAll()
         abandonQuestions(owner: nil)
         timersPaused.removeAll()
         for window in Array(windowTasks.keys) { failWindowTasks(window) }
@@ -864,6 +913,17 @@ final class GuestWebViews: NSObject {
     static let errorFailedSSLHandshake = -11
     static let errorBadURL = -12
 
+    /// Android's cache mode (`WebSettings.LOAD_*`): an application reads offline with the ones that take a
+    /// page from the cache however old it is.
+    static func cachePolicy(_ mode: Int) -> URLRequest.CachePolicy {
+        switch mode {
+        case 1: .returnCacheDataElseLoad
+        case 2: .reloadIgnoringLocalCacheData
+        case 3: .returnCacheDataDontLoad
+        default: .useProtocolCachePolicy
+        }
+    }
+
     static func androidError(_ error: NSError) -> Int {
         guard error.domain == NSURLErrorDomain else { return errorUnknown }
         switch error.code {
@@ -880,7 +940,10 @@ final class GuestWebViews: NSObject {
         }
     }
 
-    private func failed(_ view: WKWebView, _ error: Error) {
+    /// Reports a failed load as Chromium's WebView does, where the error is a page of its own: the page
+    /// starts, onReceivedError says why, and the page finishes. Applications take their progress away in
+    /// onPageFinished, of a load that failed too.
+    private func failed(_ view: WKWebView, _ error: Error, started: Bool) {
         let error = error as NSError
         // A load another one replaced, or one the application took over, did not fail.
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
@@ -890,10 +953,17 @@ final class GuestWebViews: NSObject {
         // Through the proxy, a server the network could not reach is a closed connection; the proxy knows why.
         if error.domain == NSURLErrorDomain, proxy.serves(entry.uid), let code = proxy.failure(for: url) {
             let upstream = URLError(code) as NSError
-            send?(.error(id: entry.id, url: url, code: Self.androidError(upstream), description: upstream.localizedDescription))
+            fail(entry, url: url, code: Self.androidError(upstream), description: upstream.localizedDescription,
+                 started: started)
             return
         }
-        send?(.error(id: entry.id, url: url, code: Self.androidError(error), description: error.localizedDescription))
+        fail(entry, url: url, code: Self.androidError(error), description: error.localizedDescription, started: started)
+    }
+
+    private func fail(_ entry: Entry, url: String, code: Int, description: String, started: Bool) {
+        if !started { send?(.page(id: entry.id, finished: false, url: url)) }
+        send?(.error(id: entry.id, url: url, code: code, description: description))
+        sendFinished(entry, url: url)
     }
 }
 
@@ -1040,19 +1110,16 @@ extension GuestWebViews: WKNavigationDelegate {
             then(entry)
         }
         guard cookieWatchers[uid] != nil else { return tell() }
-        store(uid).httpCookieStore.getAllCookies { [weak self] cookies in
-            self?.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie)))
-            tell()
-        }
+        readCookies(uid, then: tell)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         entry(of: webView)?.provisional = false
-        failed(webView, error)
+        failed(webView, error, started: false)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        failed(webView, error)
+        failed(webView, error, started: true)
     }
 
     /// The page's process ended. An application of a guest that names
@@ -1126,14 +1193,16 @@ extension GuestWebViews: WKNavigationDelegate {
         case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM,
              NSURLAuthenticationMethodNegotiate:
             let number = request()
-            send(.auth(id: entry.id, request: number, host: space.host, realm: space.realm ?? ""))
+            send(.auth(id: entry.id, request: number, host: space.host, realm: space.realm ?? "",
+                       first: challenge.previousFailureCount == 0))
             Task { [weak self] in
                 try? await Task.sleep(for: Self.questionTimeout)
                 self?.credentialAnswers.removeValue(forKey: number)?.resume(returning: nil)
             }
             guard let (user, password) = await withCheckedContinuation({ credentialAnswers[number] = $0 }) else {
-                // Without credentials the page shows what the server sent with its refusal.
-                return (.performDefaultHandling, nil)
+                // Without credentials the page shows what the server sent with its refusal. The default
+                // handling would try the ones of before again, for as long as the server refuses them.
+                return (.rejectProtectionSpace, nil)
             }
             return (.useCredential, URLCredential(user: user, password: password, persistence: .forSession))
         default:
@@ -1416,7 +1485,9 @@ extension GuestWebViews {
                !entry.view.isLoading {
                 remake(entry)
             } else {
-                if entry.options.muted ?? false != before.muted ?? false { installScripts(entry) }
+                if entry.options.muted ?? false != before.muted ?? false
+                    || entry.options.fontSize != before.fontSize
+                    || entry.options.fileRequests != before.fileRequests { installScripts(entry) }
                 applyOptions(entry)
             }
         case let .pause(id, paused):
@@ -1506,6 +1577,8 @@ extension GuestWebViews {
             view.scrollView.backgroundColor = color
             view.underPageBackgroundColor = color
         }
+        if let dark = options.dark { view.overrideUserInterfaceStyle = dark ? .dark : .light }
+        if let size = options.minimumFontSize { view.configuration.preferences.minimumFontSize = CGFloat(size) }
         if let inspectable = options.inspectable { view.isInspectable = inspectable }
         if let muted = options.muted {
             // The documents already open; later ones take the user script (installScripts).

@@ -12,6 +12,129 @@ public enum WebViewPage {
     public static let consoleHandler = "idroidConsole"
     /// The script message handler (isolated world) the channels' ends post through.
     public static let portHandler = "idroidPort"
+    /// For the pages of the guest's files (`guest-file:`): a script names a
+    /// file by the application's URL, `file:///…`, which WebKit does not load
+    /// for them, and reads its URL back as that. What the page's own markup
+    /// names the guest has already changed. `requests` is whether the page
+    /// may request files itself (XMLHttpRequest, fetch).
+    public static func fileScript(requests: Bool) -> String {
+        """
+        (function (requests) {
+          if (location.protocol !== 'guest-file:') return;
+          var device = 'guest-file://localhost/';
+          var named = /^\\s*file:\\/\\/(?:localhost)?\\//i;
+          var markup = /((?:\\b(?:src|href|poster|data)\\s*=|\\burl\\()\\s*(?:["']|&quot;)?\\s*)file:\\/\\/(?:localhost)?\\//gi;
+          var names = {src: 1, href: 1, poster: 1, data: 1};
+          function out(v) {
+            if (v instanceof URL) v = v.href;
+            return typeof v === 'string' ? v.replace(named, device) : v;
+          }
+          function back(v) {
+            return typeof v === 'string' && v.lastIndexOf(device, 0) === 0 ? 'file:///' + v.slice(device.length) : v;
+          }
+          function text(v) { return typeof v === 'string' ? v.replace(markup, '$1' + device) : v; }
+          function plain(v) { return typeof v === 'string' ? v.split(device).join('file:///') : v; }
+          function property(type, name, set, get) {
+            var proto = window[type] && window[type].prototype;
+            var d = proto && Object.getOwnPropertyDescriptor(proto, name);
+            if (!d || !d.configurable || !d.get) return;
+            Object.defineProperty(proto, name, {
+              configurable: true, enumerable: d.enumerable,
+              get: function () { return get(d.get.call(this)); },
+              set: d.set && function (v) { d.set.call(this, set(v)); }
+            });
+          }
+          function method(target, name, wrap) {
+            var original = target && target[name];
+            if (typeof original !== 'function') return;
+            var d = Object.getOwnPropertyDescriptor(target, name);
+            if (d && !d.configurable) return;
+            Object.defineProperty(target, name, {
+              configurable: true, writable: true, enumerable: !d || d.enumerable, value: wrap(original)
+            });
+          }
+          ['Image', 'Script', 'Media', 'Source', 'IFrame', 'Embed', 'Track', 'Input'].forEach(function (type) {
+            property('HTML' + type + 'Element', 'src', out, back);
+          });
+          property('HTMLImageElement', 'currentSrc', out, back);
+          property('HTMLMediaElement', 'currentSrc', out, back);
+          property('HTMLVideoElement', 'poster', out, back);
+          property('HTMLObjectElement', 'data', out, back);
+          property('HTMLLinkElement', 'href', out, back);
+          property('HTMLAnchorElement', 'href', out, back);
+          property('XMLHttpRequest', 'responseURL', out, back);
+          property('Document', 'URL', out, back);
+          property('Document', 'documentURI', out, back);
+          property('Element', 'innerHTML', text, plain);
+          property('Element', 'outerHTML', text, plain);
+          property('CSSStyleDeclaration', 'cssText', text, plain);
+          property('CSSStyleDeclaration', 'background', text, plain);
+          property('CSSStyleDeclaration', 'backgroundImage', text, plain);
+          method(CSSStyleDeclaration.prototype, 'setProperty', function (original) {
+            return function (name, value) {
+              return original.apply(this, [name, text(value)].concat([].slice.call(arguments, 2)));
+            };
+          });
+          method(Element.prototype, 'setAttribute', function (original) {
+            return function (name, value) {
+              var key = String(name).toLowerCase();
+              return original.call(this, name, names[key] ? out(value) : key === 'style' ? text(value) : value);
+            };
+          });
+          method(Element.prototype, 'getAttribute', function (original) {
+            return function (name) {
+              var value = original.call(this, name);
+              return names[String(name).toLowerCase()] ? back(value) : value;
+            };
+          });
+          method(Element.prototype, 'insertAdjacentHTML', function (original) {
+            return function (where, html) { return original.call(this, where, text(html)); };
+          });
+          ['write', 'writeln'].forEach(function (name) {
+            method(Document.prototype, name, function (original) {
+              return function () { return original.apply(this, [].map.call(arguments, text)); };
+            });
+          });
+          // A page that may request no files asks WebKit for the application's URL, which it refuses.
+          function request(url) {
+            var asked = out(url);
+            if (requests) return asked;
+            try {
+              return new URL(asked, document.baseURI).protocol === 'guest-file:' ? 'file:///' : asked;
+            } catch (e) {
+              return asked;
+            }
+          }
+          method(XMLHttpRequest.prototype, 'open', function (original) {
+            return function (verb, url) {
+              return original.apply(this, [verb, request(url)].concat([].slice.call(arguments, 2)));
+            };
+          });
+          method(window, 'fetch', function (original) {
+            return function (input, init) {
+              return original.call(window, input instanceof Request ? input : request(input), init);
+            };
+          });
+        })(\(requests));
+        """
+    }
+
+    /// The size in CSS pixels of text a page gives none, where the application sets no other.
+    public static let defaultFontSize = 16
+
+    /// Text of `size` CSS pixels where a page gives none (`setDefaultFontSize`): a rule that any of the
+    /// page's own wins over, ahead of its first element.
+    public static func fontSizeScript(_ size: Int) -> String {
+        """
+        (function () {
+          var root = document.documentElement;
+          if (!root) return;
+          var style = document.createElement('style');
+          style.textContent = ':where(html) { font-size: \(size)px; }';
+          root.insertBefore(style, root.firstChild);
+        })();
+        """
+    }
 
     /// Reports `console` messages and uncaught errors, with the source and line
     /// of the call. It must run before the listeners' script, which may remove

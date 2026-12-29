@@ -15,7 +15,8 @@ struct WebViewAPITests {
         let messages: [WebViewAPIMessage] = [
             .options(id: 65536, options: WebViewOptions(zoom: false, textZoom: 130, background: -65536,
                                                         inspectable: true, muted: false, autoplay: true, files: true)),
-            .options(id: 65536, options: WebViewOptions(textZoom: 100)),
+            .options(id: 65536, options: WebViewOptions(textZoom: 100, dark: true, minimumFontSize: 12, fontSize: 18,
+                                                            fileRequests: true)),
             .pause(id: 65536, paused: true), .timers(id: 65536, paused: false),
             .zoom(id: 65536, by: 1.25, initial: nil), .zoom(id: 65536, by: nil, initial: 0.5),
             .fling(id: 65536, vx: 0, vy: -1200.5), .clearCache(id: 65536, disk: true), .clearHistory(id: 65536),

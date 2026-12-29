@@ -33,6 +33,13 @@ final class WebViewPageTests: XCTestCase {
         XCTAssertEqual(WebViewPage.sslError(-67843), WebViewPage.sslUntrusted)
     }
 
+    func testDefaultFontSizeGivesWayToThePage() {
+        // Of no specificity, and ahead of the page's own style.
+        let script = WebViewPage.fontSizeScript(20)
+        XCTAssertTrue(script.contains(":where(html) { font-size: 20px; }"))
+        XCTAssertTrue(script.contains("insertBefore(style, root.firstChild)"))
+    }
+
     func testReasonPhrasesAreNeverEmpty() {
         XCTAssertEqual(WebViewPage.reasonPhrase(404), "Not Found")
         XCTAssertEqual(WebViewPage.reasonPhrase(499), "Client Error")

@@ -241,9 +241,19 @@ public struct WebViewOptions: Equatable, Sendable {
     public var autoplay: Bool?
     /// Whether the application chooses files for the page's file inputs (`onShowFileChooser`).
     public var files: Bool?
+    /// Whether pages see a dark colour scheme (`prefers-color-scheme`): the
+    /// application's theme says, not the device's own appearance.
+    public var dark: Bool?
+    /// The smallest text in CSS pixels (`setMinimumFontSize`), and the size
+    /// of text a page gives none (`setDefaultFontSize`).
+    public var minimumFontSize: Int?
+    public var fontSize: Int?
+    /// Whether a page of a file may request other files (`setAllowFileAccessFromFileURLs`).
+    public var fileRequests: Bool?
 
     public init(zoom: Bool? = nil, textZoom: Int? = nil, background: Int? = nil, inspectable: Bool? = nil,
-                muted: Bool? = nil, autoplay: Bool? = nil, files: Bool? = nil) {
+                muted: Bool? = nil, autoplay: Bool? = nil, files: Bool? = nil, dark: Bool? = nil,
+                minimumFontSize: Int? = nil, fontSize: Int? = nil, fileRequests: Bool? = nil) {
         self.zoom = zoom
         self.textZoom = textZoom
         self.background = background
@@ -251,13 +261,19 @@ public struct WebViewOptions: Equatable, Sendable {
         self.muted = muted
         self.autoplay = autoplay
         self.files = files
+        self.dark = dark
+        self.minimumFontSize = minimumFontSize
+        self.fontSize = fontSize
+        self.fileRequests = fileRequests
     }
 
     init(fields: [String: Any]) {
         self.init(zoom: fields["zoom"] as? Bool, textZoom: fields["textZoom"] as? Int,
                   background: fields["background"] as? Int, inspectable: fields["inspectable"] as? Bool,
                   muted: fields["muted"] as? Bool, autoplay: fields["autoplay"] as? Bool,
-                  files: fields["files"] as? Bool)
+                  files: fields["files"] as? Bool, dark: fields["dark"] as? Bool,
+                  minimumFontSize: fields["minFont"] as? Int, fontSize: fields["font"] as? Int,
+                  fileRequests: fields["fileRequests"] as? Bool)
     }
 
     var fields: [String: Any] {
@@ -269,6 +285,10 @@ public struct WebViewOptions: Equatable, Sendable {
         if let muted { fields["muted"] = muted }
         if let autoplay { fields["autoplay"] = autoplay }
         if let files { fields["files"] = files }
+        if let dark { fields["dark"] = dark }
+        if let minimumFontSize { fields["minFont"] = minimumFontSize }
+        if let fontSize { fields["font"] = fontSize }
+        if let fileRequests { fields["fileRequests"] = fileRequests }
         return fields
     }
 
@@ -276,7 +296,9 @@ public struct WebViewOptions: Equatable, Sendable {
     public func updated(with newer: WebViewOptions) -> WebViewOptions {
         WebViewOptions(zoom: newer.zoom ?? zoom, textZoom: newer.textZoom ?? textZoom,
                        background: newer.background ?? background, inspectable: newer.inspectable ?? inspectable,
-                       muted: newer.muted ?? muted, autoplay: newer.autoplay ?? autoplay, files: newer.files ?? files)
+                       muted: newer.muted ?? muted, autoplay: newer.autoplay ?? autoplay, files: newer.files ?? files,
+                       dark: newer.dark ?? dark, minimumFontSize: newer.minimumFontSize ?? minimumFontSize,
+                       fontSize: newer.fontSize ?? fontSize, fileRequests: newer.fileRequests ?? fileRequests)
     }
 
     /// The opaque colour the device shows under the page for Android's ARGB

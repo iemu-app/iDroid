@@ -137,6 +137,8 @@ final class Cases {
             // ---- What iDroid's WebView already did: the regression cases ----
             new Spec("load.intercept", Cases::loadIntercept),
             new Spec("load.asset", Cases::loadAsset),
+            new Spec("load.absolute", Cases::loadAbsolute),
+            new Spec("load.escaped", Cases::loadEscaped),
             new Spec("load.content", Cases::loadContent),
             new Spec("load.data", Cases::loadData),
             new Spec("nav.link", Cases::navLink),
@@ -175,6 +177,7 @@ final class Cases {
             new Spec("visited.history", Cases::visitedHistory),
             new Spec("finished.fragment", Cases::finishedFragment),
             new Spec("finished.cookie", Cases::finishedCookie),
+            new Spec("finished.error", Cases::finishedError),
             new Spec("commit.visible", Cases::commitVisible),
             new Spec("icons", Cases::icons),
             new Spec("dialog.alert", Cases::dialogAlert),
@@ -219,6 +222,56 @@ final class Cases {
         r.finished(url, () -> r.evalJson(w, "{app: !!window.__appjs, title: document.title}",
                 page -> r.check(page.optBoolean("app") && url.equals(w.getUrl()), "page " + page + ", getUrl "
                         + w.getUrl())));
+    }
+
+    /**
+     * A page of the application's text that names its files by their whole file: URLs, in its markup and from its
+     * scripts, as many applications' templates do.
+     */
+    static void loadAbsolute(Run r) {
+        WebView w = r.web();
+        w.getSettings().setAllowFileAccess(true);
+        w.getSettings().setAllowFileAccessFromFileURLs(true);
+        String www = "file:///android_asset/www/";
+        w.loadDataWithBaseURL(www, "<html><head><title>Absolute</title><link rel='stylesheet' href='" + www
+                + "style.css'><script src=\"" + www + "app.js\"></script></head><body><img id='shown' src='" + www
+                + "dot.svg'><div id='late'></div><script>var got = {};"
+                + "var image = new Image(); image.onload = function () { got.image = image.src; };"
+                + "image.src = '" + www + "dot.svg';"
+                + "document.getElementById('late').innerHTML = \"<img id='inner' src='" + www + "dot.svg'>\";"
+                + "var script = document.createElement('script'); script.onload = function () { got.script = true; };"
+                + "script.src = '" + www + "app.js'; document.head.appendChild(script);"
+                + "var x = new XMLHttpRequest(); x.onload = function () { got.xhr = x.responseText.length > 0; };"
+                + "x.open('GET', '" + www + "style.css'); x.send();"
+                + "</script></body></html>", "text/html", "utf-8", null);
+        r.until(() -> r.hasPrefix("finished "), "onPageFinished", () -> r.activity.main.postDelayed(() -> r.evalJson(w,
+                "{css: getComputedStyle(document.body).marginTop, js: !!window.__appjs, "
+                + "shown: document.getElementById('shown').naturalWidth, "
+                + "inner: document.getElementById('inner').naturalWidth, image: got.image || null, "
+                + "script: !!got.script, xhr: !!got.xhr}", page -> r.check("17px".equals(page.optString("css"))
+                        && page.optBoolean("js") && page.optInt("shown") == 8 && page.optInt("inner") == 8
+                        && !page.isNull("image") && page.optBoolean("script") && page.optBoolean("xhr"),
+                "page " + page)), 1000));
+    }
+
+    /**
+     * loadData's text is the rest of a data: URL, so its percent escapes stand for bytes, and a percent sign that
+     * begins none for itself. loadDataWithBaseURL takes its text as it is, and getUrl answers its history URL.
+     */
+    static void loadEscaped(Run r) {
+        WebView w = r.web();
+        String text = "caf\u00e9 100%";
+        w.loadData(Uri.encode("<html><head><title>" + text + "</title></head><body><img src='x'></body></html>")
+                + "<table width=\"100%\"></table>", "text/html; charset=utf-8", "utf-8");
+        r.until(() -> r.hasPrefix("finished "), "onPageFinished", () -> r.evalJson(w, "{title: document.title,"
+                + " width: document.querySelector('table').getAttribute('width')}", page -> {
+                    WebView other = r.web();
+                    other.loadDataWithBaseURL(DATA, "<title>%41</title>", "text/html", "utf-8", null);
+                    r.finished(DATA, () -> r.eval(other, "document.title", title -> r.check(
+                            text.equals(page.optString("title")) && "100%".equals(page.optString("width"))
+                                    && "\"%41\"".equals(title) && "about:blank".equals(other.getUrl()),
+                            "page " + page + ", with a base " + title + ", getUrl " + other.getUrl())));
+                }));
     }
 
     static void loadContent(Run r) {
@@ -749,6 +802,28 @@ final class Cases {
                                     + ", onPageStarted: " + r.has("started " + INDEX + "#close")
                                     + ", onPageFinished of pushState: " + r.has("finished " + pushed)))));
                 })));
+    }
+
+    /**
+     * A load that fails starts and finishes as any other, with onReceivedError between: applications take their
+     * progress away in onPageFinished. Nothing listens on the address.
+     */
+    static void finishedError(Run r) {
+        WebView w = r.web();
+        String url = "http://127.0.0.1:59871/";
+        w.loadUrl(url);
+        r.finished(url, () -> {
+            int started;
+            int error;
+            int finished;
+            synchronized (r.events) {
+                started = r.events.indexOf("started " + url);
+                error = r.events.indexOf("error " + WebViewClient.ERROR_CONNECT + " " + url);
+                finished = r.events.indexOf("finished " + url);
+            }
+            r.check(started >= 0 && started < error && error < finished, "started " + started + ", error " + error
+                    + ", finished " + finished);
+        });
     }
 
     /** A cookie the page set just before it said it is done is there to read in that onPageFinished. */
