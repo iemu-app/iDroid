@@ -597,7 +597,9 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
         let request: WebProxyRequest
         let authority: WebProxyAuthority?
         var began = false
-        var chunked = false
+        /// How the response's body goes to the client, and how much of it went.
+        var framing = WebProxyBody.none
+        var sent = 0
         var done: CheckedContinuation<Outcome, Never>?
 
         init(stream: WebProxyStream, request: WebProxyRequest) {
@@ -728,18 +730,26 @@ extension WebProxyServer: URLSessionDataDelegate {
                 fields.append(.init(name, value))
             }
         }
-        let bodiless = forwarding.request.method.caseInsensitiveCompare("HEAD") == .orderedSame
-            || http.statusCode < 200 || http.statusCode == 204 || http.statusCode == 304
-        fields.append(bodiless ? .init("Content-Length", "0") : .init("Transfer-Encoding", "chunked"))
-        forwarding.chunked = !bodiless
+        // The session has undone an encoding, so the server's length is the body's only without one.
+        let encoding = http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() ?? "identity"
+        let length = encoding == "identity"
+            ? http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init).flatMap { $0 >= 0 ? $0 : nil } : nil
+        let head = WebProxyHead.response(status: http.statusCode, fields: length.map {
+            [.init("Content-Length", String($0))]
+        } ?? [])
+        forwarding.framing = .of(response: head, method: forwarding.request.method)
+        // A response of unknown length ends with its last chunk, not with the connection.
+        if forwarding.framing == .close { forwarding.framing = .chunked }
+        fields.append(contentsOf: forwarding.framing.fields(length: length, method: forwarding.request.method))
         forwarding.began = true
         forwarding.stream.write(WebProxyHead.response(status: http.statusCode, fields: fields).serialized)
         completionHandler(.allow)
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let forwarding = forwardings[dataTask.taskIdentifier], forwarding.chunked else { return }
-        forwarding.stream.write(WebProxyChunk.encode(data))
+        guard let forwarding = forwardings[dataTask.taskIdentifier], forwarding.framing != .none else { return }
+        forwarding.sent += data.count
+        forwarding.stream.write(forwarding.framing == .chunked ? WebProxyChunk.encode(data) : data)
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
@@ -756,7 +766,12 @@ extension WebProxyServer: URLSessionDataDelegate {
             forwarding.finish(.broken)
             return
         }
-        if forwarding.chunked { forwarding.stream.write(WebProxyChunk.last) }
+        switch forwarding.framing {
+        case .chunked: forwarding.stream.write(WebProxyChunk.last)
+        // Another length than the one promised: the connection's end tells the client.
+        case let .length(length) where length != forwarding.sent: return forwarding.finish(.broken)
+        default: break
+        }
         forwarding.finish(.finished(true))
     }
 }
@@ -848,7 +863,8 @@ final class WebProxyUpstream: @unchecked Sendable {
             var fields = response.fields.filter {
                 !["content-length", "transfer-encoding", "connection", "keep-alive"].contains($0.name.lowercased())
             }
-            fields.append(framing == .none ? .init("Content-Length", "0") : .init("Transfer-Encoding", "chunked"))
+            let length = response.field("Content-Length").flatMap(Int.init)
+            fields.append(contentsOf: framing.fields(length: length, method: head.method))
             client.write(WebProxyHead.response(status: response.status, fields: fields).serialized)
             began = true
             var decoder = WebProxyBodyDecoder(framing)
@@ -859,9 +875,13 @@ final class WebProxyUpstream: @unchecked Sendable {
                         return .broken
                     }
                 }
-                client.write(WebProxyChunk.encode(try decoder.feed(&stream.buffer)))
+                let bytes = try decoder.feed(&stream.buffer)
+                if case .length = framing { client.write(bytes) } else { client.write(WebProxyChunk.encode(bytes)) }
             }
-            if framing != .none { client.write(WebProxyChunk.last) }
+            switch framing {
+            case .none, .length: break
+            case .chunked, .close: client.write(WebProxyChunk.last)
+            }
             return .finished(framing != .close && !response.closes)
         } catch {
             return began ? .broken : .refused

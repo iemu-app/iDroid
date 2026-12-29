@@ -35,8 +35,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -73,7 +75,9 @@ final class Run {
     volatile boolean adoptWindows = true;
     /** The WebView onCreateWindow made last. */
     volatile WebView window;
-    /** What the client's shouldInterceptRequest saw, by URL. */
+    /** Every URL the client's shouldInterceptRequest was asked about. */
+    final Set<String> asked = Collections.synchronizedSet(new HashSet<>());
+    /** What it answered of the origins the probe serves, by URL. */
     final Map<String, WebResourceRequest> intercepted = Collections.synchronizedMap(new HashMap<>());
 
     Run(ProbeActivity activity, Cases.Spec spec) {
@@ -381,6 +385,7 @@ final class Run {
     final class Client extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            asked.add(request.getUrl().toString());
             if (!served(request.getUrl())) return null;
             intercepted.put(request.getUrl().toString(), request);
             event("intercept " + request.getMethod() + " " + request.getUrl());

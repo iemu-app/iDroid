@@ -377,6 +377,39 @@ struct WebProxyServerTests {
         #expect(http.value(forHTTPHeaderField: "Set-Cookie") == "s=1")
     }
 
+    /// The length a server gives goes on to the page and to the application's download, and HEAD's answer has it too.
+    @Test func aResponseKeepsItsLength() async throws {
+        let origin = try await Origin { head in
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n" + (head.method == "HEAD" ? "" : "hello")
+        }
+        let server = try await started(Handler(), addresses: ["plain.test": "127.0.0.1"])
+        defer { server.stop() }
+        var request = URLRequest(url: URL(string: "http://plain.test:\(origin.port)/file")!)
+        let (data, response) = try await session(server).data(for: request)
+        #expect(String(decoding: data, as: UTF8.self) == "hello")
+        #expect(response.expectedContentLength == 5)
+        request.httpMethod = "HEAD"
+        let (_, head) = try await session(server).data(for: request)
+        #expect((head as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Length") == "5")
+    }
+
+    /// A body shorter than its length is a failed load, not a short file.
+    @Test func aBodyCutShortFails() async throws {
+        let origin = try await Origin { _ in "HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\nhello" }
+        let server = try await started(Handler(), addresses: ["plain.test": "127.0.0.1"])
+        defer { server.stop() }
+        #expect((try? await session(server).data(from: URL(string: "http://plain.test:\(origin.port)/file")!)) == nil)
+    }
+
+    @Test func framingKeepsALengthOnlyWhereThereIsOne() {
+        let length = WebProxyHead.Field("Content-Length", "7")
+        #expect(WebProxyBody.length(7).fields(length: 7, method: "GET") == [length])
+        #expect(WebProxyBody.none.fields(length: 7, method: "HEAD") == [length])
+        #expect(WebProxyBody.none.fields(length: nil, method: "HEAD") == [])
+        #expect(WebProxyBody.none.fields(length: nil, method: "GET") == [.init("Content-Length", "0")])
+        #expect(WebProxyBody.close.fields(length: nil, method: "GET") == [.init("Transfer-Encoding", "chunked")])
+    }
+
     @Test func anUntrustedServerNeedsTheApplicationsWord() async throws {
         let stranger = try WebProxyKey()
         let identity = try #require(stranger.identity(host: "secure.test"))

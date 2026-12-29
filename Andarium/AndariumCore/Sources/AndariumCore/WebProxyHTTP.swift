@@ -165,6 +165,23 @@ public enum WebProxyBody: Equatable, Sendable {
     }
 }
 
+extension WebProxyBody {
+    /// The fields with which the proxy frames a response's body anew. A
+    /// length the server gave goes on, since applications show a download's
+    /// size, and the answer to HEAD is there to tell it.
+    func fields(length: Int?, method: String) -> [WebProxyHead.Field] {
+        switch self {
+        case .none:
+            let head = method.caseInsensitiveCompare("HEAD") == .orderedSame
+            return head ? length.map { [.init("Content-Length", String($0))] } ?? [] : [.init("Content-Length", "0")]
+        case let .length(length):
+            return [.init("Content-Length", String(length))]
+        case .chunked, .close:
+            return [.init("Transfer-Encoding", "chunked")]
+        }
+    }
+}
+
 /// Takes a body apart as its bytes arrive: what `feed` returns is the
 /// body's own bytes, without the chunks' framing.
 public struct WebProxyBodyDecoder: Sendable {

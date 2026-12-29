@@ -198,6 +198,7 @@ final class Cases {
             new Spec("mute.audio", Cases::muteAudio),
             new Spec("profile", Cases::profile),
             new Spec("message.arraybuffer", Cases::arrayBuffer),
+            new Spec("load.preloaded", Cases::loadPreloaded).network(),
             new Spec("redirect", Cases::redirect).network());
 
     // ---- Regression ----
@@ -272,6 +273,26 @@ final class Cases {
                                     && "\"%41\"".equals(title) && "about:blank".equals(other.getUrl()),
                             "page " + page + ", with a base " + title + ", getUrl " + other.getUrl())));
                 }));
+    }
+
+    /**
+     * Sites that browsers' own list says are HTTPS only (HSTS preload), whose certificate no one may wave through,
+     * load for an application that answers requests itself as well.
+     */
+    static void loadPreloaded(Run r) {
+        WebView w = r.web();
+        // Of its own each time: WebKit's cache answers ahead of the client.
+        String query = "?probe=" + System.currentTimeMillis();
+        String first = "https://en.wikipedia.org/robots.txt" + query;
+        String second = "https://github.com/robots.txt" + query;
+        w.loadUrl(first);
+        r.finished(first, () -> {
+            w.loadUrl(second);
+            r.finished(second, () -> r.eval(w, "document.body.innerText.length", length -> r.check(
+                    !r.hasPrefix("error ") && !"0".equals(length) && !"null".equals(length)
+                            && r.asked.contains(first) && r.asked.contains(second), "length " + length + ", asked "
+                            + r.asked.contains(first) + " " + r.asked.contains(second))));
+        });
     }
 
     static void loadContent(Run r) {
