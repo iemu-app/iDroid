@@ -32,6 +32,10 @@
 	<key>UpdateSourcePath</key>
 	<string>$(UPDATE_SOURCE_PATH)</string>
 #endif
+#ifdef ALTSTORE
+	<key>NSCrossWebsiteTrackingUsageDescription</key>
+	<string>Turn this on only if a sign-in or payment page inside an Android app doesn’t work. It applies to every app in Android, and iOS closes iDroid Emu when you change it.</string>
+#endif
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>GCSupportedGameControllers</key>

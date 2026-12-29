@@ -59,8 +59,8 @@ TOKEN_DIFFERENCES = {
     "DISTRIBUTION_EXCLUDED_SOURCE_FILE_NAMES": (set(JIT_WORDS_FILES), set()),
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS": ({"ALTSTORE", "NO_JIT"}, set()),
     "DISTRIBUTION_CONDITIONS": ({"ALTSTORE", "NO_JIT"}, set()),
-    "INFOPLIST_PREPROCESSOR_DEFINITIONS": ({"NO_JIT=1"}, set()),
-    "DISTRIBUTION_PLIST_DEFINITION": ({"NO_JIT=1"}, set()),
+    "INFOPLIST_PREPROCESSOR_DEFINITIONS": ({"NO_JIT=1", "ALTSTORE=1"}, set()),
+    "DISTRIBUTION_PLIST_DEFINITION": ({"NO_JIT=1", "ALTSTORE=1"}, set()),
 }
 
 # The sources of the application target that the AltStore build compiles beside AndariumCore.
@@ -466,6 +466,16 @@ class AltStoreConfiguration(unittest.TestCase):
             "UpdateAppIdentifier",
         ):
             self.assertNotIn(word, text)
+
+    def test_only_altstore_offers_cross_website_tracking_in_settings(self) -> None:
+        # Release allows an application's third-party cookies itself, which leaves iOS nothing to ask.
+        key = "NSCrossWebsiteTrackingUsageDescription"
+        self.assertTrue(plistlib.loads(info_plist(settings("Andarium", "AltStore")).encode())[key])
+        for configuration in ("Release", "Debug"):
+            self.assertNotIn(key, info_plist(settings("Andarium", configuration)))
+        # iOS takes a translation of the key for the key itself, and every configuration has the catalog.
+        catalog = json.loads((ROOT / "Andarium/Localization/InfoPlist.xcstrings").read_text())
+        self.assertNotIn(key, catalog["strings"])
 
     def test_release_info_plist_still_declares_stikdebug_and_the_update_source(self) -> None:
         with_source = info_plist(settings("Andarium", "Release", UPDATE_HOST))

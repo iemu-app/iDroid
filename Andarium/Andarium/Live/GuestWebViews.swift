@@ -622,7 +622,7 @@ final class GuestWebViews: NSObject {
     /// WebKit blocks third-party cookies in every data store, and lets the person allow them only for all of
     /// iDroid, in Settings, which ends it. An application of Android allows them for a view of its own, so its
     /// store does while a view asks for them. That takes a method WebKit does not publish: a build for a
-    /// marketplace goes without it, and so does a WebKit without the method, where they stay blocked.
+    /// marketplace leaves it to the switch in Settings, and a WebKit without the method keeps blocking them.
     private func applyThirdPartyCookies(_ uid: Int) {
         #if !ALTSTORE
         let asked = entries.values.contains { $0.uid == uid && $0.options.thirdPartyCookies == true }

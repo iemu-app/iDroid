@@ -12,6 +12,13 @@
 // - The feedback sheet does not ask how Andarium was installed: the ALTSTORE
 //   condition makes every report say "AltStore PAL" and name this
 //   configuration.
+// - Pages in Android's apps get the cookies of other sites within them only
+//   where the person allows cross-website tracking for the app in iOS
+//   Settings, which NSCrossWebsiteTrackingUsageDescription offers
+//   (ALTSTORE=1 in Info.plist). Its text has no translation: iOS would take
+//   one in InfoPlist.xcstrings, which every configuration has, for the key
+//   itself. Release allows them for the applications that ask, with a method
+//   WebKit does not publish.
 // - There is no update notice: the update source (Update.xcconfig) is Release's
 //   alone, so this build reads no source and declares no altstore or
 //   sidestore URL scheme.
@@ -20,5 +27,5 @@
 
 BUNDLE_IDENTIFIER_SUFFIX = .pal
 DISTRIBUTION_CONDITIONS = ALTSTORE NO_JIT
-DISTRIBUTION_PLIST_DEFINITION = NO_JIT=1
+DISTRIBUTION_PLIST_DEFINITION = NO_JIT=1 ALTSTORE=1
 DISTRIBUTION_EXCLUDED_SOURCE_FILE_NAMES = JIT.xcstrings WhatsNewJIT.xcstrings WhatsNewJIT.json

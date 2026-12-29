@@ -184,7 +184,10 @@ that hold the JIT's words (`JIT.xcstrings`, `WhatsNewJIT.xcstrings`,
 `WhatsNewJIT.json`) are not in the bundle, there is no update notice (so no
 `altstore` or `sidestore` scheme), What's New lists no entry about a feature
 the build lacks, and every feedback report names the configuration and the
-install source `AltStore PAL` without the picker. The runtime frameworks are
+install source `AltStore PAL` without the picker, and the person allows the
+cookies of other sites within a page (`setAcceptThirdPartyCookies`) for every
+application at once, by "Allow Cross-Website Tracking" in iOS Settings, where
+Release does so for the application that asks. The runtime frameworks are
 Release's: the JIT engine inside them, GuestHostCore's `Jit/` sources and the
 loader's JIT entry points remain, and nothing in the application turns JIT on.
 
