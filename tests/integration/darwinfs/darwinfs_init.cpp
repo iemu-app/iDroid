@@ -113,6 +113,11 @@ static long sys6(long n, long a, long b, long c, long d, long e, long f)
 #define ioctl_(fd, c, a) S3(29, fd, c, a)
 #define nanosleep_(t) S2(101, t, 0)
 #define utimensat_(p, t) S4(88, AT_FDCWD, p, t, 0)
+#define fchmod_(fd, m) S2(52, fd, m)
+#define fchown_(fd, u, g) S3(55, fd, u, g)
+#define futimens_(fd, t) S4(88, fd, 0, t, 0)
+#define fstat_(fd, s) S2(80, fd, s)
+#define fsetxattr_(fd, n, v, s, f) S5(7, fd, n, v, s, f)
 #define clock_gettime_(c, t) S2(113, c, t)
 
 #define FS_IOC_GETFLAGS 0x80086601L
@@ -541,6 +546,99 @@ static int holds(const char *path, long offset, const u8 *expected, long length)
 	return got == length && !memcmp(back, expected, length);
 }
 
+/* The times futimens() gives a removed file, long before any the test has. */
+static const s64 old_times[4] = {978307200, 0, 978307200, 0};
+
+/* The files that took a removed file's name, as they were made. */
+static struct kstat heir, successor, namesake;
+
+/* An open file outlives its name, and what is done to it then reaches neither
+ * the host's file that took the name nor nothing: it is still a file. */
+static void removed_files(void)
+{
+	struct kstat st;
+	char buffer[16];
+	long r;
+	int fd, other;
+
+	fd = openat_("/mnt/d/gone", O_RDWR | O_CREAT, 0600);
+	write_(fd, "abc", 3);
+	unlink_("/mnt/d/gone");
+	r = ftruncate_(fd, 8192);
+	fstat_(fd, &st);
+	CHECK(r == 0 && st.size == 8192 && st.nlink == 0,
+	      "ftruncate extends a removed file", r);
+	r = pread_(fd, buffer, 8, 0);
+	CHECK(r == 8 && !memcmp(buffer, "abc\0\0\0\0\0", 8),
+	      "its bytes stand, and zeros follow", r);
+	r = ftruncate_(fd, 2);
+	fstat_(fd, &st);
+	CHECK(r == 0 && st.size == 2 && pread_(fd, buffer, 8, 0) == 2,
+	      "ftruncate cuts a removed file", r);
+	r = write_(fd, "de", 2);
+	fstat_(fd, &st);
+	CHECK(r == 2 && st.size == 5, "a removed file is written", st.size);
+	r = fchmod_(fd, 0640);
+	fstat_(fd, &st);
+	CHECK(r == 0 && st.mode == (S_IFREG | 0640), "fchmod of a removed file", r);
+	r = fchown_(fd, 1000, 1001);
+	fstat_(fd, &st);
+	CHECK(r == 0 && st.uid == 1000 && st.gid == 1001,
+	      "fchown of a removed file", r);
+	r = futimens_(fd, old_times);
+	fstat_(fd, &st);
+	CHECK(r == 0 && st.mtime == old_times[2], "futimens of a removed file", r);
+
+	/* The name goes to a new file. */
+	other = openat_("/mnt/d/gone", O_RDWR | O_CREAT | O_EXCL, 0604);
+	write_(other, "heir", 4);
+	fstat_(other, &heir);
+	close_(other);
+	r = fchmod_(fd, 0777);
+	CHECK(r == 0 && futimens_(fd, old_times) == 0 && ftruncate_(fd, 9) == 0,
+	      "a removed file whose name another has", r);
+	fsetxattr_(fd, "user.removed", "x", 1, 0);
+	close_(fd);
+
+	/* A rename puts another file in its place. */
+	fd = openat_("/mnt/d/over", O_RDWR | O_CREAT, 0600);
+	other = openat_("/mnt/d/over.new", O_RDWR | O_CREAT, 0604);
+	write_(other, "successor", 9);
+	fstat_(other, &successor);
+	close_(other);
+	rename2_("/mnt/d/over.new", "/mnt/d/over", 0);
+	r = ftruncate_(fd, 4096);
+	fstat_(fd, &st);
+	CHECK(r == 0 && st.size == 4096 && fchmod_(fd, 0777) == 0 &&
+	      futimens_(fd, old_times) == 0, "a file a rename replaced", r);
+	close_(fd);
+
+	/* Another link is left, and another file takes the first name. */
+	fd = openat_("/mnt/d/first", O_RDWR | O_CREAT, 0600);
+	link_("/mnt/d/first", "/mnt/d/second");
+	unlink_("/mnt/d/first");
+	other = openat_("/mnt/d/first", O_RDWR | O_CREAT | O_EXCL, 0604);
+	fstat_(other, &namesake);
+	close_(other);
+	r = fchmod_(fd, 0640);
+	CHECK(r == 0 && ftruncate_(fd, 5) == 0 && futimens_(fd, old_times) == 0,
+	      "a file with another link left", r);
+	close_(fd);
+	r = stat_("/mnt/d/second", &st);
+	CHECK(r == 0 && st.mode == (S_IFREG | 0640) && st.size == 5 &&
+	      st.mtime == old_times[2], "its other link shows the changes", st.mode);
+}
+
+/* Whether the file at `path` is as `made`, but for what its link count and
+ * the host's clock make of it. */
+static int unchanged(const char *path, const struct kstat *made)
+{
+	struct kstat st;
+	return stat_(path, &st) == 0 && st.ino == made->ino &&
+	       st.mode == made->mode && st.uid == made->uid &&
+	       st.size == made->size && st.mtime != old_times[2];
+}
+
 static void phase_two(void)
 {
 	struct kstat st;
@@ -595,6 +693,17 @@ static void phase_two(void)
 	memcpy(huge + 300001, "XYZ", 3);
 	CHECK(r == 3 && holds("/mnt/d/huge", 0, huge, sizeof(huge)),
 	      "a write into an uncached page", r);
+	/* What was done to removed files, read from the host afresh. */
+	CHECK(unchanged("/mnt/d/gone", &heir) &&
+	      getxattr_("/mnt/d/gone", "user.removed", buffer, sizeof(buffer)) < 0,
+	      "the file with a removed one's name kept its own attributes", 0);
+	CHECK(unchanged("/mnt/d/over", &successor),
+	      "so did the one a rename put in its place", 0);
+	CHECK(unchanged("/mnt/d/first", &namesake),
+	      "and the one with a removed link's name", 0);
+	r = stat_("/mnt/d/second", &st);
+	CHECK(r == 0 && st.mode == (S_IFREG | 0640) && st.size == 5 &&
+	      st.mtime == old_times[2], "the other link's changes survive", st.mode);
 	fd = openat_("/mnt/done", O_RDWR | O_CREAT | O_TRUNC, 0644);
 	write_(fd, "ok\n", 3);
 	close_(fd);
@@ -958,6 +1067,7 @@ static int run_tests()
 	CHECK(r == 0, "mount", r);
 	if (r == 0) {
 		phase_one();
+		removed_files();
 		CHECK(umount_("/mnt") == 0, "umount", 0);
 		r = mount_("fstest", "/mnt", "darwinfs", 0, 0);
 		CHECK(r == 0, "mount again", r);
