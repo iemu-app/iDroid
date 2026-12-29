@@ -177,18 +177,19 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
     }
 
     private static func ready(_ listener: NWListener, _ queue: DispatchQueue) async throws -> UInt16 {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<UInt16, any Error>) in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, any Error>) in
+            let done = WebProxyWait(continuation)
             listener.stateUpdateHandler = { [listener] state in
                 switch state {
                 case .ready:
                     listener.stateUpdateHandler = nil
-                    done.resume(returning: listener.port?.rawValue ?? 0)
+                    done.end(.success(listener.port?.rawValue ?? 0))
                 case let .failed(error):
                     listener.stateUpdateHandler = nil
-                    done.resume(throwing: error)
+                    done.end(.failure(error))
                 case .cancelled:
                     listener.stateUpdateHandler = nil
-                    done.resume(throwing: CancellationError())
+                    done.end(.failure(CancellationError()))
                 default:
                     break
                 }
@@ -889,6 +890,26 @@ private final class Completion: @unchecked Sendable {
     func call(_ trusted: Bool) { complete(trusted) }
 }
 
+/// A wait for Network that ends once. A connection's next state can be on its
+/// way to the handler while the handler for the last one runs: a server that
+/// closes as its connection becomes ready reports both. Resuming a
+/// continuation twice stops the process, so only the first one counts.
+final class WebProxyWait<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, any Error>?
+
+    init(_ continuation: CheckedContinuation<Value, any Error>) {
+        self.continuation = continuation
+    }
+
+    func end(_ result: Result<Value, any Error>) {
+        lock.withLock { () -> CheckedContinuation<Value, any Error>? in
+            defer { continuation = nil }
+            return continuation
+        }?.resume(with: result)
+    }
+}
+
 /// An NWConnection, or a guest socket's descriptor, read as a byte stream
 /// with a buffer. One task reads it at a time; writes queue in order.
 final class WebProxyStream: @unchecked Sendable {
@@ -910,21 +931,22 @@ final class WebProxyStream: @unchecked Sendable {
     /// Starts the connection and waits until it is ready; a descriptor is.
     func open(_ queue: DispatchQueue) async throws {
         guard let connection else { return }
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            let done = WebProxyWait(continuation)
             let previous = connection.stateUpdateHandler
             connection.stateUpdateHandler = { [connection] state in
                 previous?(state)
                 switch state {
                 case .ready:
                     connection.stateUpdateHandler = previous
-                    done.resume()
+                    done.end(.success(()))
                 case let .failed(error), let .waiting(error):
                     connection.stateUpdateHandler = previous
                     connection.cancel()
-                    done.resume(throwing: error)
+                    done.end(.failure(error))
                 case .cancelled:
                     connection.stateUpdateHandler = previous
-                    done.resume(throwing: CancellationError())
+                    done.end(.failure(CancellationError()))
                 default:
                     break
                 }

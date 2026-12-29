@@ -295,6 +295,24 @@ struct WebProxyServerTests {
         deinit { listener.cancel() }
     }
 
+    /// A server can end a connection as it becomes ready: the wait takes what came first and drops the rest.
+    @Test func aWaitForAConnectionEndsOnce() async throws {
+        let value = try await withCheckedThrowingContinuation { (done: CheckedContinuation<Int, any Error>) in
+            let wait = WebProxyWait(done)
+            wait.end(.success(1))
+            wait.end(.failure(CancellationError()))
+            wait.end(.success(2))
+        }
+        #expect(value == 1)
+        await #expect(throws: CancellationError.self) {
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Int, any Error>) in
+                let wait = WebProxyWait(done)
+                wait.end(.failure(CancellationError()))
+                wait.end(.success(1))
+            }
+        }
+    }
+
     @Test func aWebSocketBecomesATunnelToItsServer() async throws {
         let echo = try await Echo()
         let handler = Handler()
