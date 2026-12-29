@@ -76,6 +76,8 @@ final class GuestWebViews: NSObject {
         var mutedCapture = false
         /// A main-frame navigation began and has not committed.
         var provisional = false
+        /// The server (host:port) whose certificate the application refused last.
+        var refusedServer: String?
         /// That navigation, whose server redirects the application hears as redirects.
         var provisionalNavigation: WKNavigation?
         var committedURL: String?
@@ -242,7 +244,8 @@ final class GuestWebViews: NSObject {
     /// How long a request through the proxy waits for the application
     /// before the network answers it.
     private static let proxyTimeout: Duration = .seconds(30)
-    /// The application's word on an untrusted server certificate, asked once at a time.
+    /// The application's word on an untrusted server certificate, by view, server and certificate: under way, or a
+    /// refusal that holds until the load has ended (`trusts`).
     private var trustQuestions: [String: Task<Bool, Never>] = [:]
 
     /// The view of region `id`, if the guest made one.
@@ -282,7 +285,10 @@ final class GuestWebViews: NSObject {
             var request = URLRequest(url: target)
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             request.cachePolicy = Self.cachePolicy(cache)
+            // WebKit connects ahead of the navigation, whose policy decision notes where it goes.
+            entry.pending = url
             entry.requested = true
+            forgetRefusals(entry)
             entry.view.load(request)
         case let .post(id, url, body):
             guard let entry = entries[id] else { return }
@@ -295,10 +301,12 @@ final class GuestWebViews: NSObject {
             request.httpBody = body
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             entry.requested = true
+            forgetRefusals(entry)
             entry.view.load(request)
         case let .loadHTML(id, html, baseURL):
             guard let entry = entries[id] else { return }
             entry.requested = true
+            forgetRefusals(entry)
             // As the response to a request for its base URL, the page joins the
             // history, as Android's loadDataWithBaseURL does; WebKit leaves a
             // loadHTMLString page out of it.
@@ -307,6 +315,7 @@ final class GuestWebViews: NSObject {
         case let .navigate(id, action):
             guard let entry = entries[id] else { return }
             let view = entry.view
+            if action != .stop { forgetRefusals(entry) }
             switch action {
             case .back: if backAllowed(entry) { view.goBack() }
             case .forward: view.goForward()
@@ -696,6 +705,7 @@ final class GuestWebViews: NSObject {
         credentialAnswers.removeAll()
         for (_, waiting) in certificateAnswers { waiting.resume(returning: false) }
         certificateAnswers.removeAll()
+        trustQuestions.removeAll()
         for (_, waiting) in pressAnswers { waiting.resume(returning: false) }
         pressAnswers.removeAll()
         for (_, opened) in windows { Self.discard(opened.view) }
@@ -816,6 +826,7 @@ final class GuestWebViews: NSObject {
             load.end(failed: true)
         }
         guard let entry = entries.removeValue(forKey: id) else { return }
+        forgetRefusals(entry)
         detach(entry)
         entry.container.removeFromSuperview()
         for (_, uploads) in entry.uploads { uploads.remove() }
@@ -968,7 +979,14 @@ final class GuestWebViews: NSObject {
     private func failed(_ view: WKWebView, _ error: Error, started: Bool) {
         let error = error as NSError
         // A load another one replaced, or one the application took over, did not fail.
-        if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
+        if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled {
+            // One of a server whose certificate it refused ends as Chromium's does: the page finishes.
+            guard let entry = entry(of: view), let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+                  let host = url.host(), entry.refusedServer == "\(host.lowercased()):\(url.port ?? 443)" else { return }
+            entry.refusedServer = nil
+            forgetRefusals(entry)
+            return sendFinished(entry, url: url.absoluteString)
+        }
         if error.domain == "WebKitErrorDomain", error.code == 102 { return }
         guard let entry = entry(of: view) else { return }
         let url = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? view.url?.absoluteString ?? ""
@@ -985,6 +1003,7 @@ final class GuestWebViews: NSObject {
     private func fail(_ entry: Entry, url: String, code: Int, description: String, started: Bool) {
         if !started { send?(.page(id: entry.id, finished: false, url: url)) }
         send?(.error(id: entry.id, url: url, code: code, description: description))
+        forgetRefusals(entry)
         sendFinished(entry, url: url)
     }
 }
@@ -1104,7 +1123,8 @@ extension GuestWebViews: WKNavigationDelegate {
     /// Android's onPageFinished comes after the page's title: the document's
     /// title goes first.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard entry(of: webView) != nil else { return }
+        guard let entry = entry(of: webView) else { return }
+        forgetRefusals(entry)
         let url = webView.url?.absoluteString ?? ""
         webView.evaluateJavaScript("document.title") { [weak self] result, _ in
             guard let self, let entry = self.entry(of: webView) else { return }
@@ -1197,20 +1217,17 @@ extension GuestWebViews: WKNavigationDelegate {
             let der = SecCertificateCopyData(leaf) as Data
             let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
             let key = "\(space.host):\(space.port)|\(digest)"
-            if allowedCertificates[entry.uid]?.contains(key) == true {
-                return (.useCredential, URLCredential(trust: trust))
-            }
-            let number = request()
             let port = space.port == 443 || space.port == 0 ? "" : ":\(space.port)"
-            send(.ssl(id: entry.id, request: number, url: "https://\(space.host)\(port)/",
-                      error: WebViewPage.sslError(failure.map { CFErrorGetCode($0) } ?? 0), certificate: der))
-            Task { [weak self] in
-                try? await Task.sleep(for: Self.questionTimeout)
-                self?.certificateAnswers.removeValue(forKey: number)?.resume(returning: false)
+            // A challenge names the server alone: where the main frame is going there, that is what the load is for.
+            let going = entry.pending.flatMap { URL(string: $0) }
+            let server = "https://\(space.host)\(port)/"
+            let url = going?.host()?.lowercased() == space.host.lowercased() && going?.scheme == "https"
+                && going?.port ?? 443 == (space.port == 0 ? 443 : space.port) ? entry.pending ?? server : server
+            guard await trusts(entry, key: key, url: url,
+                               error: failure.map { CFErrorGetCode($0) } ?? 0, certificate: der) else {
+                entry.refusedServer = "\(space.host.lowercased()):\(space.port == 0 ? 443 : space.port)"
+                return (.cancelAuthenticationChallenge, nil)
             }
-            let proceed = await withCheckedContinuation { certificateAnswers[number] = $0 }
-            guard proceed else { return (.cancelAuthenticationChallenge, nil) }
-            allowedCertificates[entry.uid, default: []].insert(key)
             return (.useCredential, URLCredential(trust: trust))
         case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM,
              NSURLAuthenticationMethodNegotiate:
@@ -2032,12 +2049,23 @@ extension GuestWebViews {
         let digest = SHA256.hash(data: certificate).map { String(format: "%02x", $0) }.joined()
         let key = "\(host):\(components.port ?? 443)|\(digest)"
         if allowedCertificates[request.uid]?.contains(key) == true { return true }
-        if let asking = trustQuestions[key] { return await asking.value }
-        guard let entry = route(request), let send else { return false }
-        let number = self.request()
+        guard let entry = route(request) else { return false }
+        return await trusts(entry, key: key, url: request.url, error: error, certificate: certificate)
+    }
+
+    /// The application's word on a certificate the device does not trust (`onReceivedSslError`), `key` for its
+    /// server and itself. A load opens several connections to a server, one ahead of the request and more after
+    /// a refusal, and Android asks once: they share the question, and its refusal until the load has ended.
+    private func trusts(_ entry: Entry, key: String, url: String, error: Int, certificate: Data) async -> Bool {
+        let uid = entry.uid
+        if allowedCertificates[uid]?.contains(key) == true { return true }
+        let question = "\(entry.id)|\(key)"
+        if let asked = trustQuestions[question] { return await asked.value }
+        guard let send else { return false }
+        let id = entry.id
+        let number = request()
         let asking = Task { @MainActor [weak self] () -> Bool in
-            send(.ssl(id: entry.id, request: number, url: request.url, error: WebViewPage.sslError(error),
-                      certificate: certificate))
+            send(.ssl(id: id, request: number, url: url, error: WebViewPage.sslError(error), certificate: certificate))
             Task { [weak self] in
                 try? await Task.sleep(for: Self.questionTimeout)
                 self?.certificateAnswers.removeValue(forKey: number)?.resume(returning: false)
@@ -2045,11 +2073,19 @@ extension GuestWebViews {
             guard let self else { return false }
             return await withCheckedContinuation { self.certificateAnswers[number] = $0 }
         }
-        trustQuestions[key] = asking
+        trustQuestions[question] = asking
         let proceed = await asking.value
-        trustQuestions[key] = nil
-        if proceed { allowedCertificates[request.uid, default: []].insert(key) }
+        if proceed {
+            allowedCertificates[uid, default: []].insert(key)
+            trustQuestions[question] = nil
+        }
         return proceed
+    }
+
+    /// The view's next load asks again about the certificates it refused.
+    private func forgetRefusals(_ entry: Entry) {
+        let prefix = "\(entry.id)|"
+        trustQuestions = trustQuestions.filter { !$0.key.hasPrefix(prefix) }
     }
 }
 

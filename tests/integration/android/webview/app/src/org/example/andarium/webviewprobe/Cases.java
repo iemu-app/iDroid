@@ -4,6 +4,7 @@ package org.example.andarium.webviewprobe;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.MotionEvent;
@@ -12,6 +13,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.ServiceWorkerWebSettings;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
@@ -167,6 +169,7 @@ final class Cases {
             new Spec("post.url", Cases::postUrl).network(),
             new Spec("http.auth", Cases::httpAuth).network(),
             new Spec("ssl.error", Cases::sslError).network(),
+            new Spec("ssl.refused", Cases::sslRefused).network(),
             // ---- Questions about the device's web view ----
             new Spec("question.secure-context", Cases::secureContext).question(null),
             new Spec("question.service-workers", Cases::serviceWorkers).question(null),
@@ -631,8 +634,39 @@ final class Cases {
 
     static void sslError(Run r) {
         WebView w = r.web();
-        w.loadUrl("https://self-signed.badssl.com/");
-        r.until(() -> r.hasPrefix("ssl "), 20000, "onReceivedSslError", () -> r.pass(r.first("ssl ")));
+        String url = "https://self-signed.badssl.com/";
+        w.loadUrl(url);
+        r.until(() -> r.hasPrefix("ssl "), 20000, "onReceivedSslError", () -> r.finished(url,
+                () -> r.pass(r.first("ssl ") + ", and the refused page finished")));
+    }
+
+    /** The same in an application that leaves its requests to the network, whose pages load without the proxy. */
+    static void sslRefused(Run r) {
+        WebView w = r.web();
+        List<String> heard = new ArrayList<>();
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                heard.add("ssl");
+                super.onReceivedSslError(view, handler, error);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                heard.add("finished " + url);
+            }
+        });
+        String url = "https://self-signed.badssl.com/";
+        r.after(500, () -> w.loadUrl(url));
+        // Asked once however many connections the load opened, and asked again when it loads again.
+        r.until(() -> heard.contains("finished " + url), 20000, "onPageFinished", () -> r.after(1000, () -> {
+            int first = Collections.frequency(heard, "ssl");
+            heard.clear();
+            w.loadUrl(url);
+            r.until(() -> heard.contains("finished " + url), 20000, "onPageFinished again", () -> r.check(
+                    first == 1 && Collections.frequency(heard, "ssl") == 1, "asked " + first + ", then heard "
+                            + heard));
+        }));
     }
 
     // ---- Questions ----
