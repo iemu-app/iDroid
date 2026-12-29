@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 16:53:19 +0800
+Subject: [PATCH] pm: let Google's Play Store take the place of microG's
+ Companion
+
+microG's Companion stands in for the Play Store under its package name. A
+person who installs Google's own store beside it was told that the package
+conflicts with an existing one, with nothing that says which to remove.
+
+When the package to install is the Play Store that Google signed and the
+installed one is a Companion that microG signed and that is an ordinary
+application, the Companion and its data are removed first. That happens as
+the install begins: the person has confirmed it, and the APKs' signer has
+been verified. A store with any other signer fails as before, and so does
+the Companion over Google's store.
+---
+ .../android/internal/content/MicrogUtils.java |  9 +++--
+ .../server/pm/InstallPackageHelper.java       | 35 +++++++++++++++++++
+ 2 files changed, 42 insertions(+), 2 deletions(-)
+
+diff --git a/core/java/com/android/internal/content/MicrogUtils.java b/core/java/com/android/internal/content/MicrogUtils.java
+index d98ff067f47cc5d3f5e02df21de0c6fe4910448a..d64c3829cee637c3f59723af3272d9a0c0c9ee67 100644
+--- a/core/java/com/android/internal/content/MicrogUtils.java
++++ b/core/java/com/android/internal/content/MicrogUtils.java
+@@ -58,8 +58,13 @@ public final class MicrogUtils {
+      * that one.
+      */
+     public static boolean isGooglePlayStore(@NonNull AndroidPackage pkg) {
+-        SigningDetails signingDetails = pkg.getSigningDetails();
+-        return COMPANION_PACKAGE_NAME.equals(pkg.getPackageName())
++        return isGooglePlayStore(pkg.getPackageName(), pkg.getSigningDetails());
++    }
++
++    /** {@link #isGooglePlayStore(AndroidPackage)} by the name and the verified signer. */
++    public static boolean isGooglePlayStore(@Nullable String packageName,
++            @Nullable SigningDetails signingDetails) {
++        return COMPANION_PACKAGE_NAME.equals(packageName)
+                 && signingDetails != null
+                 && signingDetails.hasCertificate(FAKE_SIGNATURE);
+     }
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index 36a98628fe5f85807ba8edba785db788e19bcc3c..9b3150fae7cf418fb944eea18d0219f4292a857c 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -131,6 +131,7 @@ import android.content.pm.SharedLibraryInfo;
+ import android.content.pm.Signature;
+ import android.content.pm.SigningDetails;
+ import android.content.pm.VerifierInfo;
++import android.content.pm.parsing.PackageLite;
+ import android.content.pm.parsing.result.ParseResult;
+ import android.content.pm.parsing.result.ParseTypeImpl;
+ import android.net.Uri;
+@@ -165,6 +166,7 @@ import android.util.SparseIntArray;
+ 
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.content.F2fsUtils;
++import com.android.internal.content.MicrogUtils;
+ import com.android.internal.pm.parsing.PackageParser2;
+ import com.android.internal.pm.parsing.PackageParserException;
+ import com.android.internal.pm.parsing.pkg.AndroidPackageLegacyUtils;
+@@ -1060,6 +1062,38 @@ final class InstallPackageHelper {
+         return false;
+     }
+ 
++    /**
++     * Removes microG's Companion, with its data, for a Google Play Store about to be installed.
++     *
++     * Both have the same package name and different signers, so Android would refuse the install.
++     * The person has confirmed it by now, and the APKs' signer has been verified. Only a Companion
++     * that is an ordinary application makes way, and only for the store that Google signed.
++     */
++    private void removeCompanionForGooglePlayStore(List<InstallRequest> requests) {
++        for (InstallRequest request : requests) {
++            final PackageLite lite = request.getPackageLite();
++            if (lite == null || !MicrogUtils.isGooglePlayStore(lite.getPackageName(),
++                    request.getSigningDetails())) {
++                continue;
++            }
++            synchronized (mPm.mLock) {
++                final PackageSetting ps = mPm.mSettings.getPackageLPr(lite.getPackageName());
++                if (ps == null || ps.isSystem() || ps.getPkg() == null
++                        || !MicrogUtils.isMicrogSigned(ps.getPkg())) {
++                    continue;
++                }
++            }
++            Slog.i(TAG, "Removing the microG Companion for the Google Play Store");
++            if (mDeletePackageHelper.deletePackageX(lite.getPackageName(),
++                    PackageManager.VERSION_CODE_HIGHEST, UserHandle.USER_SYSTEM,
++                    PackageManager.DELETE_ALL_USERS, true /*removedBySystem*/,
++                    Process.SYSTEM_UID) != PackageManager.DELETE_SUCCEEDED) {
++                // The install fails with the signer's mismatch, as it would have.
++                Slog.w(TAG, "Could not remove the microG Companion");
++            }
++        }
++    }
++
+     /**
+      * Installs one or more packages atomically. This operation is broken up into four phases:
+      * <ul>
+@@ -1088,6 +1122,7 @@ final class InstallPackageHelper {
+         final long acquireTime = acquireWakeLock(requests.size());
+         try {
+             CriticalEventLog.getInstance().logInstallPackagesStarted();
++            removeCompanionForGooglePlayStore(requests);
+             if (prepareInstallPackages(requests)
+                     && scanInstallPackages(requests, createdAppId, versionInfos)) {
+                 List<ReconciledPackage> reconciledPackages =

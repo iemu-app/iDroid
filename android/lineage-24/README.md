@@ -106,9 +106,11 @@ joined are the host's name for its virtual CPU.
   permissions that the product's system_ext allowlist names for
   `com.android.vending` (`p0007`), and only while Google's certificate, or one
   that proves its rotation from it, signs the package. Every application sees
-  that store, as one of the image would be seen. The package name must be
-  free: microG's Companion, which stands in for the store under that name,
-  belongs in a [seed](../../docs/android-seeds.md) and not in the image.
+  that store, as one of the image would be seen. microG's Companion, which
+  stands in for the store under the same name, belongs in a
+  [seed](../../docs/android-seeds.md) and not in the image: installing
+  Google's store then removes it, with its data, once the APKs' signer has
+  been verified. A store with any other signer conflicts with it as before.
 - **Settings.** Stock Settings minus pages for absent hardware (`p0009`):
   Bluetooth developer/pairing/hearing/media-output, telephony, biometric, USB,
   hotspot, wireless display, System update, and Display's Screen timeout.
