@@ -105,7 +105,8 @@ joined are the host's name for its virtual CPU.
   Store. When the user installs it under `/data`, it gets the privileged
   permissions that the product's system_ext allowlist names for
   `com.android.vending` (`p0007`), and only while Google's certificate, or one
-  that proves its rotation from it, signs the package. The package name must be
+  that proves its rotation from it, signs the package. Every application sees
+  that store, as one of the image would be seen. The package name must be
   free: microG's Companion, which stands in for the store under that name,
   belongs in a [seed](../../docs/android-seeds.md) and not in the image.
 - **Settings.** Stock Settings minus pages for absent hardware (`p0009`):

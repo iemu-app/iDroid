@@ -14,10 +14,16 @@ Store by its package name, Google's own signer or one that proves its
 rotation from it signed it, and the image's allowlist in system_ext names
 the permission for it. Any other signer, microG's Companion included, gets
 none, and neither does any other package.
+
+Every application sees that store, as it sees microG's Companion: a phone
+sold with the store names it in config_forceQueryablePackages, which Android
+heeds only for the image's own packages, and an application that does not
+name the store in its queries would take it for missing.
 ---
  .../com/android/internal/content/MicrogUtils.java | 12 ++++++++++++
+ .../com/android/server/pm/AppsFilterImpl.java     |  2 ++
  .../access/permission/AppIdPermissionPolicy.kt    | 15 +++++++++++++++
- 2 files changed, 27 insertions(+)
+ 3 files changed, 29 insertions(+)
 
 diff --git a/core/java/com/android/internal/content/MicrogUtils.java b/core/java/com/android/internal/content/MicrogUtils.java
 index f76facbfa8f3728d404816f20fbf95993b6c4a8f..d98ff067f47cc5d3f5e02df21de0c6fe4910448a 100644
@@ -42,6 +48,26 @@ index f76facbfa8f3728d404816f20fbf95993b6c4a8f..d98ff067f47cc5d3f5e02df21de0c6fe
      /**
       * Returns the signature requested via the package's fake-signature metadata, or null if the
       * package isn't microG signed or the requested signature isn't {@link #FAKE_SIGNATURE}.
+diff --git a/services/core/java/com/android/server/pm/AppsFilterImpl.java b/services/core/java/com/android/server/pm/AppsFilterImpl.java
+index dfa1e620a766af24c1811de7825226d200393111..27223e03f3518f36e2da552bd66fe36abfa102be 100644
+--- a/services/core/java/com/android/server/pm/AppsFilterImpl.java
++++ b/services/core/java/com/android/server/pm/AppsFilterImpl.java
+@@ -22,6 +22,7 @@ import static android.os.UserHandle.USER_NULL;
+ import static android.provider.DeviceConfig.NAMESPACE_PACKAGE_MANAGER_SERVICE;
+ 
+ import static com.android.internal.annotations.VisibleForTesting.Visibility.PRIVATE;
++import static com.android.internal.content.MicrogUtils.isGooglePlayStore;
+ import static com.android.internal.content.MicrogUtils.isMicrogSigned;
+ import static com.android.internal.util.FrameworkStatsLog.PACKAGE_MANAGER_APPS_FILTER_CACHE_BUILD_REPORTED;
+ import static com.android.internal.util.FrameworkStatsLog.PACKAGE_MANAGER_APPS_FILTER_CACHE_BUILD_REPORTED__EVENT_TYPE__BOOT;
+@@ -610,6 +611,7 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
+                             /* shared user that is already force queryable */
+                             || newPkgSetting.isForceQueryableOverride() /* adb override */
+                             || (newPkg.isForceQueryable() && isMicrogSigned(newPkg))
++                            || isGooglePlayStore(newPkg)
+                             || (newPkgSetting.isSystem() && (mSystemAppsQueryable
+                             || newPkg.isForceQueryable()
+                             || ArrayUtils.contains(mForceQueryableByDevicePackageNames,
 diff --git a/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt b/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
 index 8ba08f95f56494dffcd7ba7889a8e58d28084a88..7b5dd9e462b2f250a3ab29e2aed7307a041ce3f9 100644
 --- a/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
