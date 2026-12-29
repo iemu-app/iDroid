@@ -52,6 +52,14 @@ public enum WebViewPage {
     })();
     """
 
+    /// Whether two URLs of one document differ in nothing but the fragment.
+    /// Chromium's WebView ends such a navigation with onPageFinished, without
+    /// an onPageStarted; a `pushState` to another URL has neither.
+    public static func onlyFragmentDiffers(_ old: String, _ new: String) -> Bool {
+        func document(_ url: String) -> Substring { url.prefix { $0 != "#" } }
+        return old != new && document(old) == document(new)
+    }
+
     /// A console message the console script posted: level, text, source, line.
     public static func consoleMessage(_ body: Any) -> (level: String, message: String, source: String, line: Int)? {
         guard let fields = body as? [String: Any], let level = fields["level"] as? String,

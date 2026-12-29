@@ -703,6 +703,7 @@ final class GuestWebViews: NSObject {
             view.observe(\.canGoBack) { _, _ in changed() },
             view.observe(\.canGoForward) { _, _ in changed() },
             view.observe(\.isLoading) { _, _ in changed() },
+            view.observe(\.isLoading) { _, _ in moved() },
             view.scrollView.observe(\.contentOffset) { _, _ in scrolled() },
             view.scrollView.observe(\.contentSize) { _, _ in scrolled() },
             view.scrollView.observe(\.bounds) { _, _ in scrolled() },
@@ -1015,13 +1016,33 @@ extension GuestWebViews: WKNavigationDelegate {
         let url = webView.url?.absoluteString ?? ""
         webView.evaluateJavaScript("document.title") { [weak self] result, _ in
             guard let self, let entry = self.entry(of: webView) else { return }
-            self.sendState(entry, title: result as? String)
-            self.send?(.page(id: entry.id, finished: true, url: url))
-            self.applyPinch(entry)
-            if entry.initialZoom > 0 { self.zoom(entry, to: entry.initialZoom) }
-            guard self.apiOffered else { return }
-            self.queueZoom(entry.id)
-            self.reportIcons(entry)
+            self.sendFinished(entry, title: result as? String, url: url) { [weak self] entry in
+                guard let self else { return }
+                self.applyPinch(entry)
+                if entry.initialZoom > 0 { self.zoom(entry, to: entry.initialZoom) }
+                guard self.apiOffered else { return }
+                self.queueZoom(entry.id)
+                self.reportIcons(entry)
+            }
+        }
+    }
+
+    /// The application's onPageFinished, after the page's state and the cookies it has by then: sign-in
+    /// flows read their cookie in it, and CookieManager answers from the copy the guest has.
+    private func sendFinished(_ entry: Entry, title: String? = nil, url: String,
+                              then: @escaping (Entry) -> Void = { _ in }) {
+        let id = entry.id
+        let uid = entry.uid
+        let tell: () -> Void = { [weak self] in
+            guard let self, let entry = self.entries[id] else { return }
+            self.sendState(entry, title: title)
+            self.send?(.page(id: id, finished: true, url: url))
+            then(entry)
+        }
+        guard cookieWatchers[uid] != nil else { return tell() }
+        store(uid).httpCookieStore.getAllCookies { [weak self] cookies in
+            self?.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie)))
+            tell()
         }
     }
 
@@ -1552,16 +1573,19 @@ extension GuestWebViews {
     }
 
     /// The main frame's URL changed within its document (pushState, a fragment): as for a load, the
-    /// application hears it. A load's own change waits for its commit.
+    /// application hears it, and for a fragment alone Android's onPageFinished too, as in Chromium's
+    /// WebView: sign-in pages say with one that they are done (Google's with `#close`). A load's own
+    /// change waits for its commit, and one the page makes while it loads for the end of the load.
     private func urlChanged(_ id: Int) {
-        guard apiOffered else { return }
         // A new navigation begins in the same turn of the main loop; the change is then its own.
         DispatchQueue.main.async { [weak self] in
             guard let self, let entry = self.entries[id], !entry.provisional, !entry.view.isLoading,
-                  entry.committedURL != nil, let url = entry.view.url?.absoluteString, url != entry.committedURL
+                  let old = entry.committedURL, let url = entry.view.url?.absoluteString, url != old
             else { return }
             entry.committedURL = url
-            self.send?(.api(.visited(id: id, url: url, reload: false)))
+            if self.apiOffered { self.send?(.api(.visited(id: id, url: url, reload: false))) }
+            guard WebViewPage.onlyFragmentDiffers(old, url) else { return }
+            self.sendFinished(entry, url: url)
         }
     }
 

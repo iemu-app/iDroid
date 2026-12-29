@@ -59,6 +59,16 @@ final class WebViewPageTests: XCTestCase {
         XCTAssertNil(WebViewPage.consoleMessage("text"))
     }
 
+    func testAFragmentAloneIsToldFromAnotherURL() {
+        let page = "https://a.test/consent?x=1"
+        XCTAssertTrue(WebViewPage.onlyFragmentDiffers(page, page + "#close"))
+        XCTAssertTrue(WebViewPage.onlyFragmentDiffers(page + "#a", page + "#b#c"))
+        XCTAssertTrue(WebViewPage.onlyFragmentDiffers(page + "#a", page))
+        XCTAssertFalse(WebViewPage.onlyFragmentDiffers(page, page))
+        XCTAssertFalse(WebViewPage.onlyFragmentDiffers(page, "https://a.test/consent?x=2#close"))
+        XCTAssertFalse(WebViewPage.onlyFragmentDiffers(page, "https://a.test/pushed"))
+    }
+
     func testPortMessagesNameTheirEnd() {
         XCTAssertEqual(WebViewPage.portMessage(["port": "a1", "message": "hi"])?.port, "a1")
         XCTAssertNil(WebViewPage.portMessage(["message": "hi"]))

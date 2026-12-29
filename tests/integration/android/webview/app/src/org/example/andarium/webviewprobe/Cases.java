@@ -16,6 +16,7 @@ import android.webkit.WebMessagePort;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.webkit.WebViewDatabase;
 
 import androidx.webkit.CookieManagerCompat;
@@ -172,6 +173,8 @@ final class Cases {
             new Spec("storage.origin", Cases::webStorageOrigin),
             new Spec("database.httpauth", Cases::httpAuthDatabase),
             new Spec("visited.history", Cases::visitedHistory),
+            new Spec("finished.fragment", Cases::finishedFragment),
+            new Spec("finished.cookie", Cases::finishedCookie),
             new Spec("commit.visible", Cases::commitVisible),
             new Spec("icons", Cases::icons),
             new Spec("dialog.alert", Cases::dialogAlert),
@@ -726,6 +729,49 @@ final class Cases {
                                                     "doUpdateVisitedHistory of a reload", () -> r.pass("load, "
                                                             + "pushState, fragment, reload"));
                                         }))))));
+    }
+
+    /**
+     * A navigation to a fragment ends with onPageFinished and has no onPageStarted, which is how a sign-in page
+     * says it is done; pushState to another URL has neither. The page's title and URL are the new ones by then.
+     */
+    static void finishedFragment(Run r) {
+        WebView w = r.web();
+        w.loadUrl(INDEX);
+        String pushed = Run.ORIGIN + "/pushed.html";
+        r.finished(INDEX, () -> r.eval(w, "location.href = location.href + '#close'; 1", ignored -> r.until(
+                () -> r.has("finished " + INDEX + "#close"), 3000, "onPageFinished of a fragment", () -> {
+                    boolean shown = (INDEX + "#close").equals(w.getUrl());
+                    r.eval(w, "history.pushState({}, '', 'pushed.html'); 1", more -> r.until(
+                            () -> r.has("visited " + pushed), 3000, "doUpdateVisitedHistory of pushState",
+                            () -> r.after(500, () -> r.check(shown && !r.has("started " + INDEX + "#close")
+                                    && !r.has("finished " + pushed), "getUrl was the fragment's: " + shown
+                                    + ", onPageStarted: " + r.has("started " + INDEX + "#close")
+                                    + ", onPageFinished of pushState: " + r.has("finished " + pushed)))));
+                })));
+    }
+
+    /** A cookie the page set just before it said it is done is there to read in that onPageFinished. */
+    static void finishedCookie(Run r) {
+        WebView w = r.web();
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.getCookie(Run.DATA_ORIGIN + "/");
+        String[] read = {null};
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (String.valueOf(view.getUrl()).endsWith("#close")) {
+                    read[0] = String.valueOf(cookies.getCookie(Run.DATA_ORIGIN + "/"));
+                }
+            }
+        });
+        String value = "v" + System.nanoTime();
+        w.loadDataWithBaseURL(Run.DATA_ORIGIN + "/", "<html><body>consent<script>setTimeout(function () {"
+                + "document.cookie = 'token=" + value + "; path=/'; location.hash = 'close'; }, 700);"
+                + "</script></body></html>", "text/html", "utf-8", Run.DATA_ORIGIN + "/");
+        r.until(() -> read[0] != null, 5000, "onPageFinished of the fragment",
+                () -> r.check(read[0].contains("token=" + value), "getCookie in onPageFinished: " + read[0]));
     }
 
     static void commitVisible(Run r) {
