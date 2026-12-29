@@ -18,22 +18,21 @@
  * 60 adds the x86-64 guest flavour; 61 adds the image boot request's
  * fields to the boot request; 62 adds set_memory_planning_limit at the
  * end of the table; 63 adds port forwarding; 64 adds the image data layout
- * to the boot request; 65 adds the image data layout mismatch result. 66
- * keeps an Android guest's /data and /metadata in folders in place of the
- * data disk and its boot mode, adds host_sockets, host_video_layers,
- * android_host_media_path, android_display_cutout, network_mode and
- * android_kernelsu to the boot request, the rescue prompt and factory reset
- * results, KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE, and
+ * to the boot request; 65 adds the image data layout mismatch result. 66 is
+ * this fork's, one above the 65 of the upstream version it holds, and not
+ * upstream's own 66. It keeps an Android guest's /data and /metadata in
+ * folders in place of the data disk and its boot mode; adds host_sockets,
+ * host_video_layers, android_host_media_path, android_display_cutout,
+ * network_mode, android_kernelsu and android_development_seeds to the boot
+ * request, the rescue prompt and factory reset results,
+ * KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED_MAY_GO_LIVE, and
  * set_display_layers_callback, display_alpha_at, set_video_frames_callback,
  * set_video_layers_callback, set_held_video_layers, answer_rescue_prompt,
- * set_microphone_state_callback, set_camera_mode, connect_guest_socket and
- * shared_storage_changed at the end of the table. 67 adds
- * set_audio_session_hold at the end of the table. 68 removes
- * android_display_edges from the boot request, set_android_display_edges
- * from the table and KERNARIUM_RUNTIME_ANDROID_HOST_CLIPBOARD from the
- * Android host options. 69 adds android_development_seeds at the end of the
- * boot request. */
-#define KERNARIUM_RUNTIME_API_VERSION 69U
+ * set_microphone_state_callback, set_camera_mode, connect_guest_socket,
+ * shared_storage_changed and set_audio_session_hold at the end of the table;
+ * and drops android_display_edges, set_android_display_edges and
+ * KERNARIUM_RUNTIME_ANDROID_HOST_CLIPBOARD. */
+#define KERNARIUM_RUNTIME_API_VERSION 66U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -389,7 +388,7 @@ enum {
  * run with -UML_EMULATOR_INVALID_ARGUMENT. Each boot's session record names
  * the stated switch ("kernelsu off|on|safe"). A Linux guest ignores it.
  *
- * android_development_seeds (runtime API 69): a nonzero value has every boot
+ * android_development_seeds (runtime API 66): a nonzero value has every boot
  * and restart of the run place the release's development seeds, the seeds
  * with the condition "development" (docs/android-seeds.md), as a development
  * build of the application does. Zero, and a request whose struct_size does
@@ -1231,7 +1230,7 @@ typedef int (*kernarium_runtime_shared_storage_changed_function)(
     uint32_t count);
 
 /* Holds the process's audio session active while none of the guest's streams
- * needs it (nonzero), or lets it go (zero) (runtime API 67). Outside the media
+ * needs it (nonzero), or lets it go (zero) (runtime API 66). Outside the media
  * background mode the runtime deactivates the session once the guest's last
  * stream gives it back (darwin/device/audio/README.md), and an inactive
  * session drops the application from the system's Now Playing, so that remote
@@ -2124,7 +2123,7 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_set_camera_mode_function set_camera_mode;
     kernarium_runtime_connect_guest_socket_function connect_guest_socket;
     kernarium_runtime_shared_storage_changed_function shared_storage_changed;
-    /* Runtime API 67. */
+    /* Runtime API 66. */
     kernarium_runtime_set_audio_session_hold_function set_audio_session_hold;
 } kernarium_runtime_api;
 

@@ -238,7 +238,7 @@ Both engines complete `WFE`/`WFI` immediately and treat `SEV`/`SEVL` as NOPs
 always advertises `EVTSTRM`).
 
 **Quick system calls.** A system call ends the engine's run, and the kernel
-handles it on the carrier before the next entry. From bridge ABI 37 the
+handles it on the carrier before the next entry. From bridge ABI 31 the
 engines' shared block loop (`darwin/cpu/arm64/engine_execution.hpp`) first
 asks the kernel's answerer, which the kernel names with
 `darwin_uml_static_guest_quick_system_calls()`: the time reads

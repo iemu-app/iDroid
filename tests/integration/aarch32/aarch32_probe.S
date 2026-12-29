@@ -54,7 +54,7 @@
  *            doing the same with load/store-exclusive pairs, until both have
  *            met each other's token (the "tokens" mode there); the page
  *            holds the result.
- *   quick    the system calls the host answers at the SVC (bridge ABI 37),
+ *   quick    the system calls the host answers at the SVC (bridge ABI 31),
  *            switched with abi.quick_syscalls, so run as root: the time
  *            each of clock_gettime64, clock_gettime and gettimeofday gives
  *            with the answers on lies between two reads with them off, the

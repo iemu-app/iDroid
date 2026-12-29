@@ -1263,7 +1263,7 @@ final class LiveRuntime: RuntimeDriver {
                                 request.android_safe_mode = safeBoot ? 1 : 0
                                 // The release's development seeds (DeviceChecker), which a
                                 // development build places and a public one leaves out
-                                // (Andarium.xcconfig, API 69).
+                                // (Andarium.xcconfig, API 66).
                                 #if ANDROID_DEVELOPMENT_SEEDS
                                 request.android_development_seeds = 1
                                 #else

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Guest probe: the system calls the host answers at the SVC (bridge ABI 37,
+// Guest probe: the system calls the host answers at the SVC (bridge ABI 31,
 // the kernel's arch/arm64/um/quick_syscall.c) answer as the ordinary calls
 // do, and the host answers them.
 //

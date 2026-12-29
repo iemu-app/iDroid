@@ -797,7 +797,7 @@ int answer_quick_system_call(darwin_uml_quick_system_call *call)
 	}
 }
 
-/* From bridge ABI 37 the kernel may answer a system call at the SVC: the run
+/* From bridge ABI 31 the kernel may answer a system call at the SVC: the run
  * goes on with the answer's result and stores, and ends for a call the kernel
  * declines, for an answer whose store would fault, and for any call of a
  * stepping run, which the kernel is not asked about. Both engines' entries

@@ -2936,7 +2936,7 @@ constexpr std::size_t bootSizeWithNetworkMode =
 #endif
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-/* What a request states with the development seeds (runtime API 69). Only an
+/* What a request states with the development seeds (runtime API 66). Only an
  * Android guest reads it. */
 constexpr std::size_t bootSizeWithDevelopmentSeeds =
     offsetof(kernarium_runtime_boot, android_development_seeds) +

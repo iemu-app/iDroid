@@ -68,7 +68,7 @@ response; neither application currently registers a callback.
 The runtime API exposes background audio mode (`set_audio_background`),
 paused-media state (`set_audio_media_paused`), the application's hold of the
 audio session while no stream needs it (`set_audio_session_hold`, runtime API
-67), media cushion controls (`set_audio_cushion`, `audio_cushion_command`), and
+66), media cushion controls (`set_audio_cushion`, `audio_cushion_command`), and
 audio activity notifications/queries (`set_audio_activity_callback`,
 `get_audio_activity`). Kernarium sets none of these and keeps its mixing
 session; the device contract is in

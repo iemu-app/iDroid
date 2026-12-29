@@ -217,7 +217,7 @@ DeviceChecker today; [Android seeds](../docs/android-seeds.md)) are placed only
 by a development build: `ANDROID_DEVELOPMENT_SEEDS` is `YES` in Debug and `NO`
 in Release and AltStore, and its `ANDROID_DEVELOPMENT_SEEDS` condition has
 every start set the boot request's `android_development_seeds` (runtime API
-69). A Release build for testing on a device states
+66). A Release build for testing on a device states
 `ANDROID_DEVELOPMENT_SEEDS=YES` on the `xcodebuild` command line
 (`andarium-development-seeds-setting`).
 
@@ -455,7 +455,7 @@ show the end screen and require reopening the app.
   device. While a running guest is kept behind the edge, or is in front with
   its `GuestNowPlaying` session paused, Andarium holds the audio session active
   (`PauseController.audioSessionHold`, `set_audio_session_hold`, runtime API
-  67), since an inactive one takes it out of Now Playing. Both modes close the
+  66), since an inactive one takes it out of Now Playing. Both modes close the
   microphone,
   pause on phone calls (`LiveCallProbe`), and can be disabled for testing with
   `ANDARIUM_BACKGROUND_MODES=off`; with `pause`, `media` or `pictureInPicture`

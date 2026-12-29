@@ -283,7 +283,7 @@ holds the wildcard and resets the connections, and drops the datagrams, of
 peers off the loopback. An accepted connection, and each UDP peer's own datagram socket
 pair (which ends after 90 seconds without traffic), enters the run's host
 socket table and is queued with the forward's guest port
-(`darwin_uml_hsock_inbound`, bridge ABI 39; its event comes as the socket
+(`darwin_uml_hsock_inbound`, bridge ABI 31; its event comes as the socket
 `DARWIN_UML_HSOCK_INBOUND_QUEUE`'s). The proxy takes each as a flow the other
 way round: its transparent socket, bound to the peer's address (the router's
 for a peer on the host's loopback or at the guest's own address), connects or

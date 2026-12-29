@@ -11,7 +11,7 @@
  *
  * getpgid(0) is deliberately one of the cheapest syscalls that still crosses the
  * boundary: the host answers getpid and the other time and identity reads at
- * the SVC without leaving the guest (bridge ABI 37), so they no longer measure
+ * the SVC without leaving the guest (bridge ABI 31), so they no longer measure
  * it. There is no I/O, no allocation and no scheduling in getpgid, so what the
  * loop measures is almost entirely the boundary rather than the work behind
  * it - which is the point, and also why the absolute number is meaningless on
