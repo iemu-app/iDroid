@@ -5,15 +5,15 @@ Subject: [PATCH] zygote: wait for init's /data before the system server's fork
 
 An init that starts the zygote while it still prepares /data sets
 sys.init.data_ready to 0 before the start and to 1 when it is done. The
-zygote reads nothing it does not have by then until it forks the system
-server, so it waits there. With any other init the property is not set
-and nothing changes.
+zygote reads nothing it does not have by then until it takes its own
+mount namespace and forks the system server, so it waits there. With any
+other init the property is not set and nothing changes.
 ---
- .../com/android/internal/os/ZygoteInit.java   | 21 +++++++++++++++++++
- 1 file changed, 21 insertions(+)
+ .../com/android/internal/os/ZygoteInit.java   | 25 +++++++++++++++++++
+ 1 file changed, 25 insertions(+)
 
 diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
-index 6cfadb36a53c0ebf2fbd298693dbd000bcd81704..9730f4499e6ef2798e2af5c47bf068e716879d12 100644
+index 6cfadb36a53c0ebf2fbd298693dbd000bcd81704..f79393deb6aaaa976f17f1df3dbb403541d65b00 100644
 --- a/core/java/com/android/internal/os/ZygoteInit.java
 +++ b/core/java/com/android/internal/os/ZygoteInit.java
 @@ -117,6 +117,11 @@ public class ZygoteInit {
@@ -50,11 +50,15 @@ index 6cfadb36a53c0ebf2fbd298693dbd000bcd81704..9730f4499e6ef2798e2af5c47bf068e7
      /**
       * This is the entry point for a Zygote process.  It creates the Zygote server, loads resources,
       * and handles other tasks related to preparing the process for forking into applications.
-@@ -952,6 +972,7 @@ public class ZygoteInit {
-             zygoteServer = new ZygoteServer(isPrimaryZygote);
+@@ -945,6 +965,11 @@ public class ZygoteInit {
  
-             if (startSystemServer) {
+             bootTimingsTraceLog.traceEnd(); // ZygoteInit
+ 
++            // Before the zygote takes its own mount namespace: init's mounts in /data are done too.
++            if (startSystemServer) {
 +                waitForData();
-                 Runnable r = forkSystemServer(abiList, zygoteSocketName, zygoteServer);
++            }
++
+             Zygote.initNativeState(isPrimaryZygote);
  
-                 // {@code r == null} in the parent (zygote) process, and {@code r != null} in the
+             ZygoteHooks.stopZygoteNoThreadCreation();
