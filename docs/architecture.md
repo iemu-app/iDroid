@@ -152,6 +152,9 @@ The [x86-64 JIT cache class](../darwin/cpu/x86_64/jit/README.md)
 funds its process store and per-carrier scratch. The iOS device reserves
 that charge before deriving the prepared native geometry.
 
+A product configured with `UML_ARM64_JIT=OFF` links neither the arm64 JIT nor
+that owner, and a run that asks for the JIT finds it unavailable.
+
 On physical iOS devices (`UML_IOS_DEBUGGER_JIT`), where `MAP_JIT` is
 unavailable without a debugger launch, `cpu/jit_memory/executable_memory.cpp`
 prepares one wired RX region via an attached debugger (`prepare_debugger_region`), sized

@@ -5,9 +5,11 @@
 #include "cpu/arm64/gadgets/sme_support.hpp"
 #include "cpu/arm64/fp_environment.hpp"
 #include "cpu/arm64/sme_profile.hpp"
+#include "cpu/arm64/jit/jit_sme_support.hpp"
+#if UML_ARM64_JIT
 #include "cpu/arm64/jit/jit_cache_geometry.hpp"
 #include "cpu/arm64/jit/jit_memory_preparation.hpp"
-#include "cpu/arm64/jit/jit_sme_support.hpp"
+#endif
 #if UML_AOT
 #include "cpu/arm64/aot/aot_runtime.hpp"
 #endif
@@ -32,7 +34,11 @@ std::unique_ptr<CpuEngine> make_cpu_engine(
 	case EngineKind::gadgets:
 		return arm64::detail::make_gadget_engine(configuration);
 	case EngineKind::jit:
+#if UML_ARM64_JIT
 		return arm64::detail::make_jit_engine(configuration);
+#else
+		break;
+#endif
 	}
 	return nullptr;
 }
@@ -43,7 +49,11 @@ bool cpu_engine_available(EngineKind kind) noexcept
 	case EngineKind::gadgets:
 		return true;
 	case EngineKind::jit:
+#if UML_ARM64_JIT
 		return arm64::detail::native_jit_engine_available();
+#else
+		break;
+#endif
 	}
 	return false;
 }
@@ -61,13 +71,6 @@ HostCapabilities engine_host_capabilities(
 void materialize_architectural_state(arm64::CpuState &cpu) noexcept
 {
 	arm64::restore_native_fp_environment(cpu);
-}
-
-bool translation_cache_funds_aot(std::size_t total_bytes,
-	unsigned executors, std::size_t per_executor_bytes) noexcept
-{
-	return arm64::jit_cache_funds_aot(
-		total_bytes, executors, per_executor_bytes);
 }
 
 bool aot_in_build() noexcept
@@ -121,6 +124,14 @@ void restore_aot_choice(int choice) noexcept
 #endif
 }
 
+#if UML_ARM64_JIT
+bool translation_cache_funds_aot(std::size_t total_bytes,
+	unsigned executors, std::size_t per_executor_bytes) noexcept
+{
+	return arm64::jit_cache_funds_aot(
+		total_bytes, executors, per_executor_bytes);
+}
+
 bool set_translation_cache_budget(std::size_t total_bytes,
 	unsigned executors, std::size_t per_executor_bytes) noexcept
 {
@@ -166,6 +177,53 @@ std::size_t prepared_jit_region_bytes() noexcept
 {
 	return arm64::prepared_jit_region_bytes();
 }
+
+#else
+
+/* A build without the JIT engine. Only a run on the JIT publishes its cache
+ * budget or takes its session, and cpu_engine_available lets none start. */
+
+bool translation_cache_funds_aot(std::size_t, unsigned, std::size_t) noexcept
+{
+	return false;
+}
+
+bool set_translation_cache_budget(std::size_t, unsigned, std::size_t) noexcept
+{
+	return false;
+}
+
+bool acquire_translation_cache_run_session() noexcept
+{
+	return false;
+}
+
+void release_translation_cache_run_session() noexcept {}
+
+JitMemoryStatus prepare_jit_memory(
+	std::size_t, unsigned, std::size_t) noexcept
+{
+	return JitMemoryStatus::unsupported;
+}
+
+bool jit_memory_prepared_for(std::size_t, unsigned, std::size_t) noexcept
+{
+	return false;
+}
+
+bool jit_debugger_attached() noexcept
+{
+	return false;
+}
+
+void release_jit_debugger() noexcept {}
+
+std::size_t prepared_jit_region_bytes() noexcept
+{
+	return 0;
+}
+
+#endif
 
 std::size_t parse_translation_cache_quantity(const char *text) noexcept
 {

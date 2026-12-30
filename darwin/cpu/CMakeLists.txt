@@ -902,7 +902,10 @@ target_link_libraries(
     uml_cpu_engine_factory
     PUBLIC uml_arm64_gadget_engine uml_arm64_execution_helpers
 )
-target_link_libraries(uml_cpu_engine_factory PUBLIC uml_arm64_jit_engine)
+if(UML_ARM64_JIT)
+    target_link_libraries(uml_cpu_engine_factory PUBLIC uml_arm64_jit_engine)
+endif()
+target_compile_definitions(uml_cpu_engine_factory PRIVATE UML_ARM64_JIT=$<BOOL:${UML_ARM64_JIT}>)
 # The factory carries a launch's word on the ahead-of-time component to the
 # runtime that holds the choice, whichever engine runs.
 if(UML_AOT)
@@ -962,14 +965,17 @@ if(UML_AOT)
     target_sources(uml_cpu_engine_objects INTERFACE $<TARGET_OBJECTS:${_aot_runtime}>)
 endif()
 # The JIT engine's objects, and the executable-memory owner they alone link.
-target_sources(
-    uml_cpu_engine_objects
-    INTERFACE
-        $<TARGET_OBJECTS:uml_arm64_jit_engine>
-        $<TARGET_OBJECTS:uml_cpu_executable_memory>
-        $<TARGET_OBJECTS:uml_arm64_jit>
-        $<TARGET_OBJECTS:uml_arm64_jit_executor>
-)
+# A product without the JIT (UML_ARM64_JIT) has none of them.
+if(UML_ARM64_JIT)
+    target_sources(
+        uml_cpu_engine_objects
+        INTERFACE
+            $<TARGET_OBJECTS:uml_arm64_jit_engine>
+            $<TARGET_OBJECTS:uml_cpu_executable_memory>
+            $<TARGET_OBJECTS:uml_arm64_jit>
+            $<TARGET_OBJECTS:uml_arm64_jit_executor>
+    )
+endif()
 if(TARGET uml_x86_64_gadgets)
     target_link_libraries(uml_cpu_engine_objects INTERFACE UML::ThirdPartyCephes128)
     target_sources(

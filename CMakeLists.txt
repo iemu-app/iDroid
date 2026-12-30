@@ -128,8 +128,13 @@ option(
     ${UML_BUILD_KERNEL_RUNNER}
 )
 
-# JIT. An iOS device reaches JIT memory only through a region a debugger
-# prepares (darwin/cpu/jit_memory).
+# JIT. A product that must not carry a JIT engine leaves the arm64 one out with
+# this option: neither the engine nor the owner of executable memory is linked,
+# and a run that asks for the JIT finds it unavailable (cpu/engine_factory.cpp).
+option(UML_ARM64_JIT "Link the arm64 JIT engine into the products" ON)
+
+# An iOS device reaches JIT memory only through a region a debugger prepares
+# (darwin/cpu/jit_memory).
 if(UML_APPLE_PLATFORM STREQUAL "ios")
     set(UML_IOS_DEBUGGER_JIT ON)
 else()
@@ -247,6 +252,9 @@ endif()
 # The x86-64 product dispatches x86 code to the JIT when it is selected. The
 # arm64 product's x86 test guest builds the engine for its unit tests only and
 # runs x86 code on the gadget engine.
+if(NOT UML_ARM64_JIT AND (UML_BUILD_UNIT_TESTS OR UML_BUILD_X86_64_JIT))
+    message(FATAL_ERROR "UML_ARM64_JIT=OFF is for products: the unit tests and the x86-64 JIT need the JIT's sources")
+endif()
 if(UML_BUILD_X86_64_JIT AND UML_X86_64_USERSPACE_ONLY)
     set(UML_X86_64_JIT_RUNTIME ON)
 else()

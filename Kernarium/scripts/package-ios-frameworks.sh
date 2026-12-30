@@ -29,6 +29,12 @@
 # at configure): the JIT executor then carries its counters and their reporter,
 # which every other package is checked not to hold.
 #
+# --no-jit packages the Android runtime that was built without the JIT engine
+# (the presets named nojit, UML_ARM64_JIT=OFF), for the AltStore PAL build of
+# Andarium. The packaged Android runtime is checked: with the option it holds
+# nothing of the engine, and without it it holds the engine, so that neither
+# application gets the other's runtime unnoticed.
+#
 # --runtimes android packages the Android runtime alone, for Andarium, whose
 # builds need not build the Linux runtime (--automation, which packages it,
 # conflicts with it). --runtimes x86_64 packages the x86-64 Linux runtime
@@ -84,9 +90,10 @@ fail() {
 AUTOMATION=0
 ANDROID_AUTOMATION=0
 JIT_MEASUREMENT=0
+NO_JIT=0
 RUNTIMES=all
 SDKS=
-USAGE="usage: package-ios-frameworks.sh [--sdk device|simulator]... [--automation] [--android-automation] [--jit-measurement] [--runtimes all|android|x86_64]"
+USAGE="usage: package-ios-frameworks.sh [--sdk device|simulator]... [--automation] [--android-automation] [--jit-measurement] [--no-jit] [--runtimes all|android|x86_64]"
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--sdk)
@@ -104,6 +111,7 @@ while [ "$#" -gt 0 ]; do
 	--automation) AUTOMATION=1 ;;
 	--android-automation) ANDROID_AUTOMATION=1 ;;
 	--jit-measurement) JIT_MEASUREMENT=1 ;;
+	--no-jit) NO_JIT=1 ;;
 	--runtimes)
 		[ "$#" -ge 2 ] || fail "$USAGE"
 		RUNTIMES=$2
@@ -125,6 +133,8 @@ x86_64)
 	;;
 *) fail "--runtimes takes all, android or x86_64: $RUNTIMES" ;;
 esac
+[ "$NO_JIT" -eq 0 ] || [ "$RUNTIMES" = android ] ||
+	fail "--no-jit names the Android runtime; use it with --runtimes android"
 
 find_tool() {
 	variable=$1
@@ -168,9 +178,10 @@ RUNTIME_ANDROID_4K="KRuntime_Android_6_18_4K"
 
 RUNTIME_TREE=kernarium-runtime-ios-device
 [ "$AUTOMATION" -eq 0 ] || RUNTIME_TREE=kernarium-runtime-ios-device-automation
-ANDROID_TREE=kernarium-runtime-ios-device-android-4k
-[ "$ANDROID_AUTOMATION" -eq 0 ] ||
-	ANDROID_TREE=kernarium-runtime-ios-device-android-4k-automation
+ANDROID_SUFFIX=
+[ "$NO_JIT" -eq 0 ] || ANDROID_SUFFIX=-nojit
+[ "$ANDROID_AUTOMATION" -eq 0 ] || ANDROID_SUFFIX=$ANDROID_SUFFIX-automation
+ANDROID_TREE=kernarium-runtime-ios-device-android-4k$ANDROID_SUFFIX
 DEVICE_RUNTIME_4K="$ROOT_DIR/.build/$RUNTIME_TREE/Kernarium/Runtime/$RUNTIME_4K.framework"
 DEVICE_RUNTIME_ANDROID="$ROOT_DIR/.build/$ANDROID_TREE/Kernarium/Runtime/$RUNTIME_ANDROID_4K.framework"
 # KERNARIUM_DEVICE_GPU_PREFIX and KERNARIUM_SIMULATOR_GPU_PREFIX name a GPU
@@ -182,9 +193,7 @@ DEVICE_GPU="$DEVICE_GPU_PREFIX/Frameworks"
 SIMULATOR_RUNTIME_TREE=kernarium-runtime-ios-simulator
 [ "$AUTOMATION" -eq 0 ] ||
 	SIMULATOR_RUNTIME_TREE=kernarium-runtime-ios-simulator-automation
-SIMULATOR_ANDROID_TREE=kernarium-runtime-ios-simulator-android-4k
-[ "$ANDROID_AUTOMATION" -eq 0 ] ||
-	SIMULATOR_ANDROID_TREE=kernarium-runtime-ios-simulator-android-4k-automation
+SIMULATOR_ANDROID_TREE=kernarium-runtime-ios-simulator-android-4k$ANDROID_SUFFIX
 SIMULATOR_RUNTIME_4K="$ROOT_DIR/.build/$SIMULATOR_RUNTIME_TREE/Kernarium/Runtime/$RUNTIME_4K.framework"
 # The x86-64 runtime trees: --automation selects the automation build.
 X86_64_TREE=kernarium-runtime-ios-device-x86_64-4k
@@ -676,6 +685,14 @@ for slice_platform in $PACKAGED_SLICES; do
 	else
 		[ "$ANDROID_AUTOMATION" -eq 0 ] ||
 			fail "$RUNTIME_ANDROID_4K is a release runtime; build the $preset-android-automation preset"
+	fi
+	# The engine's marks: its block linker's error and its executable memory's.
+	if LC_ALL=C grep -a -q -e 'JIT block-link table is too large' -e 'Kernarium: JIT memory' "$binary"; then
+		[ "$NO_JIT" -eq 0 ] ||
+			fail "$RUNTIME_ANDROID_4K carries the JIT engine; build the $preset-android-nojit preset"
+	else
+		[ "$NO_JIT" -eq 1 ] ||
+			fail "$RUNTIME_ANDROID_4K has no JIT engine; package it with --no-jit"
 	fi
 done
 

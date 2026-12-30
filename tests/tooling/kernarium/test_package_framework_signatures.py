@@ -281,8 +281,9 @@ class Fixture:
             self.compile(sdk, obj, f"int {archive}(void) {{ return 0; }}\n", "-c")
             run_checked(["xcrun", "libtool", "-static", "-o", output, obj])
 
-    def build_runtime(self, sdk: Sdk, *drivers: str):
-        """The runtime of `sdk`, loading the named Vulkan driver frameworks, each of either SDK."""
+    def build_runtime(self, sdk: Sdk, *drivers: str, jit: bool = True):
+        """The runtime of `sdk`, loading the named Vulkan driver frameworks, each of either SDK, and
+        carrying a message of the JIT engine or none."""
         tree = self.checkout / ".build" / sdk.tree
         runtime_directory = tree / "Kernarium/Runtime"
         aot = tree / "lib" / f"{AOT}.framework"
@@ -294,6 +295,10 @@ class Fixture:
             if sdk is SIMULATOR
             else ""
         )
+        if jit:
+            setting += (
+                'const char *jit_message(void) { return "JIT block-link table is too large"; }\n'
+            )
         loaded = []
         calls = "uml_aot_entry()"
         declarations = ""
@@ -327,7 +332,13 @@ class Fixture:
         self.make_symbols(runtime, runtime_directory / f"{RUNTIME}.framework.dSYM")
         run_checked(["xcrun", "strip", "-x", runtime / RUNTIME])
 
-    def package(self, output: Path, sdks=(DEVICE, SIMULATOR), planted_slice: Path | None = None):
+    def package(
+        self,
+        output: Path,
+        sdks=(DEVICE, SIMULATOR),
+        planted_slice: Path | None = None,
+        no_jit: bool = False,
+    ):
         environment = {
             **os.environ,
             "PATH": f"{self.bin}:{os.environ['PATH']}",
@@ -340,7 +351,14 @@ class Fixture:
             environment[PLANTED_SLICE] = str(planted_slice)
         selected = [part for sdk in sdks for part in ("--sdk", sdk.name)]
         return run(
-            ["/bin/sh", self.checkout / SCRIPT, *selected, "--runtimes", "android"],
+            [
+                "/bin/sh",
+                self.checkout / SCRIPT,
+                *selected,
+                "--runtimes",
+                "android",
+                *(["--no-jit"] if no_jit else []),
+            ],
             env=environment,
             timeout=240,
         )
@@ -459,6 +477,31 @@ class PackageFrameworkSignatureTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("its load commands name @rpath/Lavapipe.framework/Lavapipe", result.stderr)
         self.assertFalse(output.exists())
+
+    def test_a_runtime_without_the_jit_is_packaged_by_its_own_option_alone(self):
+        # --no-jit takes the tree of the preset named nojit, and the default the other one: each refuses
+        # the other's runtime.
+        tree = self.fixture.checkout / ".build" / DEVICE.tree
+        without = tree.with_name(f"{tree.name}-nojit")
+        self.addCleanup(shutil.rmtree, without, True)
+        shutil.copytree(tree, without, symlinks=True)
+        output, result = self.package_again("jit-in-nojit", sdks=(DEVICE,), no_jit=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("carries the JIT engine", result.stderr)
+        self.assertFalse(output.exists())
+
+        self.addCleanup(self.fixture.build_runtime, DEVICE, DEVICE.vulkan_driver)
+        self.fixture.build_runtime(DEVICE, DEVICE.vulkan_driver, jit=False)
+        output, result = self.package_again("nojit-in-default", sdks=(DEVICE,))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("has no JIT engine; package it with --no-jit", result.stderr)
+        self.assertFalse(output.exists())
+
+        shutil.rmtree(without)
+        shutil.copytree(tree, without, symlinks=True)
+        output, result = self.package_again("nojit", sdks=(DEVICE,), no_jit=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((output / f"{RUNTIME}.xcframework").is_dir())
 
     def test_the_packaged_aot_framework_verifies_as_a_bundle_in_each_slice(self):
         for sdk in (DEVICE, SIMULATOR):

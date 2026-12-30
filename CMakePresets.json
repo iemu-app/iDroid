@@ -204,6 +204,15 @@
       }
     },
     {
+      "name": "kernarium-ios-device-android-nojit",
+      "displayName": "Kernarium iOS device Android runtime without the JIT engine (4 KiB)",
+      "inherits": "kernarium-ios-device-android",
+      "binaryDir": "${sourceDir}/.build/kernarium-runtime-ios-device-android-4k-nojit",
+      "cacheVariables": {
+        "UML_ARM64_JIT": false
+      }
+    },
+    {
       "name": "kernarium-ios-device-android-automation",
       "displayName": "Kernarium iOS device Android automation runtime (4 KiB)",
       "inherits": "kernarium-ios-device-android",
@@ -280,6 +289,15 @@
       "binaryDir": "${sourceDir}/.build/kernarium-runtime-ios-simulator-android-4k-automation",
       "cacheVariables": {
         "UML_KERNARIUM_AUTOMATION_HARNESS": true
+      }
+    },
+    {
+      "name": "kernarium-ios-simulator-android-nojit-automation",
+      "displayName": "Kernarium iOS Simulator Android automation runtime without the JIT engine (4 KiB, software GPU)",
+      "inherits": "kernarium-ios-simulator-android-automation",
+      "binaryDir": "${sourceDir}/.build/kernarium-runtime-ios-simulator-android-4k-nojit-automation",
+      "cacheVariables": {
+        "UML_ARM64_JIT": false
       }
     },
     {
@@ -390,6 +408,11 @@
       "targets": ["KernariumRuntime", "architecture-audit"]
     },
     {
+      "name": "kernarium-ios-device-android-nojit",
+      "configurePreset": "kernarium-ios-device-android-nojit",
+      "targets": ["KernariumRuntime", "architecture-audit"]
+    },
+    {
       "name": "kernarium-ios-device-android-automation",
       "configurePreset": "kernarium-ios-device-android-automation",
       "targets": ["KernariumRuntime", "architecture-audit"]
@@ -427,6 +450,11 @@
     {
       "name": "kernarium-ios-simulator-android-automation",
       "configurePreset": "kernarium-ios-simulator-android-automation",
+      "targets": ["KernariumRuntime", "architecture-audit"]
+    },
+    {
+      "name": "kernarium-ios-simulator-android-nojit-automation",
+      "configurePreset": "kernarium-ios-simulator-android-nojit-automation",
       "targets": ["KernariumRuntime", "architecture-audit"]
     },
     {
