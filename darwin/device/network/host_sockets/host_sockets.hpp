@@ -5,6 +5,8 @@
 #include "memory/mmu/word_shared_mutex.hpp"
 #include "platform/descriptor.hpp"
 
+#include <sys/socket.h>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -222,6 +224,10 @@ private:
 	/* Connects a renewed socket to the peer it had; false, with the
 	 * connection owed, when it cannot be. */
 	static bool connect_again(Entry &entry) noexcept;
+	/* Binds a wildcard socket again until Darwin picks a port that is free
+	 * on the loopback addresses too. */
+	static int settle_port(Entry &entry, const sockaddr_storage &storage,
+			       socklen_t length) noexcept;
 	/* Moves a wildcard listener to the host's loopback addresses. */
 	int narrow(Entry &entry, int backlog) noexcept;
 	[[nodiscard]] bool addresses_name_server(

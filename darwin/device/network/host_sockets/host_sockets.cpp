@@ -138,28 +138,34 @@ void copy_options(int from, int to) noexcept
 	return ::poll(&entry, 1, 0) > 0 && (entry.revents & POLLHUP) != 0;
 }
 
-/* Binds `descriptor` to the host's loopback address of `family` at `port`
- * (network byte order; 0 picks one) and listens. */
-[[nodiscard]] int listen_on_loopback(int descriptor, int family,
-				     std::uint16_t port, int backlog) noexcept
+/* Writes the host's loopback address of `family` at `port` (network byte
+ * order) to `storage` and returns its length. */
+socklen_t loopback(int family, std::uint16_t port,
+		   sockaddr_storage &storage) noexcept
 {
-	sockaddr_storage storage{};
-	socklen_t length = 0;
 	if (family == AF_INET6) {
 		auto &address = reinterpret_cast<sockaddr_in6 &>(storage);
 		address.sin6_len = sizeof(address);
 		address.sin6_family = AF_INET6;
 		address.sin6_port = port;
 		address.sin6_addr = in6addr_loopback;
-		length = sizeof(address);
-	} else {
-		auto &address = reinterpret_cast<sockaddr_in &>(storage);
-		address.sin_len = sizeof(address);
-		address.sin_family = AF_INET;
-		address.sin_port = port;
-		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-		length = sizeof(address);
+		return sizeof(address);
 	}
+	auto &address = reinterpret_cast<sockaddr_in &>(storage);
+	address.sin_len = sizeof(address);
+	address.sin_family = AF_INET;
+	address.sin_port = port;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	return sizeof(address);
+}
+
+/* Binds `descriptor` to the host's loopback address of `family` at `port`
+ * (network byte order; 0 picks one) and listens. */
+[[nodiscard]] int listen_on_loopback(int descriptor, int family,
+				     std::uint16_t port, int backlog) noexcept
+{
+	sockaddr_storage storage{};
+	const auto length = loopback(family, port, storage);
 	if (::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage),
 		   length) != 0 ||
 	    ::listen(descriptor, backlog) != 0)
@@ -179,6 +185,39 @@ void copy_options(int from, int to) noexcept
 		reinterpret_cast<const sockaddr_in6 &>(storage).sin6_port :
 		reinterpret_cast<const sockaddr_in &>(storage).sin_port;
 	return 0;
+}
+
+/* Whether an IPv6 socket serves IPv4 as well. */
+[[nodiscard]] bool serves_both(int descriptor, int family) noexcept
+{
+	int v6only = 1;
+	socklen_t size = sizeof(v6only);
+	return family == AF_INET6 &&
+		::getsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &v6only,
+			     &size) == 0 &&
+		v6only == 0;
+}
+
+/* How often a port that Darwin picked is given back for another one. */
+constexpr int port_attempts = 32;
+
+/* Whether another program holds `port` on the loopback address of `family`.
+ * With SO_REUSEADDR a wildcard socket at the port, such as the one that asks,
+ * is no obstacle, and only one bound to the very address is. */
+[[nodiscard]] bool taken_on_loopback(int family, std::uint16_t port) noexcept
+{
+	const uml::platform::UniqueDescriptor probe{
+		::socket(family, SOCK_STREAM, 0)};
+	const int on = 1;
+	if (probe.get() < 0 ||
+	    ::setsockopt(probe.get(), SOL_SOCKET, SO_REUSEADDR, &on,
+			 sizeof(on)) != 0)
+		return false;
+	sockaddr_storage storage{};
+	const auto length = loopback(family, port, storage);
+	return ::bind(probe.get(), reinterpret_cast<const sockaddr *>(&storage),
+		      length) != 0 &&
+		errno == EADDRINUSE;
 }
 
 /* An IPv4 address as an IPv6 socket of the guest's sees it: IPv4-mapped. */
@@ -636,6 +675,37 @@ int HostSockets::bind(int socket, const darwin_uml_hsock_address &address) noexc
 		return failure();
 	entry->bound = local;
 	entry->wildcard = is_wildcard(address);
+	if (entry->type == SOCK_STREAM && entry->wildcard && address.port == 0 &&
+	    !policy_.wildcard_binds_reach_network)
+		return settle_port(*entry, storage, length);
+	return 0;
+}
+
+/* Darwin picks a port that is free at the wildcard address, which another
+ * program may hold on loopback all the same (a server on 127.0.0.1 is none
+ * of an IPv6 socket's conflicts). A listener is narrowed to the loopback
+ * addresses, so such a port is given back for another one, before the guest
+ * has seen it. */
+int HostSockets::settle_port(Entry &entry, const sockaddr_storage &storage,
+			     socklen_t length) noexcept
+{
+	const int descriptor = entry.descriptor.get();
+	for (int attempt = 1; attempt < port_attempts; ++attempt) {
+		std::uint16_t port = 0;
+		if (const int error = bound_port(descriptor, port); error != 0)
+			return error;
+		if (!taken_on_loopback(entry.family, port) &&
+		    (!serves_both(descriptor, entry.family) ||
+		     !taken_on_loopback(AF_INET, port)))
+			return 0;
+		if (const int error = replace_socket(descriptor, entry.family,
+						     SOCK_STREAM, 0);
+		    error != 0)
+			return error;
+		if (::bind(descriptor, reinterpret_cast<const sockaddr *>(&storage),
+			   length) != 0)
+			return failure();
+	}
 	return 0;
 }
 
@@ -726,41 +796,41 @@ int HostSockets::narrow(Entry &entry, int backlog) noexcept
 	std::uint16_t port = 0;
 	if (const int error = bound_port(descriptor, port); error != 0)
 		return error;
-	bool both = false;
-	if (entry.family == AF_INET6) {
-		int v6only = 0;
-		socklen_t size = sizeof(v6only);
-		if (::getsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &v6only,
-				 &size) != 0)
+	const bool both = serves_both(descriptor, entry.family);
+	for (int attempt = 1;; ++attempt) {
+		if (const int error = replace_socket(descriptor, entry.family,
+						     SOCK_STREAM, 0);
+		    error != 0)
+			return error;
+		const int on = 1;
+		if (entry.family == AF_INET6 &&
+		    ::setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &on,
+				 sizeof(on)) != 0)
 			return failure();
-		both = v6only == 0;
-	}
-	if (const int error = replace_socket(descriptor, entry.family,
-					     SOCK_STREAM, 0);
-	    error != 0)
-		return error;
-	const int on = 1;
-	if (entry.family == AF_INET6 &&
-	    ::setsockopt(descriptor, IPPROTO_IPV6, IPV6_V6ONLY, &on,
-			 sizeof(on)) != 0)
-		return failure();
-	if (const int error = listen_on_loopback(descriptor, entry.family, port,
-						 backlog);
-	    error != 0)
-		return error;
-	if (both) {
-		if (const int error = bound_port(descriptor, port); error != 0)
+		if (const int error = listen_on_loopback(
+			    descriptor, entry.family, port, backlog);
+		    error != 0)
+			return error;
+		if (!both)
+			break;
+		std::uint16_t shared = 0;
+		if (const int error = bound_port(descriptor, shared); error != 0)
 			return error;
 		uml::platform::UniqueDescriptor companion{
 			::socket(AF_INET, SOCK_STREAM, 0)};
 		if (companion.get() < 0 || !configure(companion.get()))
 			return failure();
 		copy_options(descriptor, companion.get());
-		if (const int error = listen_on_loopback(companion.get(), AF_INET,
-							 port, backlog);
-		    error != 0)
+		const int error = listen_on_loopback(companion.get(), AF_INET,
+						     shared, backlog);
+		if (error == 0) {
+			entry.loopback4 = std::move(companion);
+			break;
+		}
+		/* A port the guest did not bind is any that both can have. */
+		if (port != 0 || error != -linux_errno::eaddrinuse ||
+		    attempt == port_attempts)
 			return error;
-		entry.loopback4 = std::move(companion);
 	}
 	entry.narrowed.store(true, std::memory_order_release);
 	return 0;

@@ -14,7 +14,11 @@
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -364,6 +368,73 @@ void narrowedListenersRefuseTheNetwork()
 		}
 		sockets.stop();
 	}
+}
+
+/* The port Darwin picks for a wildcard listener is one the listener can have
+ * on the loopback addresses too, however many of them the host's other
+ * programs serve there: Android's netd binds [::] to port 0 and listens at
+ * every boot, and a refused listen restarts the guest's user space. */
+void pickedPortsAreFreeOnLoopback()
+{
+	/* Darwin picks a port near the last one, so the crowd is spread out. */
+	constexpr int first = 49'152;
+	constexpr int step = 16;
+	constexpr int crowd = (65'536 - first) / step;
+	constexpr int rounds = 100;
+	rlimit files{};
+	require(::getrlimit(RLIMIT_NOFILE, &files) == 0, "getrlimit");
+	const rlimit before = files;
+	files.rlim_cur = std::min<rlim_t>(
+		files.rlim_max, std::max<rlim_t>(files.rlim_cur, crowd + 512));
+	require(::setrlimit(RLIMIT_NOFILE, &files) == 0, "room for the crowd");
+	std::vector<int> others;
+	for (int port = first; port < 65'536; port += step) {
+		const int other = ::socket(AF_INET, SOCK_STREAM, 0);
+		require(other >= 0, "another program's socket");
+		others.push_back(other);
+		sockaddr_in address{};
+		address.sin_len = sizeof(address);
+		address.sin_family = AF_INET;
+		address.sin_port = htons(static_cast<std::uint16_t>(port));
+		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		/* One that is refused is a real program's, and serves as well. */
+		if (::bind(other, reinterpret_cast<const sockaddr *>(&address),
+			   sizeof(address)) == 0)
+			require(::listen(other, 1) == 0,
+				"another program listens on 127.0.0.1");
+	}
+	HostSockets sockets;
+	require(sockets.start() == 0, "start");
+	for (const int family : {DARWIN_UML_HSOCK_INET6, DARWIN_UML_HSOCK_INET})
+		for (const bool named : {true, false})
+			for (int round = 0; round < rounds; ++round) {
+				const int listener =
+					sockets.open(family, DARWIN_UML_HSOCK_STREAM);
+				require(listener > 0, "listener open");
+				darwin_uml_hsock_address picked{};
+				if (named) {
+					darwin_uml_hsock_address any{};
+					any.family = static_cast<std::uint16_t>(family);
+					require(sockets.bind(listener, any) == 0,
+						"bind the wildcard to port 0");
+					require(sockets.name(listener, false, picked) == 0 &&
+							picked.port != 0,
+						"the socket has a port");
+				}
+				require(sockets.listen(listener, 1) == 0,
+					"the port is free on loopback");
+				darwin_uml_hsock_address bound{};
+				require(sockets.name(listener, false, bound) == 0 &&
+						bound.port != 0,
+					"the listener has a port");
+				require(!named || bound.port == picked.port,
+					"the port is the one the bind picked");
+				require(sockets.close(listener) == 0, "close");
+			}
+	sockets.stop();
+	for (const int other : others)
+		(void)::close(other);
+	require(::setrlimit(RLIMIT_NOFILE, &before) == 0, "the limit as before");
 }
 
 /* Under the network policy a wildcard listener is the host's own wildcard:
@@ -1041,6 +1112,7 @@ int main()
 	addressesRoundTrip();
 	streamsConnectAcceptAndCarryData();
 	narrowedListenersRefuseTheNetwork();
+	pickedPortsAreFreeOnLoopback();
 	networkPolicyListensOnTheWildcard();
 	datagramsReportTheirWholeLength();
 	carriersShareTheTable();
