@@ -650,6 +650,9 @@ final class GuestWebViews: NSObject {
         let before = removing
         removing = Task {
             await before?.value
+            // Asked for its stores before anything of WebKit was made, as after an erase without a page
+            // open, WebKit crashes: its main run loop is not there yet.
+            _ = WKWebsiteDataStore.nonPersistent()
             // The stores first: one made after this is not among them, and what names one of them was there.
             let kept = await WKWebsiteDataStore.allDataStoreIdentifiers
             let named = await Task.detached(priority: .utility) { () -> Set<UUID>? in
