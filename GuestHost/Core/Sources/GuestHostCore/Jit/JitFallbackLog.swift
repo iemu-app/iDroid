@@ -5,6 +5,9 @@ extension JitAnswer {
     /// English, for the benchmark tooling that reads it; nil for an answer
     /// that is no such fall-back.
     public func fallbackLog(application: String, engine: String) -> String? {
+        #if NO_JIT
+        return self == .ready ? nil : "Started on the \(engine) engine."
+        #else
         switch self {
         case .ready: nil
         case .disabled: "Started without JIT: the launch keeps the \(engine) engine."
@@ -14,12 +17,18 @@ extension JitAnswer {
             "Started without JIT: the CPU or memory changed after StikDebug prepared it. Open \(application) from StikDebug again."
         case .unsupported: "Started without JIT: this copy of \(application) cannot use it."
         }
+        #endif
     }
 
+    #if NO_JIT
+    /// A start that goes on while preparation is still running.
+    public static let preparationTimedOutLog = "Started without waiting."
+    #else
     private static let preparationFailedLog = "Started without JIT: StikDebug could not prepare it."
 
     /// A start that goes on while preparation is still running.
     public static let preparationTimedOutLog = "Started without JIT: StikDebug had not finished preparing it."
+    #endif
 }
 
 extension JitStartFallback.Reason {

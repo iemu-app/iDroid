@@ -187,9 +187,26 @@ the build lacks, and every feedback report names the configuration and the
 install source `AltStore PAL` without the picker, and the person allows the
 cookies of other sites within a page (`setAcceptThirdPartyCookies`) for every
 application at once, by "Allow Cross-Website Tracking" in iOS Settings, where
-Release does so for the application that asks. The runtime frameworks are
-Release's: the JIT engine inside them, GuestHostCore's `Jit/` sources and the
-loader's JIT entry points remain, and nothing in the application turns JIT on.
+Release does so for the application that asks.
+
+Its Android runtime is not Release's: it is built without the JIT engine and
+without the owner of executable memory (`UML_ARM64_JIT=OFF`, the presets named
+`nojit`; packaged with `package-ios-frameworks.sh --no-jit`). The runtime's and
+the loader's JIT entry points stay and answer that there is no JIT, and
+GuestHostCore's `Jit/` sources keep the state that says so, without StikDebug's
+address and script. An xcconfig does not reach the Swift packages, so the
+archive passes them the condition:
+
+```sh
+Kernarium/scripts/package-ios-frameworks.sh --sdk device --runtimes android --no-jit
+xcodebuild -project Andarium/Andarium.xcodeproj -scheme AndariumAltStore \
+  OTHER_SWIFT_FLAGS='$(inherited) -DNO_JIT' archive
+```
+
+An archive of this configuration that carries the engine or the address fails
+([`scripts/check-no-jit-engine.py`](../scripts/check-no-jit-engine.py)). The
+output directory of the frameworks is shared: package the default ones again
+before a Release archive.
 
 On Release and AltStore install/archive actions, two gates run:
 

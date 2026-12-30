@@ -2610,9 +2610,12 @@ class BuildPhaseTests(unittest.TestCase):
         # And that the archive carries neither FEXCore nor the x86-64 engine.
         self.assertIn("check-no-fexcore.py", self.script)
         self.assertIn("check-no-x86-engine.py", self.script)
+        # An archive of the AltStore configuration carries no JIT engine either.
+        self.assertIn('[ "$CONFIGURATION" != AltStore ] || /usr/bin/env python3 -B', self.script)
+        self.assertIn("check-no-jit-engine.py", self.script)
         # Joined to the checks before it: a refusal of any one stops the archive.
         lines = [line for line in self.script.splitlines() if "check-" in line]
-        self.assertEqual(len(lines), 5, lines)
+        self.assertEqual(len(lines), 6, lines)
         for line in lines[:-1]:
             self.assertTrue(line.rstrip().endswith("&&"), line)
 

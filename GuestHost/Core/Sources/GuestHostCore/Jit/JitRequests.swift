@@ -36,6 +36,7 @@ public enum JitRequest: Equatable, Sendable {
 /// URL StikDebug takes to attach to a process that is already running and
 /// serve its script, and the bounds of the wait. Nothing else is sent.
 public enum StikDebugRequest {
+    #if !NO_JIT
     /// The scheme the application declares in `LSApplicationQueriesSchemes`,
     /// which `canOpenURL` needs to say whether StikDebug is installed.
     public static let scheme = "stikdebug"
@@ -44,6 +45,7 @@ public enum StikDebugRequest {
     /// The script StikDebug runs for the request: its bundled one that serves
     /// the application's request for executable memory.
     public static let script = "universal.js"
+    #endif
     /// The wait for a debugger to attach after the call, in seconds.
     public static let waitLimit: TimeInterval = 90
     /// How often the wait reads whether a debugger is attached.
@@ -54,12 +56,17 @@ public enum StikDebugRequest {
     /// a copy under another identifier. StikDebug brings the application back
     /// to the front by itself once it has the identifier.
     public static func url(bundleIdentifier: String, processIdentifier: Int32) -> URL? {
+        #if NO_JIT
+        // A build without the JIT has nothing to ask StikDebug for.
+        return nil
+        #else
         let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard let identifier = bundleIdentifier.addingPercentEncoding(withAllowedCharacters: unreserved),
             !identifier.isEmpty
         else { return nil }
         return URL(
             string: "\(scheme)://enable-jit?bundle-id=\(identifier)&pid=\(processIdentifier)&script-name=\(script)")
+        #endif
     }
 }
 

@@ -84,6 +84,15 @@ uml_add_tooling_test(
     TIMEOUT 120
 )
 
+# An archive of Andarium's AltStore configuration carries no JIT engine.
+uml_add_tooling_test(
+    NAME altstore-archive-carries-no-jit-engine
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/cmake/test_check_no_jit_engine.py
+    LABELS audit;package
+    TIMEOUT 120
+)
+
 # The dependency verifiers and the File API audit run as cmake -P, which sets no
 # policy version; none may use IN_LIST, which CMake before 3.27 rejects there.
 uml_add_tooling_test(

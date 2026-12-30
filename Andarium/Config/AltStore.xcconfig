@@ -7,8 +7,11 @@
 // - The build has no JIT of its own: the NO_JIT compilation condition leaves
 //   out the StikDebug link and every surface that offers JIT, the JIT string
 //   tables and notes (JIT.xcstrings, WhatsNewJIT.xcstrings, WhatsNewJIT.json)
-//   and the stikdebug URL scheme of Info.plist. The runtime frameworks are
-//   Release's, and the engine stays inside them, unreachable.
+//   and the stikdebug URL scheme of Info.plist. The Android runtime is the one
+//   built without the JIT engine (package-ios-frameworks.sh --no-jit). An
+//   xcconfig does not reach the Swift packages: an archive gives them the
+//   condition on its command line (OTHER_SWIFT_FLAGS), and the archive's check
+//   (scripts/check-no-jit-engine.py) refuses one that did not.
 // - The feedback sheet does not ask how Andarium was installed: the ALTSTORE
 //   condition makes every report say "AltStore PAL" and name this
 //   configuration.
