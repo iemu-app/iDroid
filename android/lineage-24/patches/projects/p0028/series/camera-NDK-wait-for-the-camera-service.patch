@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 03:39:46 +0800
+Subject: [PATCH] camera: NDK: wait for the camera service
+
+A product may start the camera service once the boot has completed. An
+application that opened the NDK's camera manager before that got
+ACAMERA_ERROR_CAMERA_DISCONNECTED or no cameras. It now waits for the
+service, as one that uses android.hardware.Camera always has.
+---
+ camera/ndk/impl/ACameraManager.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/camera/ndk/impl/ACameraManager.cpp b/camera/ndk/impl/ACameraManager.cpp
+index 8384f3809e9c31ad197681bd99de53d94193d505..6e0728dc1b85f6bf843a690654e418918d9370c9 100644
+--- a/camera/ndk/impl/ACameraManager.cpp
++++ b/camera/ndk/impl/ACameraManager.cpp
+@@ -174,7 +174,8 @@ sp<hardware::ICameraService> CameraManagerGlobal::getCameraServiceLocked() {
+ 
+     sp<IServiceManager> sm = defaultServiceManager();
+     sp<IBinder> binder;
+-    binder = sm->checkService(String16(kCameraServiceName));
++    // The service may start after the home screen: wait for it, as android.hardware.Camera does.
++    binder = sm->waitForService(String16(kCameraServiceName));
+     if (binder == nullptr) {
+         ALOGE("%s: Could not get CameraService instance.", __FUNCTION__);
+         return nullptr;

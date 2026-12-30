@@ -3367,7 +3367,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         "",
                     ),
                     ("no-start", None, "    class_start late_media\n", ""),
-                    ("at-boot", None, "    disabled\n", ""),
+                    (
+                        "at-boot",
+                        None,
+                        "on property:sys.boot_completed=1\n",
+                        "on property:sys.boot_completed=1\n    class_start late_media\n\non boot\n",
+                    ),
                 ):
                     if late_media_variant != variant:
                         continue
@@ -9485,12 +9490,12 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             (
                 "late-media-no-start-cause",
                 {"late_media_variant": "no-start"},
-                "does not run 'class_start late_media' on property:init.svc.kernarium_late_media_settle",
+                "does not run 'class_start late_media' on property:sys.boot_completed=1",
             ),
             (
                 "late-media-at-boot-cause",
                 {"late_media_variant": "at-boot"},
-                "does not declare kernarium_late_media_settle as disabled",
+                "runs 'class_start late_media' on boot",
             ),
             (
                 "flags-health-check-cause",

@@ -1134,13 +1134,8 @@ NO_ODSIGN_RC = "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"
 # starts when asked for. The software codecs' script is in an APEX, which route p0028 changes.
 LATE_MEDIA_RC = "SYSTEM_EXT/etc/init/init.kernarium_late_media.rc"
 LATE_MEDIA_CLASS = "class late_media"
-LATE_MEDIA_SETTLE = "kernarium_late_media_settle"
-LATE_MEDIA_ACTIONS = {
-    "property:sys.boot_completed=1": f"start {LATE_MEDIA_SETTLE}",
-    f"property:init.svc.{LATE_MEDIA_SETTLE}=stopped && property:sys.boot_completed=1": (
-        "class_start late_media"
-    ),
-}
+LATE_MEDIA_TRIGGER = "property:sys.boot_completed=1"
+LATE_MEDIA_START = "class_start late_media"
 LATE_MEDIA_SERVICES = {
     "SYSTEM/etc/init/cameraserver.rc": "cameraserver",
     "SYSTEM/etc/init/mediaextractor.rc": "mediaextractor",
@@ -6118,17 +6113,13 @@ def check_no_odsign(rc_payload: str) -> None:
 
 
 def check_late_media(rc_payload: str, services: dict[str, str]) -> None:
-    """The media services are in a class that starts once the boot has completed, and settled."""
-    settle = init_services(rc_payload).get(LATE_MEDIA_SETTLE)
-    if settle is None:
-        fail(f"{LATE_MEDIA_RC} does not declare the {LATE_MEDIA_SETTLE} service")
-    for option in ("oneshot", "disabled"):
-        if option not in settle[1]:
-            fail(f"{LATE_MEDIA_RC} does not declare {LATE_MEDIA_SETTLE} as {option}")
+    """The media services are in a class that starts once the boot has completed, and only then."""
     actions = init_actions(rc_payload)
-    for trigger, command in LATE_MEDIA_ACTIONS.items():
-        if command not in actions.get(trigger, []):
-            fail(f"{LATE_MEDIA_RC} does not run '{command}' on {trigger}")
+    if LATE_MEDIA_START not in actions.get(LATE_MEDIA_TRIGGER, []):
+        fail(f"{LATE_MEDIA_RC} does not run '{LATE_MEDIA_START}' on {LATE_MEDIA_TRIGGER}")
+    for trigger, commands in actions.items():
+        if LATE_MEDIA_START in commands and trigger != LATE_MEDIA_TRIGGER:
+            fail(f"{LATE_MEDIA_RC} runs '{LATE_MEDIA_START}' on {trigger}")
     for entry, name in LATE_MEDIA_SERVICES.items():
         service = init_services(services[entry]).get(name)
         if service is None or LATE_MEDIA_CLASS not in service[1]:

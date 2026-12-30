@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 03:39:46 +0800
+Subject: [PATCH] camera: let an application wait for the camera service
+
+A product may start the camera service once the boot has completed. An
+application that asks for its cameras before that got an empty list, which
+it takes for a device without cameras and may keep until it is started
+again. It now waits for the service, as one that uses
+android.hardware.Camera always has.
+
+The system's processes ask while they start, so they still do not wait;
+their callbacks connect as soon as the service is there.
+---
+ .../hardware/camera2/CameraManager.java       | 21 +++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/core/java/android/hardware/camera2/CameraManager.java b/core/java/android/hardware/camera2/CameraManager.java
+index f833793a3945799730520f6f2a00e30a3a2c2fb8..35b6d4f4e3e32bcf5436614c7c42bcfa80b37eaf 100644
+--- a/core/java/android/hardware/camera2/CameraManager.java
++++ b/core/java/android/hardware/camera2/CameraManager.java
+@@ -36,6 +36,8 @@ import android.annotation.SuppressLint;
+ import android.annotation.SystemApi;
+ import android.annotation.SystemService;
+ import android.annotation.TestApi;
++import android.app.ActivityThread;
++import android.app.Application;
+ import android.app.compat.CompatChanges;
+ import android.companion.virtual.VirtualDeviceManager;
+ import android.compat.annotation.ChangeId;
+@@ -44,6 +46,7 @@ import android.compat.annotation.Overridable;
+ import android.content.AttributionSource;
+ import android.content.AttributionSourceState;
+ import android.content.Context;
++import android.content.pm.ApplicationInfo;
+ import android.content.pm.PackageManager;
+ import android.content.res.CameraCompatibilityInfo;
+ import android.content.res.CompatibilityInfo;
+@@ -71,6 +74,7 @@ import android.os.Handler;
+ import android.os.HandlerExecutor;
+ import android.os.HandlerThread;
+ import android.os.IBinder;
++import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.ServiceManager;
+ import android.os.ServiceSpecificException;
+@@ -2346,6 +2350,20 @@ public final class CameraManager {
+             connectCameraServiceLocked(false /*resetListener*/);
+         }
+ 
++        /**
++         * Whether this process waits for a camera service that is not there yet, as
++         * {@link android.hardware.Camera} does. The service may start after the home screen, and
++         * an application takes the empty list it would get until then for a device without
++         * cameras. The system's processes ask while they start and must not stop for it; their
++         * callbacks connect as soon as the service is there.
++         */
++        private static boolean waitsForCameraService() {
++            Application application = ActivityThread.currentApplication();
++            return application != null && Process.isApplicationUid(Process.myUid())
++                    && (application.getApplicationInfo().flags & ApplicationInfo.FLAG_PERSISTENT)
++                            == 0;
++        }
++
+         /**
+          * Connect to the camera service if it's available, and set up listeners.
+          *
+@@ -2379,6 +2397,9 @@ public final class CameraManager {
+             Log.i(TAG, "Connecting to camera service");
+ 
+             IBinder cameraServiceBinder = ServiceManager.getService(CAMERA_SERVICE_BINDER_NAME);
++            if (cameraServiceBinder == null && waitsForCameraService()) {
++                cameraServiceBinder = ServiceManager.waitForService(CAMERA_SERVICE_BINDER_NAME);
++            }
+             if (cameraServiceBinder == null) {
+                 // Camera service is now down, leave mCameraService as null
+                 return;
