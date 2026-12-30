@@ -5,6 +5,16 @@ Run Android apps on iPhone and iPad, on a real Linux kernel inside an ordinary i
 
 iDroid Emu is a fork of [Andarium](https://github.com/imxieyi/Kernarium), the Android app of the Kernarium project by imxieyi and contributors. Kernarium runs a Linux kernel natively on iOS through [User-mode Linux](https://en.wikipedia.org/wiki/User-mode_Linux); the kernel host, the CPU engines, the GPU path and the Android bring-up are its work. The fork adds a deeper integration of Android with iOS: Android's files as ordinary folders, web pages by WKWebView, a native home screen, and notifications, location, camera, sharing and networking from iOS. [idroid.iemu.app](https://idroid.iemu.app/) describes what is different.
 
+## About the name
+
+**iDroid Emu** is not affiliated with other projects of the same or a similar name.
+
+The name is inspired by the [iDroid Project](https://theapplewiki.com/wiki/IDroid), which ran Android on iOS devices years ago and is close to this project in spirit. We have used the **iDroid Emu** name since 11/21/2026, and published our source code on 12/2,/2026, before the [iDroid.run](https://idroid.run/) project, released on 12/9/2026, which runs iOS on Android. The shared name is purely a coincidence.
+
+Another project with a similar name is iDroid PSP, a PSP emulator for Android, is not affiliated with us, either.
+
+None of these projects are ours, but we are glad to see the emulator community thrive, and we wish them all the best.
+
 ## Install
 
 iDroid Emu needs iOS or iPadOS 26 or later and an A14 or M1 chip or newer. Android 17 (LineageOS 24 with microG) is in the app; there is nothing else to download.
@@ -76,16 +86,6 @@ This emulator architecture sits between a full system emulator (like [UTM](https
 Point your coding agent at this repo if you want to build the project or embed its runtime in other apps. The agent guide is [`AGENTS.md`](/AGENTS.md), and the documentation is under [`docs/`](/docs/).
 
 Building the Android system image requires a powerful remote x86_64 Linux building machine ([requirements](https://source.android.com/docs/setup/start/requirements)).
-
-## About the name
-
-iDroid Emu is not affiliated with other projects of the same or a similar name.
-
-The name is inspired by the [iDroid Project](https://theapplewiki.com/wiki/IDroid), which ran Android on iOS devices years ago and is close to this project in spirit. We have used the iDroid name since November 20, 2026, and published our source code on December 2, 2026, before the [iDroid.run](https://idroid.run/) project, which runs iOS on Android, appeared on December 9, 2026. The shared name is purely a coincidence.
-
-Another project with a similar name is iDroid PSP, a PSP emulator for Android.
-
-None of these projects are ours, but we are glad to see the emulator community thrive, and we wish them all the best.
 
 ## License
 
