@@ -9,7 +9,7 @@ iDroid Emu is a fork of [Andarium](https://github.com/imxieyi/Kernarium), the An
 
 **iDroid Emu** is not affiliated with other projects of the same or a similar name.
 
-The name is inspired by the [iDroid Project](https://theapplewiki.com/wiki/IDroid), which ran Android on iOS devices years ago and is close to this project in spirit. We have used the **iDroid Emu** name since 11/21/2026, and published our source code on 12/2,/2026, before the [iDroid.run](https://idroid.run/) project, released on 12/9/2026, which runs iOS on Android. The shared name is purely a coincidence.
+The name is inspired by the [iDroid Project](https://theapplewiki.com/wiki/IDroid), which ran Android on iOS devices years ago and is close to this project in spirit. We have used the **iDroid Emu** name since 11/21/2026, and published our source code on 12/2/2026, before the [iDroid.run](https://idroid.run/) project, released on 12/9/2026, which runs iOS on Android. The shared name is purely a coincidence.
 
 Another project with a similar name is iDroid PSP, a PSP emulator for Android, is not affiliated with us, either.
 
