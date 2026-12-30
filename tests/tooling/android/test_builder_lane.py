@@ -19534,8 +19534,6 @@ def verify_unused_packages(android_root: Path) -> None:
         "libOpenglSystemCommon",
         "lib_renderControl_enc",
         "libandroidemu",
-        "recovery-persist",
-        "recovery-refresh",
     }
     if unused != expected:
         fail(f"KERNARIUM_UNUSED_PACKAGES lists {sorted(unused)}, not {sorted(expected)}")
@@ -19554,8 +19552,6 @@ def verify_unused_packages(android_root: Path) -> None:
     for entry in (
         "SYSTEM/bin/flags_health_check",
         "SYSTEM/bin/kcmdlinemodprobe",
-        "SYSTEM/bin/recovery-persist",
-        "SYSTEM/bin/recovery-refresh",
         "SYSTEM/bin/gpuservice",
         "SYSTEM/bin/bcc",
         "SYSTEM/bin/ld.mc",

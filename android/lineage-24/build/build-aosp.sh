@@ -771,7 +771,7 @@ for package in \
 		fail "excluded product package remains resolved: $package"
 done
 # Components nothing on the machine uses (KERNARIUM_UNUSED_PACKAGES): gpuservice,
-# RenderScript's runtime compiler, the gfxstream guest GLES stack and four programs
+# RenderScript's runtime compiler, the gfxstream guest GLES stack and two programs
 # each boot would run for nothing.
 for package in \
 	bcc \
@@ -787,9 +787,7 @@ for package in \
 	libOpenglCodecCommon \
 	libOpenglSystemCommon \
 	lib_renderControl_enc \
-	libandroidemu \
-	recovery-persist \
-	recovery-refresh; do
+	libandroidemu; do
 	[[ "$PRODUCT_PACKAGES_EXCLUDE" == *" $package "* ]] ||
 		fail "unused product package is not excluded: $package"
 	[[ "$PRODUCT_PACKAGES" != *" $package "* ]] ||

@@ -692,13 +692,11 @@ FORBIDDEN_STATIC_ENTRIES = {
 # gpuservice with the library and BPF programs only it brings, RenderScript's runtime compiler, and
 # Cuttlefish's gfxstream guest GLES stack, which the EGL loader never opens because ro.hardware.egl
 # names Mesa's driver. RenderScript's runtime stays (RENDERSCRIPT_RUNTIME_ENTRIES), so its
-# intrinsics keep working. Four programs each boot would run for nothing: the kernel has no
-# modules, there is no recovery and no flag server.
+# intrinsics keep working. Two programs each boot would run for nothing: the kernel has no
+# modules, and there is no flag server.
 UNUSED_COMPONENT_ENTRIES = {
     "SYSTEM/bin/flags_health_check",
     "SYSTEM/bin/kcmdlinemodprobe",
-    "SYSTEM/bin/recovery-persist",
-    "SYSTEM/bin/recovery-refresh",
     "SYSTEM/bin/gpuservice",
     "SYSTEM/etc/init/gpuservice.rc",
     "SYSTEM/lib64/libgpuwork.so",
