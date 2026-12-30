@@ -111,4 +111,14 @@ extension WhatsNewCatalog {
         }
         return releases
     }
+
+    /// The first build of iDroid Emu with release notes of its own. The notes
+    /// of lower builds are upstream's, about versions of Andarium.
+    nonisolated static let firstOwnBuild = 60
+
+    /// The notes the application shows: upstream's stay in the files, so that
+    /// a merge still applies to them, and out of sight.
+    nonisolated static func ownReleases(in releases: [WhatsNewRelease] = load()) -> [WhatsNewRelease] {
+        releases.filter { $0.build >= firstOwnBuild }
+    }
 }

@@ -508,9 +508,9 @@ struct JitStatusLookTests {
 
     @Test func theRowOpensTheJitPageOfTheProjectsWiki() {
         #expect(JitStatusLook.guidePage == "wiki/JIT")
-        #expect(JitStatusLook.guideURL == InfoSheet.projectURL.appending(path: "wiki/JIT"))
+        #expect(JitStatusLook.guideURL == InfoSheet.guidesURL.appending(path: "wiki/JIT"))
         // The page is a sibling of the sideloading page: the same wiki.
-        let sideloading = EntitlementNotice.guideURL(in: InfoSheet.projectURL)
+        let sideloading = EntitlementNotice.guideURL(in: InfoSheet.guidesURL)
         #expect(JitStatusLook.guideURL.deletingLastPathComponent() == sideloading.deletingLastPathComponent())
     }
 

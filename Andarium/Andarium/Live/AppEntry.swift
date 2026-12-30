@@ -483,7 +483,8 @@ struct AppEntry {
         }
         stateUpdateSource(on: model)
         announceWhatsNew(
-            on: model, hasGuest: guest != nil, vCPUs: guest?.cores ?? host.processorCount)
+            on: model, hasGuest: guest != nil, vCPUs: guest?.cores ?? host.processorCount,
+            notes: WhatsNewCatalog.ownReleases())
         model.appUpdate = makeAppUpdate(on: model)
         if let problem {
             model.alert = AppAlert(title: String(localized: "\(AppName.display) is incomplete"), message: problem)

@@ -148,8 +148,8 @@ struct EntitlementNoticeScreenTests {
         var opened: [URL] = []
         model.openAddress = { opened.append($0) }
         model.openSideloadingGuide()
-        #expect(opened == [EntitlementNotice.guideURL(in: InfoSheet.projectURL)])
-        #expect(opened.first?.absoluteString == InfoSheet.projectURL.absoluteString + "/wiki/Sideloading")
+        #expect(opened == [EntitlementNotice.guideURL(in: InfoSheet.guidesURL)])
+        #expect(opened.first?.absoluteString == InfoSheet.guidesURL.absoluteString + "/wiki/Sideloading")
     }
 
     // MARK: The screens
@@ -176,7 +176,7 @@ struct EntitlementNoticeScreenTests {
             "Home shows the card titled \(title) with How to fix: is application accessibility on in this Simulator? Home showed \(showed(controller.view))")
         #expect(button(labelled: "Dismiss", in: controller.view) == nil, "the card has no close button")
         #expect(found.activateHowToFix())
-        #expect(opened == [EntitlementNotice.guideURL(in: InfoSheet.projectURL)], "How to fix reaches the model and the page")
+        #expect(opened == [EntitlementNotice.guideURL(in: InfoSheet.guidesURL)], "How to fix reaches the model and the page")
         let start = try #require(button(labelled: "Start", in: controller.view), "Start is on Home")
         #expect(!start.accessibilityTraits.contains(.notEnabled), "Start stays possible")
     }
@@ -230,7 +230,7 @@ struct EntitlementNoticeScreenTests {
             "Welcome shows the card with How to fix: is application accessibility on in this Simulator? Welcome showed \(showed(controller.view))")
         #expect(button(labelled: "Dismiss", in: controller.view) == nil, "the card has no close button")
         #expect(found.activateHowToFix())
-        #expect(opened == [EntitlementNotice.guideURL(in: InfoSheet.projectURL)])
+        #expect(opened == [EntitlementNotice.guideURL(in: InfoSheet.guidesURL)])
         let setUp = try #require(button(labelled: "Set up virtual machine", in: controller.view))
         #expect(!setUp.accessibilityTraits.contains(.notEnabled), "setting up stays possible")
     }

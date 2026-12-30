@@ -411,7 +411,9 @@ controls are gated on runtime `Capabilities`.
   ([block devices](../darwin/device/block/README.md#folders-locked-with-andariums-key-store)).
 - **Release notes.** Stored in `Shared/WhatsNew.json` and
   `Localization/WhatsNew.xcstrings` (`WhatsNewRules`, `WhatsNewStore`); a note
-  names the application as `%@`. Home
+  names the application as `%@`. The files keep upstream's notes, and the
+  application shows those of its own builds only
+  (`WhatsNewCatalog.ownReleases`); without any, Info has no such row. Home
   shows a launch-limited ribbon for eligible device/feature entries up to the
   current build, suppressed in harness/test launches. An entry names the
   feature it is about in its `requirement`; Info's history and the ribbon leave

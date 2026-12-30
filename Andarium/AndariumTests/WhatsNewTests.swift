@@ -268,6 +268,13 @@ struct WhatsNewTests {
             ])
     }
 
+    @Test func theApplicationShowsNoneOfUpstreamsNotes() throws {
+        let entry = try #require(WhatsNewCatalog.load().first?.entries.first)
+        let own = WhatsNewRelease(
+            build: WhatsNewCatalog.firstOwnBuild, version: "1.0", date: "2026-12-30", entries: [entry])
+        #expect(WhatsNewCatalog.ownReleases(in: [own] + WhatsNewCatalog.load()).map(\.build) == [own.build])
+    }
+
     @Test func theRibbonNamesTheBundledEntriesAndCountsTheRest() throws {
         let releases = WhatsNewCatalog.load()
         let sixteenTitles = try #require(releases.first { $0.build == 16 }).entries.map(\.title)
@@ -1009,14 +1016,14 @@ struct WhatsNewTests {
         #expect(!announces(["XCTestConfigurationFilePath": "/tmp/x"]))
     }
 
-    /// The process's own model is the real `makeModel`'s: Info lists the notes
-    /// and the test run's launch announces none. (A test does not build a
+    /// The process's own model is the real `makeModel`'s: Info lists the notes of
+    /// the application's own builds and the test run's launch announces none. (A test does not build a
     /// model of its own here: a `LiveRuntime` that is released takes Core
     /// Motion's device down with it, which crashes a Mac.)
     @Test func theTestRunsOwnLaunchIsAHarnessLaunch() {
         #expect(!AppEntry.fromArguments().announcesWhatsNew)
         let model = AndariumProcess.shared.model
         #expect(!model.whatsNew.showsRibbon)
-        #expect(model.whatsNew.releases.map(\.build) == [20, 19, 16, 12, 11, 9])
+        #expect(model.whatsNew.releases == WhatsNewCatalog.ownReleases())
     }
 }
