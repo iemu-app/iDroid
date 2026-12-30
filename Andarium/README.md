@@ -45,7 +45,10 @@ ignored `Signing.local.xcconfig`
   entitlement (Extended Virtual Addressing is optional;
   `Config/Andarium.entitlements`). Its `Documents` folder is open to the Files
   app (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`) as the
-  guest's shared storage ([Model and storage](#model-and-storage)).
+  guest's shared storage ([Model and storage](#model-and-storage)). It
+  supports Game Mode (`LSSupportsGameMode`), in which iOS gives the
+  application the first claim on the CPU and the GPU; iOS decides whether the
+  application gets it, and its effect here is not measured.
 - `AndariumShare`: the share extension (`ShareExtension/`) that puts "Android"
   in the device's share sheet; it shares the App Group container with the
   application ([host services](#runtime)).
