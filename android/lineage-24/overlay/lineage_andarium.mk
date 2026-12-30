@@ -571,11 +571,16 @@ PRODUCT_PACKAGES_EXCLUDE += \
 # libRSCpuRef, libRSDriver) and its intrinsics stay. Cuttlefish's gfxstream
 # guest GLES stack streams GL to a gfxstream host: the EGL loader opens
 # libEGL_<ro.hardware.egl>, which is Mesa's kernarium driver, so the emulation
-# libraries and their encoders are never loaded. The target-files verifier
-# refuses their files.
+# libraries and their encoders are never loaded. Four programs that every boot
+# would run find nothing to do: the kernel has no modules for kcmdlinemodprobe,
+# there is no recovery whose log recovery-persist and recovery-refresh would
+# keep, and no server sets the flags flags_health_check would reset. The
+# target-files verifier refuses their files.
 KERNARIUM_UNUSED_PACKAGES := \
     bcc \
+    flags_health_check \
     gpuservice \
+    kcmdlinemodprobe \
     ld.mc \
     libEGL_emulation \
     libGLESv1_CM_emulation \
@@ -585,7 +590,9 @@ KERNARIUM_UNUSED_PACKAGES := \
     libOpenglCodecCommon \
     libOpenglSystemCommon \
     lib_renderControl_enc \
-    libandroidemu
+    libandroidemu \
+    recovery-persist \
+    recovery-refresh
 PRODUCT_PACKAGES_EXCLUDE += $(KERNARIUM_UNUSED_PACKAGES)
 
 PRODUCT_PACKAGES += \

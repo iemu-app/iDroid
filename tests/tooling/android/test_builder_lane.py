@@ -9493,6 +9493,11 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "does not declare kernarium_late_media_settle as disabled",
             ),
             (
+                "flags-health-check-cause",
+                {"entries": {"SYSTEM/bin/flags_health_check": synthetic_aarch64_elf()}},
+                "unused component is forbidden: SYSTEM/bin/flags_health_check",
+            ),
+            (
                 "cts-shim-apex-cause",
                 {"entries": {"SYSTEM/apex/com.android.apex.cts.shim.apex": synthetic_apex()}},
                 "unneeded APEX payload is forbidden: SYSTEM/apex/com.android.apex.cts.shim.apex",
@@ -19516,7 +19521,9 @@ def verify_unused_packages(android_root: Path) -> None:
     unused = set(block.group(1).replace("\\", " ").split())
     expected = {
         "bcc",
+        "flags_health_check",
         "gpuservice",
+        "kcmdlinemodprobe",
         "ld.mc",
         "libEGL_emulation",
         "libGLESv1_CM_emulation",
@@ -19527,6 +19534,8 @@ def verify_unused_packages(android_root: Path) -> None:
         "libOpenglSystemCommon",
         "lib_renderControl_enc",
         "libandroidemu",
+        "recovery-persist",
+        "recovery-refresh",
     }
     if unused != expected:
         fail(f"KERNARIUM_UNUSED_PACKAGES lists {sorted(unused)}, not {sorted(expected)}")
@@ -19543,6 +19552,10 @@ def verify_unused_packages(android_root: Path) -> None:
         )
     verifier = load_tool(android_root / "tools/verify-target-files.py")
     for entry in (
+        "SYSTEM/bin/flags_health_check",
+        "SYSTEM/bin/kcmdlinemodprobe",
+        "SYSTEM/bin/recovery-persist",
+        "SYSTEM/bin/recovery-refresh",
         "SYSTEM/bin/gpuservice",
         "SYSTEM/bin/bcc",
         "SYSTEM/bin/ld.mc",
