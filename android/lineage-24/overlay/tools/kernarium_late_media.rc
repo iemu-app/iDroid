@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# The media services (class late_media, routes p0018 and p0028 and codec2/)
+# start two seconds after the boot has completed, when the home screen has
+# drawn its icons: until then they would take the CPU from it. A client that is
+# earlier waits for them, and the extractor starts when it is asked for.
+service kernarium_late_media_settle /system/bin/toybox sleep 2
+    user root
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start kernarium_late_media_settle
+
+on property:init.svc.kernarium_late_media_settle=stopped && property:sys.boot_completed=1
+    class_start late_media

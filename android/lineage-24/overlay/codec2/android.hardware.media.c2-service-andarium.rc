@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 service android-hardware-media-c2-andarium-hal /vendor/bin/hw/android.hardware.media.c2-service-andarium
-    class hal
+    class late_media
     user media
     group mediadrm drmrpc
     ioprio rt 4

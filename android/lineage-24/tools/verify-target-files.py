@@ -423,6 +423,11 @@ REQUIRED_ENTRIES = {
     "PRODUCT/app/ModuleMetadata/ModuleMetadata.apk",
     # Without odsign, init waits for the properties it would set (NO_ODSIGN_RC).
     "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc",
+    # The media services start after the boot (LATE_MEDIA_RC).
+    "SYSTEM_EXT/etc/init/init.kernarium_late_media.rc",
+    "SYSTEM/etc/init/cameraserver.rc",
+    "SYSTEM/etc/init/mediaextractor.rc",
+    "SYSTEM/etc/init/mediaserver.rc",
     # Boot readahead (PREFETCH_RC) runs the platform's prefetch tool.
     "SYSTEM_EXT/etc/init/init.kernarium_prefetch.rc",
     "SYSTEM/bin/prefetch",
@@ -1121,6 +1126,30 @@ RECLAIM_NOW_TRIGGER = f"property:sys.boot_completed=1 && property:{RECLAIM_NOW_P
 # verification at zygote-start, so the script sets both, and a failed
 # verification, before post-fs-data.
 NO_ODSIGN_RC = "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc"
+# The media services take the CPU from the home screen's start, so their class starts after the
+# boot. The extractor's clients look it up with a time limit, during the boot too, so it also
+# starts when asked for. The software codecs' script is in an APEX, which route p0028 changes.
+LATE_MEDIA_RC = "SYSTEM_EXT/etc/init/init.kernarium_late_media.rc"
+LATE_MEDIA_CLASS = "class late_media"
+LATE_MEDIA_SETTLE = "kernarium_late_media_settle"
+LATE_MEDIA_ACTIONS = {
+    "property:sys.boot_completed=1": f"start {LATE_MEDIA_SETTLE}",
+    f"property:init.svc.{LATE_MEDIA_SETTLE}=stopped && property:sys.boot_completed=1": (
+        "class_start late_media"
+    ),
+}
+LATE_MEDIA_SERVICES = {
+    "SYSTEM/etc/init/cameraserver.rc": "cameraserver",
+    "SYSTEM/etc/init/mediaextractor.rc": "mediaextractor",
+    "SYSTEM/etc/init/mediaserver.rc": "media",
+    "VENDOR/etc/init/android.hardware.media.c2-service-andarium.rc": (
+        "android-hardware-media-c2-andarium-hal"
+    ),
+    "VENDOR/etc/init/android.hardware.media.c2-service-v4l2.rc": (
+        "android-hardware-media-c2-v4l2-hal"
+    ),
+}
+LATE_MEDIA_ON_REQUEST = ("mediaextractor", "interface aidl media.extractor")
 # Boot readahead: the second boot of a build records the pages it reads, and later boots read them
 # ahead, the read-only partitions' from early-init and the APEXes' at post-fs-data. No record covers
 # /data: each records only the APEXes or leaves /data out.
@@ -2061,6 +2090,13 @@ def check_boot_policy(
     check_suspend_blocker(init_payload, actions)
     check_network_setup(init_payload, actions)
     check_no_odsign(read_small(archive, infos[NO_ODSIGN_RC]).decode("utf-8", errors="strict"))
+    check_late_media(
+        read_small(archive, infos[LATE_MEDIA_RC]).decode("utf-8", errors="strict"),
+        {
+            entry: read_small(archive, infos[entry]).decode("utf-8", errors="strict")
+            for entry in LATE_MEDIA_SERVICES
+        },
+    )
     check_prefetch(
         read_small(archive, infos[PREFETCH_RC]).decode("utf-8", errors="strict"),
         parse_properties(
@@ -6076,6 +6112,26 @@ def check_no_odsign(rc_payload: str) -> None:
     for command in NO_ODSIGN_COMMANDS:
         if command not in commands:
             fail(f"{NO_ODSIGN_RC} does not run '{command}' on {NO_ODSIGN_TRIGGER}")
+
+
+def check_late_media(rc_payload: str, services: dict[str, str]) -> None:
+    """The media services are in a class that starts once the boot has completed, and settled."""
+    settle = init_services(rc_payload).get(LATE_MEDIA_SETTLE)
+    if settle is None:
+        fail(f"{LATE_MEDIA_RC} does not declare the {LATE_MEDIA_SETTLE} service")
+    for option in ("oneshot", "disabled"):
+        if option not in settle[1]:
+            fail(f"{LATE_MEDIA_RC} does not declare {LATE_MEDIA_SETTLE} as {option}")
+    actions = init_actions(rc_payload)
+    for trigger, command in LATE_MEDIA_ACTIONS.items():
+        if command not in actions.get(trigger, []):
+            fail(f"{LATE_MEDIA_RC} does not run '{command}' on {trigger}")
+    for entry, name in LATE_MEDIA_SERVICES.items():
+        service = init_services(services[entry]).get(name)
+        if service is None or LATE_MEDIA_CLASS not in service[1]:
+            fail(f"{entry} does not declare {name} in the class late_media")
+        if name == LATE_MEDIA_ON_REQUEST[0] and LATE_MEDIA_ON_REQUEST[1] not in service[1]:
+            fail(f"{entry} does not start {name} on request ('{LATE_MEDIA_ON_REQUEST[1]}')")
 
 
 def check_prefetch(rc_payload: str, vendor_properties: dict[str, str]) -> None:

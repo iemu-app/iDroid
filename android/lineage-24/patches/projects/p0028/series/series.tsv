@@ -4,3 +4,4 @@
 patch	aaudio-start-a-low-latency-track-with-a-small-buffer.patch
 patch	media-NDK-describe-the-plane-of-an-RGBA-half-float-image.patch
 patch	media-leave-AAC-H.264-and-HEVC-software-codecs-out-of-swcodec.patch
+patch	media-start-the-media-services-after-the-boot.patch

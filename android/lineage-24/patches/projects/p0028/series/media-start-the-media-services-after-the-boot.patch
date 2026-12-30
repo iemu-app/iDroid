@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:47:19 +0800
+Subject: [PATCH] media: start the media services after the boot
+
+The software codecs, the media server, the extractor and the camera
+server take about 0.9 s of CPU while the system server and the home
+screen start, and nothing on the way to the home screen needs them. They
+join a class of their own, late_media, which the product's init script
+starts once the boot has completed.
+
+A client of the media or the camera server waits for the service. The
+extractor's clients look it up with a time limit instead, and the system
+server and SystemUI load their sounds through it during the boot, so it
+declares its interface and also starts when it is asked for.
+---
+ apex/mediaswcodec.32rc                    | 2 +-
+ apex/mediaswcodec.rc                      | 2 +-
+ camera/cameraserver/cameraserver.rc       | 2 +-
+ media/mediaserver/mediaserver.rc          | 2 +-
+ services/mediaextractor/mediaextractor.rc | 3 ++-
+ 5 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/apex/mediaswcodec.32rc b/apex/mediaswcodec.32rc
+index f40d1728daf49e3a1963503826c1385a49654c0a..0da4f1b7b368eac156e3f91a9fa09c60c8103a49 100644
+--- a/apex/mediaswcodec.32rc
++++ b/apex/mediaswcodec.32rc
+@@ -1,7 +1,7 @@
+ ##  for SDK releases >= 32
+ ##
+ service media.swcodec /apex/com.android.media.swcodec/bin/mediaswcodec
+-    class main
++    class late_media
+     user mediacodec
+     group camera drmrpc mediadrm
+     ioprio rt 4
+diff --git a/apex/mediaswcodec.rc b/apex/mediaswcodec.rc
+index 46799c771fe179796c0a9028bfa0676d2bc98645..4f57f21aa2011fd824d700ef4bc44da1c5b6507f 100644
+--- a/apex/mediaswcodec.rc
++++ b/apex/mediaswcodec.rc
+@@ -2,7 +2,7 @@
+ ##  where writepid has not yet been replaced by task_profiles
+ ##
+ service media.swcodec /apex/com.android.media.swcodec/bin/mediaswcodec
+-    class main
++    class late_media
+     user mediacodec
+     group camera drmrpc mediadrm
+     ioprio rt 4
+diff --git a/camera/cameraserver/cameraserver.rc b/camera/cameraserver/cameraserver.rc
+index 63fa2b08f2aa67181a8cbe978c63b1fd8a43e721..9410e5b8b87542071c3d11c5de4df684607d594c 100644
+--- a/camera/cameraserver/cameraserver.rc
++++ b/camera/cameraserver/cameraserver.rc
+@@ -1,5 +1,5 @@
+ service cameraserver /system/bin/cameraserver
+-    class main
++    class late_media
+     user cameraserver
+     group audio camera input drmrpc
+     ioprio rt 4
+diff --git a/media/mediaserver/mediaserver.rc b/media/mediaserver/mediaserver.rc
+index 05373c9c3fdcb4e267d9ac956f88447dcbd00148..a9d9b393e57469b0fb947c7b4ab0da202150f51f 100644
+--- a/media/mediaserver/mediaserver.rc
++++ b/media/mediaserver/mediaserver.rc
+@@ -2,7 +2,7 @@ on property:init.svc.media=*
+     setprop init.svc.mediadrm ${init.svc.media}
+ 
+ service media /system/bin/mediaserver
+-    class main
++    class late_media
+     user media
+     group audio camera inet net_bt net_bt_admin net_bw_acct drmrpc mediadrm
+     ioprio rt 4
+diff --git a/services/mediaextractor/mediaextractor.rc b/services/mediaextractor/mediaextractor.rc
+index 4fb50d0a623b78a763df55ebc1906c1d1bbc76e6..c7d307e08ede4cbb599ac2eb8880b5ce78ec024e 100644
+--- a/services/mediaextractor/mediaextractor.rc
++++ b/services/mediaextractor/mediaextractor.rc
+@@ -1,5 +1,6 @@
+ service mediaextractor /system/bin/mediaextractor
+-    class main
++    class late_media
++    interface aidl media.extractor
+     user mediaex
+     group drmrpc mediadrm
+     ioprio rt 4

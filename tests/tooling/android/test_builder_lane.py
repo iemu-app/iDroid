@@ -2031,8 +2031,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             **tool.VIDEO_DECODER_PROPERTIES,
         }
         good_video_rc = (
-            f"service vendor.media.c2 /vendor/bin/hw/{video_service}\n"
-            "    class hal\n"
+            f"service android-hardware-media-c2-v4l2-hal /vendor/bin/hw/{video_service}\n"
+            "    class late_media\n"
             "    user mediacodec\n"
             "    group mediadrm drmrpc camera\n"
         )
@@ -2060,7 +2060,8 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             "  u:object_r:mediacodec_exec:s0\n"
         )
         good_audio_rc = (
-            f"service vendor.media.c2-andarium /vendor/bin/hw/{audio_service}\n    class hal\n"
+            f"service android-hardware-media-c2-andarium-hal /vendor/bin/hw/{audio_service}\n"
+            "    class late_media\n"
         )
         good_audio_seccomp = (
             tool.AUDIO_CODEC_SOCKET_RULE
@@ -2522,6 +2523,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             fingerprint_sensor_variant: str | None = None,
             reclaim_variant: str | None = None,
             odsign_variant: str | None = None,
+            late_media_variant: str | None = None,
             prefetch_variant: str | None = None,
             slim_apex_variant: str | None = None,
             boot_tuning_variant: str | None = None,
@@ -3344,6 +3346,44 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     archive.writestr(
                         "SYSTEM_EXT/etc/init/init.kernarium_no_odsign.rc", no_odsign_rc
                     )
+                # The media services' class, its start after the boot, and the ways each goes wrong.
+                late_media_rc = (
+                    verifier.parents[1] / "overlay/tools/kernarium_late_media.rc"
+                ).read_text()
+                late_media_services = {
+                    "SYSTEM/etc/init/cameraserver.rc": "service cameraserver /system/bin/cameraserver\n"
+                    "    class late_media\n",
+                    "SYSTEM/etc/init/mediaextractor.rc": "service mediaextractor /system/bin/mediaextractor\n"
+                    "    class late_media\n    interface aidl media.extractor\n",
+                    "SYSTEM/etc/init/mediaserver.rc": "service media /system/bin/mediaserver\n"
+                    "    class late_media\n",
+                }
+                for variant, name, old, new in (
+                    ("main-class", "SYSTEM/etc/init/mediaserver.rc", "late_media", "main"),
+                    (
+                        "no-interface",
+                        "SYSTEM/etc/init/mediaextractor.rc",
+                        "    interface aidl media.extractor\n",
+                        "",
+                    ),
+                    ("no-start", None, "    class_start late_media\n", ""),
+                    ("at-boot", None, "    disabled\n", ""),
+                ):
+                    if late_media_variant != variant:
+                        continue
+                    text = late_media_rc if name is None else late_media_services[name]
+                    if old not in text:
+                        fail(f"the late media scripts lack '{old}' for the {variant} variant")
+                    if name is None:
+                        late_media_rc = text.replace(old, new)
+                    else:
+                        late_media_services[name] = text.replace(old, new)
+                if late_media_variant != "missing-rc":
+                    archive.writestr(
+                        "SYSTEM_EXT/etc/init/init.kernarium_late_media.rc", late_media_rc
+                    )
+                for name, text in late_media_services.items():
+                    archive.writestr(name, text)
                 # Boot readahead: the tracked init file, and the ways it can go wrong.
                 prefetch_rc = (
                     verifier.parents[1] / "overlay/tools/kernarium_prefetch.rc"
@@ -9415,6 +9455,42 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "no-odsign-key-cause",
                 {"odsign_variant": "no-key-done"},
                 "does not run 'setprop odsign.key.done 1' on post-fs",
+            ),
+            (
+                "missing-late-media-rc-cause",
+                {"late_media_variant": "missing-rc"},
+                "required entries are missing: .*SYSTEM_EXT/etc/init/init.kernarium_late_media.rc",
+            ),
+            (
+                "late-media-main-class-cause",
+                {"late_media_variant": "main-class"},
+                "mediaserver.rc does not declare media in the class late_media",
+            ),
+            (
+                "late-codec-hal-class-cause",
+                {
+                    "entries": {
+                        f"VENDOR/etc/init/{audio_service}.rc": good_audio_rc.replace(
+                            "late_media", "hal"
+                        ).encode()
+                    }
+                },
+                "does not declare android-hardware-media-c2-andarium-hal in the class late_media",
+            ),
+            (
+                "late-media-no-interface-cause",
+                {"late_media_variant": "no-interface"},
+                "mediaextractor.rc does not start mediaextractor on request",
+            ),
+            (
+                "late-media-no-start-cause",
+                {"late_media_variant": "no-start"},
+                "does not run 'class_start late_media' on property:init.svc.kernarium_late_media_settle",
+            ),
+            (
+                "late-media-at-boot-cause",
+                {"late_media_variant": "at-boot"},
+                "does not declare kernarium_late_media_settle as disabled",
             ),
             (
                 "cts-shim-apex-cause",

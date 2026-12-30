@@ -596,6 +596,9 @@ PRODUCT_PACKAGES += \
 # properties it waits for from tools/kernarium_no_odsign.rc instead.
 PRODUCT_PACKAGES += init.kernarium_no_odsign.rc
 
+# The media services wait for the end of the boot (tools/kernarium_late_media.rc).
+PRODUCT_PACKAGES += init.kernarium_late_media.rc
+
 # Boot readahead: the second boot of a build records the pages the boot reads,
 # and each later boot reads them ahead (tools/kernarium_prefetch.rc). The
 # platform's prefetch tool is part of the base system.

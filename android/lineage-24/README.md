@@ -537,7 +537,10 @@ The product uses software KeyMint/gatekeeper, enforcing SELinux, no
   through route `p0041`, overrides it from the next boot). The zygote starts
   while init still prepares `/data`, once the persistent properties, the class
   path and the mainline flags are there (route `p0037`), and forks the system
-  server only when init has set `sys.init.data_ready` to 1 (route `p0007`). There is
+  server only when init has set `sys.init.data_ready` to 1 (route `p0007`). The
+  media services (codecs, media server, extractor, camera server) are in the
+  class `late_media`, which `tools/kernarium_late_media.rc` starts two seconds
+  after the boot has completed; the extractor also starts on request. There is
   no odsign: ART runs the system image's boot image, and
   `tools/kernarium_no_odsign.rc` sets the properties init waits for. The
   zygote maps the boot image, which is stored uncompressed, at the address it

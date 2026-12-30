@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:47:19 +0800
+Subject: [PATCH] service: start the V4L2 codecs after the boot
+
+The codec service joins the class late_media, with the media services
+that use it: the product starts them once the boot has completed.
+---
+ service/android.hardware.media.c2-service-v4l2.rc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/service/android.hardware.media.c2-service-v4l2.rc b/service/android.hardware.media.c2-service-v4l2.rc
+index 7982e52e0a2d08b2e85848abad314fc81f9b278d..183815aaf2bdfcd92ae25e5c66113640d276a95c 100644
+--- a/service/android.hardware.media.c2-service-v4l2.rc
++++ b/service/android.hardware.media.c2-service-v4l2.rc
+@@ -1,5 +1,5 @@
+ service android-hardware-media-c2-v4l2-hal /vendor/bin/hw/android.hardware.media.c2-service-v4l2
+-    class hal
++    class late_media
+     user media
+     group mediadrm drmrpc camera
+     ioprio rt 4
