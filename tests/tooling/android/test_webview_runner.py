@@ -43,6 +43,10 @@ class ProbeCases(unittest.TestCase):
         for name in names:
             self.assertRegex(name, r"^[a-z0-9.-]+$")
 
+    def test_the_runner_names_every_step_of_the_probe(self) -> None:
+        steps = re.findall(r'new Spec\("([^"]+)"[^\n]*\)\.step\(\)', CASES.read_text())
+        self.assertEqual([name for name, _ in runner.DATA_STEPS], steps)
+
     def test_the_pages_the_cases_load_are_the_probes_assets(self) -> None:
         source = CASES.read_text()
         assets = {path.name for path in (PROBE / "assets/www").iterdir()}
@@ -66,6 +70,12 @@ class Result(unittest.TestCase):
     def test_a_failed_case_and_a_case_without_a_verdict_fail(self) -> None:
         result = {"done": False, "queued": ["a", "b", "c"], "cases": [case("a"), case("b", "fail", detail="no")]}
         self.assertEqual(runner.verdict(result), ["b: no", "c: no verdict"])
+
+    def test_the_runs_of_the_probe_are_judged_as_one(self) -> None:
+        result = runner.merged([{"provider": "p", "done": True, "queued": ["a"], "cases": [case("a")]},
+                                {"provider": "p", "done": False, "queued": ["b", "c"], "cases": [case("b", "fail")]}])
+        self.assertEqual((result["provider"], result["done"]), ("p", False))
+        self.assertEqual(runner.verdict(result), ["b: ", "c: no verdict"])
 
     def test_a_questions_answer_is_printed(self) -> None:
         line = runner.line(case("question.x", kind="question", answer="secure=true", detail="secure=true"))

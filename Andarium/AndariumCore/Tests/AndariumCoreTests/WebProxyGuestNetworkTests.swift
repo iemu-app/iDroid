@@ -18,28 +18,28 @@ struct GuestDNSTests {
 
     @Test func aGuestThatDoesNotSayHoldsInternet() throws {
         #expect(try decode(["t": "webview.create", "id": 3, "uid": 10061])
-                    == .webView(.create(id: 3, uid: 10061, internet: true)))
+                    == .webView(.create(id: 3, app: .init(uid: 10061), internet: true)))
         #expect(try decode(["t": "webview.create", "id": 3, "uid": 10061, "internet": false])
-                    == .webView(.create(id: 3, uid: 10061, internet: false)))
+                    == .webView(.create(id: 3, app: .init(uid: 10061), internet: false)))
         // Every message that names an application carries it; the latest holds.
         let named: [([String: Any], WebViewMessage)] = [
-            (["t": "webview.cookies.watch", "uid": 10061, "internet": false], .watchCookies(uid: 10061, internet: false)),
+            (["t": "webview.cookies.watch", "uid": 10061, "internet": false], .watchCookies(app: .init(uid: 10061), internet: false)),
             (["t": "webview.cookie.set", "uid": 10061, "url": "https://a.test/", "value": "a=1", "internet": false],
-             .setCookie(uid: 10061, url: "https://a.test/", value: "a=1", internet: false)),
+             .setCookie(app: .init(uid: 10061), url: "https://a.test/", value: "a=1", internet: false)),
             (["t": "webview.cookies.remove", "uid": 10061, "session": true, "internet": false],
-             .removeCookies(uid: 10061, sessionOnly: true, internet: false)),
+             .removeCookies(app: .init(uid: 10061), sessionOnly: true, internet: false)),
             (["t": "webview.storage", "uid": 10061, "req": 4, "op": "origins", "internet": false],
-             .api(.storage(uid: 10061, request: 4, operation: .origins, origin: nil, internet: false))),
+             .api(.storage(app: .init(uid: 10061), request: 4, operation: .origins, origin: nil, internet: false))),
         ]
         for (header, message) in named {
             #expect(try decode(header) == .webView(message))
-            #expect(message.application?.uid == 10061 && message.application?.internet == false)
+            #expect(message.application?.app.uid == 10061 && message.application?.internet == false)
             var without = header
             without["internet"] = nil
             guard case let .webView(decoded) = try decode(without) else { Issue.record("not webview"); continue }
             #expect(decoded.application?.internet == true)
         }
-        #expect(WebViewMessage.create(id: 3, uid: 10061, internet: false).application?.internet == false)
+        #expect(WebViewMessage.create(id: 3, app: .init(uid: 10061), internet: false).application?.internet == false)
         #expect(WebViewMessage.destroy(id: 3).application == nil)
     }
 

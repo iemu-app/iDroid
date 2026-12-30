@@ -5,8 +5,8 @@ import Foundation
 /// The newer messages of the `webview` host service, for a guest and a host
 /// that both name `webview.api` (`WebViewMessage.apiCapability`). The guest's
 /// relay passes them on as they are: it sets the `id` of a message about a
-/// view to a view of the application that sent it, and the `uid` of a message
-/// about the application as a whole, so an answer is taken only from the view
+/// view to a view of the application that sent it, and the `uid` and `store` of a
+/// message about the application as a whole, so an answer is taken only from the view
 /// that was asked. The device asks the application first where Android's
 /// WebView asks its clients (a page's dialogs, a file input, the camera, the
 /// position), and answers as it did before where the application leaves the
@@ -45,7 +45,7 @@ public enum WebViewAPIMessage: Equatable, Sendable {
     case goneAnswer(id: Int, request: Int, reload: Bool)
     /// A question about the storage of the application's pages (`WebStorage`), answered with `storageReply`;
     /// `internet` as on `WebViewMessage.create`.
-    case storage(uid: Int, request: Int, operation: WebViewStorageOperation, origin: String?, internet: Bool = true)
+    case storage(app: WebViewApplication, request: Int, operation: WebViewStorageOperation, origin: String?, internet: Bool = true)
 
     // The device's messages.
     /// The origins of the sites the application's pages store data for.
@@ -117,9 +117,8 @@ public enum WebViewAPIMessage: Equatable, Sendable {
             return (["t": "webview.fullscreen.exit", "id": id], Data())
         case let .goneAnswer(id, request, reload):
             return (["t": "webview.gone.answer", "id": id, "req": request, "reload": reload], Data())
-        case let .storage(uid, request, operation, origin, internet):
-            var header: [String: Any] = ["t": "webview.storage", "uid": uid, "req": request, "op": operation.rawValue,
-                                         "internet": internet]
+        case let .storage(app, request, operation, origin, internet):
+            var header = WebViewMessage.header("webview.storage", app, internet, ["req": request, "op": operation.rawValue])
             if let origin { header["origin"] = origin }
             return (header, Data())
         case let .storageReply(request, origins):
@@ -202,7 +201,7 @@ public enum WebViewAPIMessage: Equatable, Sendable {
             guard let operation = WebViewStorageOperation(rawValue: string("op")) else {
                 throw HostServicesMessage.Failure.malformed
             }
-            return .storage(uid: try int("uid"), request: try int("req"), operation: operation,
+            return .storage(app: try WebViewApplication(fields: fields), request: try int("req"), operation: operation,
                             origin: fields["origin"] as? String, internet: fields["internet"] as? Bool ?? true)
         case "webview.storage.reply":
             return .storageReply(request: try int("req"), origins: fields["origins"] as? [String] ?? [])

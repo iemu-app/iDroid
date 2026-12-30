@@ -39,7 +39,8 @@ final class GuestWebViews: NSObject {
 
     private final class Entry {
         let id: Int
-        let uid: Int
+        let app: WebViewApplication
+        var uid: Int { app.uid }
         /// What the region shows: the web view, which a window the page opened can replace.
         let container = UIView()
         var view: WKWebView
@@ -102,9 +103,9 @@ final class GuestWebViews: NSObject {
         var pending: String?
         var used = 0
 
-        init(id: Int, uid: Int, view: WKWebView) {
+        init(id: Int, app: WebViewApplication, view: WKWebView) {
             self.id = id
-            self.uid = uid
+            self.app = app
             self.view = view
             container.backgroundColor = .clear
         }
@@ -133,8 +134,10 @@ final class GuestWebViews: NSObject {
     private static let decisionTimeout: Duration = .seconds(5)
     /// How long a page's call of the application's object waits for its result.
     private static let invocationTimeout: Duration = .seconds(30)
-    /// Each Android application's data store, by Linux user.
-    private var stores: [Int: WKWebsiteDataStore] = [:]
+    /// The folder of the guest that runs, whose applications' data stores are its own (`WebViewStores`).
+    var guestFolder: URL?
+    /// Each Android application's data store.
+    private var stores: [WebViewApplication: WKWebsiteDataStore] = [:]
     /// Questions to the application: credentials, an untrusted certificate, a long press.
     private var credentialAnswers: [Int: CheckedContinuation<(String, String)?, Never>] = [:]
     private var certificateAnswers: [Int: CheckedContinuation<Bool, Never>] = [:]
@@ -151,8 +154,8 @@ final class GuestWebViews: NSObject {
     private static let windowTimeout: Duration = .seconds(10)
     /// The console messages a page may send each second.
     private static let consoleLimit = 200
-    /// The applications that follow their cookies, by Linux user.
-    private var cookieWatchers: [Int: CookieWatcher] = [:]
+    /// The applications that follow their cookies.
+    private var cookieWatchers: [WebViewApplication: CookieWatcher] = [:]
     /// The application's answers to the pages' questions (`webview.api`).
     private let dialogAnswers = WebViewQuestions<WebViewDialogAnswer>()
     private let chosenFiles = WebViewQuestions<[URL]>()
@@ -269,11 +272,11 @@ final class GuestWebViews: NSObject {
         // INTERNET, which can change (an update); its data store follows
         // the latest once the message is handled.
         let application = message.application
-        if let application { internet[application.uid] = application.internet }
-        defer { if let application { route(application.uid) } }
+        if let application { internet[application.app.uid] = application.internet }
+        defer { if let application { route(application.app.uid) } }
         switch message {
-        case let .create(id, uid, _):
-            create(id: id, uid: uid)
+        case let .create(id, app, _):
+            create(id: id, app: app)
         case let .destroy(id):
             destroy(id)
         case let .load(id, url, headers, cache):
@@ -378,24 +381,24 @@ final class GuestWebViews: NSObject {
                                           in: .page) { _ in }
         case let .invoked(request, result):
             invocations.removeValue(forKey: request)?.resume(returning: result)
-        case let .watchCookies(uid, _):
-            guard cookieWatchers[uid] == nil else { return sendCookies(uid) }
-            let watcher = CookieWatcher(uid: uid, owner: self)
-            cookieWatchers[uid] = watcher
-            store(uid).httpCookieStore.add(watcher)
-            sendCookies(uid)
-        case let .setCookie(uid, url, value, number, _):
+        case let .watchCookies(app, _):
+            guard cookieWatchers[app] == nil else { return sendCookies(app) }
+            let watcher = CookieWatcher(app, owner: self)
+            cookieWatchers[app] = watcher
+            store(app).httpCookieStore.add(watcher)
+            sendCookies(app)
+        case let .setCookie(app, url, value, number, _):
             let cookies = URL(string: url).map {
                 HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: $0)
             } ?? []
-            changeCookies(uid, number: number) { store, done in
+            changeCookies(app, number: number) { store, done in
                 for cookie in cookies {
                     done.enter()
                     store.setCookie(cookie) { done.leave() }
                 }
             }
-        case let .removeCookies(uid, sessionOnly, number, _):
-            changeCookies(uid, number: number) { store, done in
+        case let .removeCookies(app, sessionOnly, number, _):
+            changeCookies(app, number: number) { store, done in
                 done.enter()
                 store.getAllCookies { cookies in
                     for cookie in cookies where !sessionOnly || cookie.isSessionOnly {
@@ -405,8 +408,8 @@ final class GuestWebViews: NSObject {
                     done.leave()
                 }
             }
-        case let .acceptCookies(uid, accept, _):
-            store(uid).httpCookieStore.setCookiePolicy(accept ? .allow : .disallow) {}
+        case let .acceptCookies(app, accept, _):
+            store(app).httpCookieStore.setCookiePolicy(accept ? .allow : .disallow) {}
         case let .response(request, status, mime, encoding, headers):
             guard let load = loads[request], !load.responded, let url = load.task.request.url else { return }
             var fields = headers.filter { $0.key.caseInsensitiveCompare("Content-Type") != .orderedSame }
@@ -602,89 +605,139 @@ final class GuestWebViews: NSObject {
         return number
     }
 
-    /// Routes the data store of `uid` anew when what decides its route
-    /// changed; the guest's next messages wait until its loads follow it.
+    /// Routes the data stores of `uid` anew when what decides their route
+    /// changed; the guest's next messages wait until their loads follow it.
     private func route(_ uid: Int) {
         let intercepts = intercepting.contains(uid)
         let internet = internet[uid] ?? true
-        guard proxy.changes(uid: uid, intercepts: intercepts, internet: internet) else { return }
+        let changed = stores.filter {
+            $0.key.uid == uid && proxy.changes($0.key, intercepts: intercepts, internet: internet)
+        }
+        guard !changed.isEmpty else { return }
         held = held ?? []
-        let store = store(uid)
         Task {
-            await proxy.route(store, uid: uid, intercepts: intercepts, internet: internet)
+            for (app, store) in changed {
+                await proxy.route(store, app: app, intercepts: intercepts, internet: internet)
+            }
             let waiting = held ?? []
             held = nil
             for message in waiting { handle(message) }
         }
     }
 
-    private func store(_ uid: Int) -> WKWebsiteDataStore {
-        if let store = stores[uid] { return store }
-        let made = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(uid: uid))
-        stores[uid] = made
+    /// The data store of an application: the same for every one of its
+    /// WebViews and every run, for as long as it keeps its data.
+    private func store(_ app: WebViewApplication) -> WKWebsiteDataStore {
+        if let store = stores[app] { return store }
+        let made: WKWebsiteDataStore
+        if let name = app.store, let guestFolder {
+            made = WKWebsiteDataStore(forIdentifier: WebViewStores.identifier(name: name, guest: guestFolder))
+        } else {
+            made = .nonPersistent()
+        }
+        // The first of the run, or an application that began anew: what it left behind goes.
+        let begins = stores.isEmpty || stores.keys.contains { $0.uid == app.uid }
+        stores[app] = made
+        if begins { removeUnusedStores() }
         return made
     }
 
+    private var removing: Task<Void, Never>?
+
+    /// Deletes the data stores that no guest's data names any more: those of applications that were removed
+    /// or whose data was cleared, and of guests that were erased or deleted. A store a view shows stays.
+    func removeUnusedStores() {
+        let before = removing
+        removing = Task {
+            await before?.value
+            // The stores first: one made after this is not among them, and what names one of them was there.
+            let kept = await WKWebsiteDataStore.allDataStoreIdentifiers
+            let named = await Task.detached(priority: .utility) { () -> Set<UUID>? in
+                guard let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+                else { return nil }
+                return try? WebViewStores.identifiers(guests: WebViewStores.guests(library: library))
+            }.value
+            guard let named else { return }
+            for identifier in kept where !named.contains(identifier) {
+                if let app = stores.first(where: { $0.value.identifier == identifier })?.key {
+                    guard !entries.values.contains(where: { $0.app == app }) else { continue }
+                    forget(app)
+                }
+                try? await WKWebsiteDataStore.remove(forIdentifier: identifier)
+            }
+        }
+    }
+
+    /// Lets go of an application's data store.
+    private func forget(_ app: WebViewApplication) {
+        guard let store = stores.removeValue(forKey: app) else { return }
+        if let watcher = cookieWatchers.removeValue(forKey: app) { store.httpCookieStore.remove(watcher) }
+        cookieChanges[app] = nil
+        cookiesApplied[app] = nil
+        thirdPartyCookies.remove(app)
+        proxy.forget(app)
+    }
+
     /// The applications whose pages take the cookies of other sites within them.
-    private var thirdPartyCookies: Set<Int> = []
+    private var thirdPartyCookies: Set<WebViewApplication> = []
 
     /// WebKit blocks third-party cookies in every data store, and lets the person allow them only for all of
     /// iDroid, in Settings, which ends it. An application of Android allows them for a view of its own, so its
     /// store does while a view asks for them. That takes a method WebKit does not publish: a build for a
     /// marketplace leaves it to the switch in Settings, and a WebKit without the method keeps blocking them.
-    private func applyThirdPartyCookies(_ uid: Int) {
+    private func applyThirdPartyCookies(_ app: WebViewApplication) {
         #if !ALTSTORE
-        let asked = entries.values.contains { $0.uid == uid && $0.options.thirdPartyCookies == true }
-        guard asked != thirdPartyCookies.contains(uid) else { return }
-        let store = store(uid)
+        let asked = entries.values.contains { $0.app == app && $0.options.thirdPartyCookies == true }
+        guard asked != thirdPartyCookies.contains(app) else { return }
+        let store = store(app)
         let selector = NSSelectorFromString("_setResourceLoadStatisticsEnabled:")
         guard store.responds(to: selector), let method = store.method(for: selector) else { return }
         typealias Setter = @convention(c) (NSObject, Selector, Bool) -> Void
         unsafeBitCast(method, to: Setter.self)(store, selector, !asked)
-        if asked { thirdPartyCookies.insert(uid) } else { thirdPartyCookies.remove(uid) }
+        if asked { thirdPartyCookies.insert(app) } else { thirdPartyCookies.remove(app) }
         #endif
     }
 
-    private var cookiesQueued: Set<Int> = []
+    private var cookiesQueued: Set<WebViewApplication> = []
     /// The last change of each application's own under way, and the number of the last one its cookies hold.
-    private var cookieChanges: [Int: Task<Void, Never>] = [:]
-    private var cookiesApplied: [Int: Int] = [:]
+    private var cookieChanges: [WebViewApplication: Task<Void, Never>] = [:]
+    private var cookiesApplied: [WebViewApplication: Int] = [:]
 
     /// Sends the guest an application's cookies as they are, with the changes they hold by the time they
     /// are asked for.
-    private func readCookies(_ uid: Int, then: @escaping () -> Void = {}) {
-        let applied = cookiesApplied[uid] ?? 0
-        store(uid).httpCookieStore.getAllCookies { [weak self] cookies in
-            self?.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie), applied: applied))
+    private func readCookies(_ app: WebViewApplication, then: @escaping () -> Void = {}) {
+        let applied = cookiesApplied[app] ?? 0
+        store(app).httpCookieStore.getAllCookies { [weak self] cookies in
+            self?.send?(.cookies(app: app, cookies: cookies.map(Self.cookie), applied: applied))
             then()
         }
     }
 
     /// An application's cookies go to the guest once per turn of the main loop.
-    fileprivate func sendCookies(_ uid: Int) {
-        guard cookiesQueued.insert(uid).inserted else { return }
+    fileprivate func sendCookies(_ app: WebViewApplication) {
+        guard cookiesQueued.insert(app).inserted else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.cookiesQueued.remove(uid)
-            self.readCookies(uid)
+            self.cookiesQueued.remove(app)
+            self.readCookies(app)
         }
     }
 
     /// The application's own changes of its cookies happen in their order, and the copy the guest gets
     /// after each says that it holds it.
-    private func changeCookies(_ uid: Int, number: Int,
+    private func changeCookies(_ app: WebViewApplication, number: Int,
                                _ change: @escaping (WKHTTPCookieStore, DispatchGroup) -> Void) {
-        let before = cookieChanges[uid]
-        let store = store(uid).httpCookieStore
-        cookieChanges[uid] = Task { @MainActor [weak self] in
+        let before = cookieChanges[app]
+        let store = store(app).httpCookieStore
+        cookieChanges[app] = Task { @MainActor [weak self] in
             await before?.value
             let done = DispatchGroup()
             change(store, done)
             await withCheckedContinuation { continuation in done.notify(queue: .main) { continuation.resume() } }
-            self?.cookiesApplied[uid] = max(number, self?.cookiesApplied[uid] ?? 0)
+            self?.cookiesApplied[app] = max(number, self?.cookiesApplied[app] ?? 0)
             let cookies = await store.allCookies()
             guard let self else { return }
-            self.send?(.cookies(uid: uid, cookies: cookies.map(Self.cookie), applied: self.cookiesApplied[uid] ?? 0))
+            self.send?(.cookies(app: app, cookies: cookies.map(Self.cookie), applied: self.cookiesApplied[app] ?? 0))
         }
     }
 
@@ -710,7 +763,7 @@ final class GuestWebViews: NSObject {
         pressAnswers.removeAll()
         for (_, opened) in windows { Self.discard(opened.view) }
         windows.removeAll()
-        for (uid, watcher) in cookieWatchers { store(uid).httpCookieStore.remove(watcher) }
+        for (app, watcher) in cookieWatchers { stores[app]?.httpCookieStore.remove(watcher) }
         cookieWatchers.removeAll()
         cookieChanges.removeAll()
         cookiesApplied.removeAll()
@@ -726,9 +779,9 @@ final class GuestWebViews: NSObject {
         proxy.stop()
     }
 
-    private func create(id: Int, uid: Int) {
+    private func create(id: Int, app: WebViewApplication) {
         destroy(id)
-        let entry = Entry(id: id, uid: uid, view: makeView(configuration(uid: uid, autoplay: false)))
+        let entry = Entry(id: id, app: app, view: makeView(configuration(app, autoplay: false)))
         entries[id] = entry
         attach(entry)
     }
@@ -736,9 +789,9 @@ final class GuestWebViews: NSObject {
     /// The configuration of an application's view: its data store, the
     /// guest's schemes, inline media, element fullscreen, and playback
     /// without a gesture where the application allows it.
-    private func configuration(uid: Int, autoplay: Bool) -> WKWebViewConfiguration {
+    private func configuration(_ app: WebViewApplication, autoplay: Bool) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = store(uid)
+        configuration.websiteDataStore = store(app)
         configuration.allowsInlineMediaPlayback = true
         configuration.preferences.isElementFullscreenEnabled = true
         if autoplay { configuration.mediaTypesRequiringUserActionForPlayback = [] }
@@ -830,7 +883,7 @@ final class GuestWebViews: NSObject {
         detach(entry)
         entry.container.removeFromSuperview()
         for (_, uploads) in entry.uploads { uploads.remove() }
-        applyThirdPartyCookies(entry.uid)
+        applyThirdPartyCookies(entry.app)
     }
 
     /// A window the page opened takes the place of the entry's web view.
@@ -922,12 +975,6 @@ final class GuestWebViews: NSObject {
         return nextRequest
     }
 
-    /// Each Android application's data store: the same for every one of its
-    /// WebViews and every run.
-    static func storeIdentifier(uid: Int) -> UUID {
-        UUID(uuidString: String(format: "69647264-0000-4000-8000-%012llx", UInt64(max(0, uid))))!
-    }
-
     /// The JSON Android's `evaluateJavascript` hands its callback.
     static func json(_ value: Any?) -> String {
         guard let value, !(value is NSNull),
@@ -991,7 +1038,7 @@ final class GuestWebViews: NSObject {
         guard let entry = entry(of: view) else { return }
         let url = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? view.url?.absoluteString ?? ""
         // Through the proxy, a server the network could not reach is a closed connection; the proxy knows why.
-        if error.domain == NSURLErrorDomain, proxy.serves(entry.uid), let code = proxy.failure(for: url) {
+        if error.domain == NSURLErrorDomain, proxy.serves(entry.app), let code = proxy.failure(for: url) {
             let upstream = URLError(code) as NSError
             fail(entry, url: url, code: Self.androidError(upstream), description: upstream.localizedDescription,
                  started: started)
@@ -1144,15 +1191,15 @@ extension GuestWebViews: WKNavigationDelegate {
     private func sendFinished(_ entry: Entry, title: String? = nil, url: String,
                               then: @escaping (Entry) -> Void = { _ in }) {
         let id = entry.id
-        let uid = entry.uid
+        let app = entry.app
         let tell: () -> Void = { [weak self] in
             guard let self, let entry = self.entries[id] else { return }
             self.sendState(entry, title: title)
             self.send?(.page(id: id, finished: true, url: url))
             then(entry)
         }
-        guard cookieWatchers[uid] != nil else { return tell() }
-        readCookies(uid, then: tell)
+        guard cookieWatchers[app] != nil else { return tell() }
+        readCookies(app, then: tell)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -1202,7 +1249,7 @@ extension GuestWebViews: WKNavigationDelegate {
         if space.isProxy() { return (.cancelAuthenticationChallenge, nil) }
         // The proxy's leaf, of this run's key, for a view whose data store loads through it.
         if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-           let uid = uid(of: webView), proxy.serves(uid), proxy.carries(trust) {
+           let app = app(of: webView), proxy.serves(app), proxy.carries(trust) {
             return (.useCredential, URLCredential(trust: trust))
         }
         guard let entry = entry(of: webView), let send else { return (.performDefaultHandling, nil) }
@@ -1519,7 +1566,7 @@ extension GuestWebViews {
             guard let entry = entries[id] else { return }
             let before = entry.options
             entry.options = before.updated(with: options)
-            applyThirdPartyCookies(entry.uid)
+            applyThirdPartyCookies(entry.app)
             // Playback without a gesture is the configuration's: a view with no page yet is made again.
             if entry.options.autoplay ?? false != before.autoplay ?? false, entry.view.url == nil,
                !entry.view.isLoading {
@@ -1555,10 +1602,10 @@ extension GuestWebViews {
             guard let entry = entries[id] else { return }
             touch(entry, action, x: x, y: y, time: time)
         case let .clearCache(id, disk):
-            guard let uid = entries[id]?.uid else { return }
+            guard let app = entries[id]?.app else { return }
             var types: Set<String> = [WKWebsiteDataTypeMemoryCache]
             if disk { types.insert(WKWebsiteDataTypeDiskCache) }
-            store(uid).removeData(ofTypes: types, modifiedSince: .distantPast) {}
+            store(app).removeData(ofTypes: types, modifiedSince: .distantPast) {}
         case let .clearHistory(id):
             guard let entry = entries[id] else { return }
             entry.historyFloor = entry.view.backForwardList.currentItem
@@ -1589,8 +1636,8 @@ extension GuestWebViews {
             view.closeAllMediaPresentations {}
         case let .goneAnswer(id, request, reload):
             goneAnswers.answer(request, from: id, reload)
-        case let .storage(uid, request, operation, origin, _):
-            storage(uid: uid, request: request, operation: operation, origin: origin)
+        case let .storage(app, request, operation, origin, _):
+            storage(app, request: request, operation: operation, origin: origin)
         case .storageReply, .visited, .visible, .icon, .touchIcon, .zoomed, .dialog, .files, .permission,
              .geolocation, .fullscreen, .gone:
             break
@@ -1656,7 +1703,7 @@ extension GuestWebViews {
     /// A view made again with the configuration its options need, with all the application gave it.
     private func remake(_ entry: Entry) {
         detach(entry)
-        entry.view = makeView(configuration(uid: entry.uid, autoplay: entry.options.autoplay == true))
+        entry.view = makeView(configuration(entry.app, autoplay: entry.options.autoplay == true))
         attach(entry)
         applySettings(entry)
     }
@@ -1750,8 +1797,8 @@ extension GuestWebViews {
     private func reportIcons(_ entry: Entry) {
         let id = entry.id
         let view = entry.view
-        let proxied = proxy.serves(entry.uid)
-        let device = proxy.reachesDevice(entry.uid)
+        let proxied = proxy.serves(entry.app)
+        let device = proxy.reachesDevice(entry.app)
         view.callAsyncJavaScript(WebViewPageAPI.icons, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.entries[id]?.view === view, let send = self.send else { return }
             let declared = WebViewPageAPI.declared(try? result.get())
@@ -1905,8 +1952,10 @@ extension GuestWebViews {
     }
 
     /// The data of the application's pages by site (`WebStorage`): WebKit keeps and removes it per site.
-    private func storage(uid: Int, request: Int, operation: WebViewStorageOperation, origin: String?) {
-        let store = store(uid)
+    private func storage(
+        _ app: WebViewApplication, request: Int, operation: WebViewStorageOperation, origin: String?
+    ) {
+        let store = store(app)
         let types = Self.storageTypes
         let reply: ([String]) -> Void = { [weak self] origins in
             self?.send?(.api(.storageReply(request: request, origins: origins)))
@@ -1965,10 +2014,10 @@ private final class FilePanelDelegate: NSObject, WKUIDelegate {
 /// goes to the network.
 extension GuestWebViews {
     /// The Linux user of a web view: an application's, or of the page that opened a window.
-    private func uid(of webView: WKWebView) -> Int? {
-        if let entry = entry(of: webView) { return entry.uid }
+    private func app(of webView: WKWebView) -> WebViewApplication? {
+        if let entry = entry(of: webView) { return entry.app }
         guard let opener = windows.values.first(where: { $0.view === webView })?.opener else { return nil }
-        return entries[opener]?.uid
+        return entries[opener]?.app
     }
 
     /// Where a view's main frame is going, for the requests the proxy carries.
@@ -2105,15 +2154,15 @@ private final class PageRenderer: UIPrintPageRenderer {
 }
 
 private final class CookieWatcher: NSObject, WKHTTPCookieStoreObserver {
-    let uid: Int
+    let app: WebViewApplication
     weak var owner: GuestWebViews?
 
-    init(uid: Int, owner: GuestWebViews) {
-        self.uid = uid
+    init(_ app: WebViewApplication, owner: GuestWebViews) {
+        self.app = app
         self.owner = owner
     }
 
     nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-        MainActor.assumeIsolated { owner?.sendCookies(uid) }
+        MainActor.assumeIsolated { owner?.sendCookies(app) }
     }
 }

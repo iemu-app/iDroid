@@ -694,7 +694,10 @@ show the end screen and require reopening the app.
   names `webview.edges`), and navigation, titles, progress and script results
   go back to the Android app. AndroidX WebKit scripts go into the frames their
   origin rules allow (`WebViewInjection`), and each Android app's pages keep a
-  data store of their own. With `webview.api` (`WebViewAPIMessage`) the Android
+  data store of their own. WebKit keeps the stores outside of the guest's
+  folder, so an app names its store in its own data (`WebViewStores`): profiles
+  do not share web data, cleared data starts an empty store, and one that no
+  guest's data or snapshot names any more is deleted. With `webview.api` (`WebViewAPIMessage`) the Android
   app answers dialogs, file inputs and camera, microphone and location
   requests first, and a request for a device the person keeps from Android is
   refused. A client that answers requests itself (`webview.intercept`,

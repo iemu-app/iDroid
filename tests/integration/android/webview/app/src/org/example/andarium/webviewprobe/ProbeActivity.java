@@ -31,7 +31,8 @@ import java.util.Set;
  *
  * <p>Extras, all optional:
  * <ul>
- * <li>"cases" (string): the names of the cases to run, separated by commas; all but the network ones by default;
+ * <li>"cases" (string): the names of the cases to run, separated by commas; all but the network ones and
+ * the runner's steps by default;
  * <li>"network" (boolean): also run the cases that reach the Internet;
  * <li>"show" (string): run no case and hold one page instead, for captures to look at. "quadrants" fills the
  * screen with four colours, red, green, blue and yellow, from the top left in reading order.
@@ -74,7 +75,7 @@ public final class ProbeActivity extends Activity {
         Set<String> wanted = new HashSet<>();
         if (named != null && !named.isEmpty()) wanted.addAll(Arrays.asList(named.split(",")));
         for (Cases.Spec spec : Cases.ALL) {
-            if (wanted.isEmpty() ? !spec.network || network : wanted.contains(spec.name)) mQueue.add(spec);
+            if (wanted.isEmpty() ? !spec.step && (!spec.network || network) : wanted.contains(spec.name)) mQueue.add(spec);
         }
         mStarted = System.currentTimeMillis();
         write(false);

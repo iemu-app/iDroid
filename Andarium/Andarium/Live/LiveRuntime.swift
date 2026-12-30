@@ -564,6 +564,7 @@ final class LiveRuntime: RuntimeDriver {
             // The next guest is a new one: it boots with a key of its own.
             keyStore.delete()
             adbIdentity = nil
+            GuestWebViews.shared.removeUnusedStores()
         }
     }
 
@@ -1052,7 +1053,8 @@ final class LiveRuntime: RuntimeDriver {
                 alwaysOn: model.accessibilityAlwaysOn, directTouch: model.session.directTouch)
         }
         model?.accessibilityChoicesChanged?()
-        // How WebView pages reach the network follows the guest's mode.
+        // WebView pages keep their data in stores of this guest, and reach the network by its mode.
+        GuestWebViews.shared.guestFolder = storage.locations.directory
         GuestWebViews.shared.networkMode = run.guest.network
         GuestWebViews.shared.deviceChoice = { [weak self] device in
             guard let guest = self?.model?.guest else { return nil }

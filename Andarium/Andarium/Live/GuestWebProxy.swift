@@ -25,10 +25,10 @@ final class GuestWebProxy {
     private let handler: Handler
     private var key: WebProxyKey?
     private var credential: WebProxyCredential?
-    /// The data stores that load through the proxy, by Linux user.
-    private var attached: [Int: WKWebsiteDataStore] = [:]
+    /// The data stores that load through the proxy.
+    private var attached: [WebViewApplication: WKWebsiteDataStore] = [:]
     /// Every store routed this run, with what it was routed by.
-    private var routed: [Int: (store: WKWebsiteDataStore, intercepts: Bool, internet: Bool)] = [:]
+    private var routed: [WebViewApplication: (store: WKWebsiteDataStore, intercepts: Bool, internet: Bool)] = [:]
     /// The guest's network mode, for the run under way.
     var mode = GuestNetworkMode.standard
     /// The guest's network as the proxy reaches it in tproxy mode.
@@ -49,9 +49,9 @@ final class GuestWebProxy {
         handler = Handler(views: views)
     }
 
-    /// Whether the data store of Linux user `uid` loads through the proxy.
-    func serves(_ uid: Int) -> Bool {
-        key != nil && attached[uid] != nil
+    /// Whether the data store of `app` loads through the proxy.
+    func serves(_ app: WebViewApplication) -> Bool {
+        key != nil && attached[app] != nil
     }
 
     /// Whether a server certificate is the proxy's leaf for this run.
@@ -71,47 +71,52 @@ final class GuestWebProxy {
         server?.failure(for: url)
     }
 
-    /// Whether the application of Linux user `uid` reaches the network as
-    /// the device does, so that the device may fetch for it.
-    func reachesDevice(_ uid: Int) -> Bool {
-        WebProxyNetworkPolicy.upstream(mode: mode, internet: routed[uid]?.internet ?? true) == .device
+    /// Whether the application reaches the network as the device does, so
+    /// that the device may fetch for it.
+    func reachesDevice(_ app: WebViewApplication) -> Bool {
+        WebProxyNetworkPolicy.upstream(mode: mode, internet: routed[app]?.internet ?? true) == .device
     }
 
-    /// Whether `route` would change how the store of Linux user `uid` loads.
-    func changes(uid: Int, intercepts: Bool, internet: Bool) -> Bool {
-        guard let routed = routed[uid] else { return true }
+    /// Whether `route` would change how the store of `app` loads.
+    func changes(_ app: WebViewApplication, intercepts: Bool, internet: Bool) -> Bool {
+        guard let routed = routed[app] else { return true }
         return routed.intercepts != intercepts || routed.internet != internet
     }
 
-    /// Routes `store`, of Linux user `uid`, by the network mode, whether its
-    /// application answers its pages' requests and whether it holds
-    /// INTERNET. Its loads follow the route when this returns; a proxy that
-    /// cannot start leaves the store unreachable, except where it would load
-    /// directly without one.
-    func route(_ store: WKWebsiteDataStore, uid: Int, intercepts: Bool, internet: Bool) async {
-        routed[uid] = (store, intercepts, internet)
+    /// Routes `store`, of the application `app`, by the network mode, whether
+    /// it answers its pages' requests and whether it holds INTERNET. Its loads
+    /// follow the route when this returns; a proxy that cannot start leaves
+    /// the store unreachable, except where it would load directly without one.
+    func route(_ store: WKWebsiteDataStore, app: WebViewApplication, intercepts: Bool, internet: Bool) async {
+        routed[app] = (store, intercepts, internet)
         switch WebProxyNetworkPolicy.store(mode: mode, intercepts: intercepts, internet: internet) {
         case .direct:
-            attached[uid] = nil
+            attached[app] = nil
             store.proxyConfigurations = []
         case .unreachable:
-            attached[uid] = nil
+            attached[app] = nil
             store.proxyConfigurations = [WebProxyServer.unreachableConfiguration]
         case .proxy:
             let policy = WebProxyServer.Policy(
                 intercepts: intercepts, upstream: WebProxyNetworkPolicy.upstream(mode: mode, internet: internet))
             guard let server = await running() else {
-                attached[uid] = nil
+                attached[app] = nil
                 let direct = WebProxyNetworkPolicy.store(mode: mode, intercepts: false, internet: internet) == .direct
                 store.proxyConfigurations = direct ? [] : [WebProxyServer.unreachableConfiguration]
                 return
             }
-            server.setPolicy(policy, uid: uid)
-            if attached[uid] !== store {
-                store.proxyConfigurations = [server.configuration(uid: uid)]
-                attached[uid] = store
+            server.setPolicy(policy, uid: app.uid)
+            if attached[app] !== store {
+                store.proxyConfigurations = [server.configuration(uid: app.uid)]
+                attached[app] = store
             }
         }
+    }
+
+    /// The data store of `app` is gone.
+    func forget(_ app: WebViewApplication) {
+        routed[app] = nil
+        attached[app] = nil
     }
 
     /// The guest went away: the stores load directly again, and the key and
@@ -133,13 +138,13 @@ final class GuestWebProxy {
         guard server === failed else { return }
         server = nil
         guard let server = await running() else { return }
-        for (uid, store) in attached {
-            if let routed = routed[uid] {
+        for (app, store) in attached {
+            if let routed = routed[app] {
                 server.setPolicy(.init(intercepts: routed.intercepts,
                                        upstream: WebProxyNetworkPolicy.upstream(mode: mode, internet: routed.internet)),
-                                 uid: uid)
+                                 uid: app.uid)
             }
-            store.proxyConfigurations = [server.configuration(uid: uid)]
+            store.proxyConfigurations = [server.configuration(uid: app.uid)]
         }
     }
 

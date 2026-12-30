@@ -201,7 +201,11 @@ struct AppEntry {
         let named: VirtualMachine? = if case let .named(machine) = target { machine } else { nil }
         let switcher = VirtualMachineSwitcher(
             store: store, choice: VirtualMachineChoice(defaults: defaults), inUse: named, forget: forget)
-        switcher.storageChanged = { [weak model] in model?.host.freeStorageBytes = freeSpace() }
+        switcher.storageChanged = { [weak model] in
+            model?.host.freeStorageBytes = freeSpace()
+            // A profile's web data goes with it.
+            GuestWebViews.shared.removeUnusedStores()
+        }
         model.profiles.source = FolderProfileSnapshots { machine in
             machine.map { store.directory(of: $0) } ?? Self.guestDirectory()
         }

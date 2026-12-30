@@ -8,7 +8,9 @@ permissions granted, starts it with the cases asked for and reads its ``files/re
 verdict. Each case is one WebView API or callback with the result an application expects; a question case records
 what the device's web view answers (a secure context, service workers, a Tauri-style application). The probe serves
 its own pages (an https origin through ``shouldInterceptRequest``, and the base URL of ``loadDataWithBaseURL``);
-network cases reach the Internet and run only with ``--network``. It prints one line per case, writes the whole
+network cases reach the Internet and run only with ``--network``. Without ``--case``, or with ``--case data``, the
+probe then runs once more for each step of what happens to the pages' data: it is there after the application was
+stopped, and gone after Android cleared the application's data. It prints one line per case, writes the whole
 result with ``--json``, and fails when a case fails. A skipped case (a device without a camera, a feature the
 provider does not offer) does not fail the run.
 
@@ -38,6 +40,8 @@ COMMAND_SECONDS = 120
 CASE_SECONDS = 35
 START_SECONDS = 60
 POLL_SECONDS = 2
+# The data cases, and what happens to the application before each.
+DATA_STEPS = (("data.keep", None), ("data.kept", "am force-stop"), ("data.cleared", "pm clear"))
 
 
 class Failure(Exception):
@@ -91,6 +95,49 @@ def verdict(result: dict) -> list[str]:
     return problems
 
 
+def merged(results: list[dict]) -> dict:
+    """The results of the probe's runs as one."""
+    return {**results[0], "done": all(result.get("done") for result in results),
+            "queued": [name for result in results for name in result.get("queued", [])],
+            "cases": [case for result in results for case in result["cases"]]}
+
+
+def probe(guest: Guest, cases: list[str], network: bool) -> dict:
+    """The result of one run of the probe, its cases printed as they end."""
+    guest.shell(f"am force-stop {PACKAGE}")
+    guest.shell(f"run-as {PACKAGE} rm -f {RESULT}", check=False)
+    start = ["am", "start", "-W", "-n", COMPONENT]
+    if cases:
+        start += ["--es", "cases", ",".join(cases)]
+    if network:
+        start += ["--ez", "network", "true"]
+    guest.shell(" ".join(start))
+    deadline = time.monotonic() + START_SECONDS
+    result: dict | None = None
+    printed = 0
+    while time.monotonic() < deadline:
+        text = guest.run("exec-out", "run-as", PACKAGE, "cat", RESULT, check=False)
+        latest = parse_result(text)
+        if latest is not None:
+            result = latest
+            if printed == 0 and not result["cases"]:
+                deadline = time.monotonic() + START_SECONDS + CASE_SECONDS * len(result.get("queued", []))
+            for case in result["cases"][printed:]:
+                print(line(case), flush=True)
+            if len(result["cases"]) > printed:
+                # Each verdict moves the deadline: a case has its own.
+                deadline = max(deadline, time.monotonic() + CASE_SECONDS)
+            printed = len(result["cases"])
+            if result.get("done"):
+                break
+        time.sleep(POLL_SECONDS)
+    if result is None:
+        raise Failure("the probe wrote no result")
+    if not result.get("done"):
+        print(f"the probe did not finish: {printed} of {len(result.get('queued', []))} cases", flush=True)
+    return result
+
+
 def run(options: argparse.Namespace) -> int:
     guest = Guest(options.adb, options.serial)
     if guest.shell("getprop sys.boot_completed").strip() != "1":
@@ -100,37 +147,13 @@ def run(options: argparse.Namespace) -> int:
     print(f"guest {options.serial}: {current or 'no WebView package reported'}", flush=True)
     guest.run("install", "-r", "-g", str(options.probe_apk), timeout=300)
     try:
-        guest.shell(f"am force-stop {PACKAGE}")
-        guest.shell(f"run-as {PACKAGE} rm -f {RESULT}", check=False)
-        start = ["am", "start", "-W", "-n", COMPONENT]
-        if options.case:
-            start += ["--es", "cases", ",".join(options.case)]
-        if options.network:
-            start += ["--ez", "network", "true"]
-        guest.shell(" ".join(start))
-        deadline = time.monotonic() + START_SECONDS
-        result: dict | None = None
-        printed = 0
-        while time.monotonic() < deadline:
-            text = guest.run("exec-out", "run-as", PACKAGE, "cat", RESULT, check=False)
-            latest = parse_result(text)
-            if latest is not None:
-                result = latest
-                if printed == 0 and not result["cases"]:
-                    deadline = time.monotonic() + START_SECONDS + CASE_SECONDS * len(result.get("queued", []))
-                for case in result["cases"][printed:]:
-                    print(line(case), flush=True)
-                if len(result["cases"]) > printed:
-                    # Each verdict moves the deadline: a case has its own.
-                    deadline = max(deadline, time.monotonic() + CASE_SECONDS)
-                printed = len(result["cases"])
-                if result.get("done"):
-                    break
-            time.sleep(POLL_SECONDS)
-        if result is None:
-            raise Failure("the probe wrote no result")
-        if not result.get("done"):
-            print(f"the probe did not finish: {printed} of {len(result.get('queued', []))} cases", flush=True)
+        named = [case for case in options.case if case != "data"]
+        results = [probe(guest, named, options.network)] if named or not options.case else []
+        for name, before in DATA_STEPS if len(named) < len(options.case) or not options.case else ():
+            if before:
+                guest.shell(f"{before} {PACKAGE}")
+            results.append(probe(guest, [name], False))
+        result = merged(results)
         if options.json:
             options.json.write_text(json.dumps(result, indent=2) + "\n")
         problems = verdict(result)
@@ -153,7 +176,7 @@ def main() -> int:
     parser.add_argument("--probe-apk", type=pathlib.Path, required=True,
                         help="the probe application (tests/integration/android/webview/build-apk.sh)")
     parser.add_argument("--adb", default="adb", help="adb client to use")
-    parser.add_argument("--case", action="append", default=[], help="a case to run (repeatable); all by default")
+    parser.add_argument("--case", action="append", default=[], help="a case to run (repeatable), or data for the data steps; all by default")
     parser.add_argument("--network", action="store_true", help="also run the cases that reach the Internet")
     parser.add_argument("--json", type=pathlib.Path, help="write the probe's whole result here")
     parser.add_argument("--keep", action="store_true", help="leave the probe installed")

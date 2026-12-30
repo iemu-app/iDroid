@@ -59,6 +59,8 @@ final class Cases {
         final Body body;
         boolean network;
         boolean question;
+        /** Runs only when it is named: the runner does something to the application before it. */
+        boolean step;
         String expect;
         int timeoutMs = 30000;
 
@@ -69,6 +71,11 @@ final class Cases {
 
         Spec network() {
             network = true;
+            return this;
+        }
+
+        Spec step() {
+            step = true;
             return this;
         }
 
@@ -209,7 +216,10 @@ final class Cases {
             new Spec("profile", Cases::profile),
             new Spec("message.arraybuffer", Cases::arrayBuffer),
             new Spec("load.preloaded", Cases::loadPreloaded).network(),
-            new Spec("redirect", Cases::redirect).network());
+            new Spec("redirect", Cases::redirect).network(),
+            new Spec("data.keep", Cases::dataKeep).step(),
+            new Spec("data.kept", r -> data(r, "1")).step(),
+            new Spec("data.cleared", r -> data(r, "null")).step());
 
     // ---- Regression ----
 
@@ -422,6 +432,31 @@ final class Cases {
                                         r.until(() -> cookies.getCookie(Run.DATA_ORIGIN + "/") == null, 5000,
                                                 "no cookie after removeAllCookies", () -> r.pass(seen))));
                     }));
+        }));
+    }
+
+    private static final String KEPT = "(document.cookie.match(/kept=(\\d)/) || [])[1] + '|' + localStorage.getItem('kept')";
+
+    /** A cookie and an item in the page's storage, for the runs of the application after this one. */
+    static void dataKeep(Run r) {
+        CookieManager.getInstance().removeAllCookies(removed -> {
+            WebView w = r.web();
+            w.loadDataWithBaseURL(DATA, "<html><body>kept</body></html>", "text/html", "utf-8", null);
+            r.until(() -> r.hasPrefix("finished "), "onPageFinished", () -> r.eval(w,
+                    "document.cookie = 'kept=1; path=/; max-age=3600'; localStorage.setItem('kept', '1'); " + KEPT,
+                    seen -> r.check(seen.contains("1|1"), "the page saw " + seen)));
+        });
+    }
+
+    /** What the application's pages find of it: all, or nothing once Android cleared the application's data. */
+    private static void data(Run r, String expected) {
+        WebView w = r.web();
+        w.loadDataWithBaseURL(DATA, "<html><body>kept</body></html>", "text/html", "utf-8", null);
+        r.until(() -> r.hasPrefix("finished "), "onPageFinished", () -> r.eval(w, KEPT, seen -> {
+            boolean kept = "1".equals(expected);
+            boolean cookie = CookieManager.getInstance().getCookie(Run.DATA_ORIGIN + "/") != null;
+            r.check(seen.contains(kept ? "1|1" : "undefined|null") && cookie == kept,
+                    "the page saw " + seen + ", getCookie " + (cookie ? "has some" : "has none"));
         }));
     }
 
