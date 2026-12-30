@@ -54,3 +54,4 @@ patch	transitions-show-a-wallpaper-that-opens-from-the-start.patch
 patch	desktopmode-turn-the-windows-with-a-display-that-turns-by-its-size.patch
 patch	permission-let-the-user-s-own-Play-Store-have-its-privileged-permiss.patch
 patch	pm-let-Google-s-Play-Store-take-the-place-of-microG-s-Companion.patch
+patch	zygote-wait-for-init-s-data-before-the-system-server-s-fork.patch

@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:47:19 +0800
+Subject: [PATCH] zygote: wait for init's /data before the system server's fork
+
+An init that starts the zygote while it still prepares /data sets
+sys.init.data_ready to 0 before the start and to 1 when it is done. The
+zygote reads nothing it does not have by then until it forks the system
+server, so it waits there. With any other init the property is not set
+and nothing changes.
+---
+ .../com/android/internal/os/ZygoteInit.java   | 21 +++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/core/java/com/android/internal/os/ZygoteInit.java b/core/java/com/android/internal/os/ZygoteInit.java
+index 6cfadb36a53c0ebf2fbd298693dbd000bcd81704..9730f4499e6ef2798e2af5c47bf068e716879d12 100644
+--- a/core/java/com/android/internal/os/ZygoteInit.java
++++ b/core/java/com/android/internal/os/ZygoteInit.java
+@@ -117,6 +117,11 @@ public class ZygoteInit {
+             "ro.zygote.preload_after_system_server";
+     private static final String PRELOAD_AFTER_SYSTEM_SERVER_OVERRIDE =
+             "persist.device_config.runtime_native_boot.zygote_preload_after_system_server";
++    /**
++     * Set to 0 by an init that starts the zygote while it still prepares /data, and to 1 once
++     * the system server may use it.
++     */
++    private static final String DATA_READY = "sys.init.data_ready";
+ 
+     /**
+      * The path of a file that contains classes to preload.
+@@ -823,6 +828,21 @@ public class ZygoteInit {
+         return null;
+     }
+ 
++    /**
++     * Waits until init has finished with /data, when init started this zygote before that. There
++     * is no time limit: init that does not get there would not have started a zygote either.
++     */
++    private static void waitForData() {
++        if (!"0".equals(SystemProperties.get(DATA_READY))) {
++            return;
++        }
++        final long start = SystemClock.uptimeMillis();
++        while ("0".equals(SystemProperties.get(DATA_READY))) {
++            SystemClock.sleep(1);
++        }
++        Log.i(TAG, "Waited " + (SystemClock.uptimeMillis() - start) + " ms for /data");
++    }
++
+     /**
+      * This is the entry point for a Zygote process.  It creates the Zygote server, loads resources,
+      * and handles other tasks related to preparing the process for forking into applications.
+@@ -952,6 +972,7 @@ public class ZygoteInit {
+             zygoteServer = new ZygoteServer(isPrimaryZygote);
+ 
+             if (startSystemServer) {
++                waitForData();
+                 Runnable r = forkSystemServer(abiList, zygoteSocketName, zygoteServer);
+ 
+                 // {@code r == null} in the parent (zygote) process, and {@code r != null} in the

@@ -534,7 +534,11 @@ The product uses software KeyMint/gatekeeper, enforcing SELinux, no
   zygote forks the system server before it preloads, and collects only after
   that preload (`ro.zygote.preload_after_system_server`; the `runtime_native_boot` device
   config flag `zygote_preload_after_system_server`, which the shell may write
-  through route `p0041`, overrides it from the next boot). There is no odsign: ART runs the system image's boot image, and
+  through route `p0041`, overrides it from the next boot). The zygote starts
+  while init still prepares `/data`, once the persistent properties, the class
+  path and the mainline flags are there (route `p0037`), and forks the system
+  server only when init has set `sys.init.data_ready` to 1 (route `p0007`). There is
+  no odsign: ART runs the system image's boot image, and
   `tools/kernarium_no_odsign.rc` sets the properties init waits for. The
   zygote maps the boot image, which is stored uncompressed, at the address it
   was built for, without relocating it (`dalvik.vm.extra-opts=-Xnorelocate`),

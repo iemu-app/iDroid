@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:47:19 +0800
+Subject: [PATCH] init: start the zygote while /data is prepared
+
+The zygote waited for all of post-fs-data, much of which is one program
+after another: vold's checkpoint question and its earlyBootEnded call,
+which waits for keystore2, the mainline flags, the SDK levels, user 0's
+storage and the APEX snapshots. That is 0.4 s of a guest's boot, and the
+zygote needs none of it for the half second it takes to be ready for its
+first fork.
+
+It starts as soon as what it reads itself is there: the persistent
+properties, which hold the locale, its class path, the mainline flags,
+and the directories of the resources' idmaps and of ART's files. The
+mainline flags' files, which need only the APEXes and /metadata, are made
+from late-fs on, and the zygote waits for them, because aconfigd deletes
+each boot's old copies first. init sets sys.init.data_ready to 0 before
+that start and to 1 at zygote-start, where the zygote used to start, and
+the zygote forks the system server only then. A slow first boot, or the
+first boot of an update, therefore finds /data as complete as before.
+
+The checkpoint question and earlyBootEnded run in the background: the
+first only has to be asked before ActivityManager's commit, and the next
+step that uses vold waits behind the second.
+---
+ rootdir/init.rc | 33 +++++++++++++++++++++++++--------
+ 1 file changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index f39417f17206194f7de9a26ca731ee38dc01ff1b..957e706f7f4b807c5c46cd0db613de5f1bf349b8 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -688,6 +688,9 @@ on late-fs
+     chmod 0755 /sys/kernel/tracing
+     chmod 0755 /sys/kernel/debug/tracing
+ 
++    # The mainline flags' files, which need the APEXes and /metadata: the zygote waits for them.
++    start mainline_aconfigd_init
++
+     # HALs required before storage encryption can get unlocked (FBE)
+     class_start early_hal
+ 
+@@ -708,7 +711,8 @@ on property:ro.product.cpu.abilist64=* && property:bootreceiver.enable=1
+ on post-fs-data
+ 
+     # Start checkpoint before we touch data
+-    exec - system system -- /system/bin/vdc checkpoint prepareCheckpoint
++    # ActivityManager's commit at boot completion needs it asked, not answered here.
++    exec_background - system system -- /system/bin/vdc checkpoint prepareCheckpoint
+ 
+     # We chown/chmod /data again so because mount is run as root + defaults
+     chown system system /data
+@@ -757,7 +761,7 @@ on post-fs-data
+     # we can tell keystore to stop allowing use of early-boot keys,
+     # and access its database for the first time to support creation and
+     # use of MAX_BOOT_LEVEL keys.
+-    exec - system system -- /system/bin/vdc keymaster earlyBootEnded
++    exec_background - system system -- /system/bin/vdc keymaster earlyBootEnded
+ 
+     # Multi-installed APEXes are selected using persist props.
+     # Load persist properties and override properties (if enabled) from /data,
+@@ -766,6 +770,23 @@ on post-fs-data
+     mkdir /data/property 0700 root root encryption=Require
+     load_persist_props
+ 
++    # The zygote takes longer to be ready for its first fork than init takes to finish with
++    # /data, so it starts here, beside that work, with what it reads itself: the persistent
++    # properties (the locale), its class path, the mainline flags and its two directories.
++    # It forks the system server once sys.init.data_ready is 1 (zygote-start).
++    mkdir /data/system 0775 system system encryption=Require
++    mkdir /data/system/environ 0700 system system
++    # b/183861600 attempt to fix selinux label before running derive_classpath service
++    restorecon /data/system/environ
++    mkdir /data/dalvik-cache 0771 root root encryption=Require
++    mkdir /data/resource-cache 0771 system system encryption=Require
++    exec_start derive_classpath
++    load_exports /data/system/environ/classpath
++    wait_for_prop init.svc.mainline_aconfigd_init stopped
++    wait_for_prop odsign.verification.done 1
++    setprop sys.init.data_ready 0
++    start zygote
++
+     start logd-reinit
+ 
+     # Some existing vendor rc files use 'on load_persist_props_action' to know
+@@ -1073,7 +1094,6 @@ on post-fs-data
+     perform_apex_config
+ 
+     start system_aconfigd_socket_service
+-    exec_start mainline_aconfigd_init
+     start mainline_aconfigd_socket_service
+ 
+     # Create directories for boot animation.
+@@ -1086,11 +1106,6 @@ on post-fs-data
+     # Set SELinux security contexts on upgrade or policy update.
+     restorecon --recursive --skip-ce /data
+ 
+-    # Define and export *CLASSPATH variables
+-    # Must start before 'odsign', as odsign depends on *CLASSPATH variables
+-    exec_start derive_classpath
+-    load_exports /data/system/environ/classpath
+-
+     # Start the on-device signing daemon, and wait for it to finish, to ensure
+     # ART artifacts are generated if needed.
+     # Must start after 'derive_classpath' to have *CLASSPATH variables set.
+@@ -1128,6 +1143,8 @@ on property:vold.checkpoint_committed=1
+ on zygote-start
+     wait_for_prop odsign.verification.done 1
+     start statsd
++    # Everything a system server finds in /data is there: the zygote may fork it.
++    setprop sys.init.data_ready 1
+     start zygote
+ 
+ # The zygote64_32 secondary zygote is on demand (see init.zygote64_32.rc).
