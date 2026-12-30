@@ -77,6 +77,16 @@ Point your coding agent at this repo if you want to build the project or embed i
 
 Building the Android system image requires a powerful remote x86_64 Linux building machine ([requirements](https://source.android.com/docs/setup/start/requirements)).
 
+## About the name
+
+iDroid Emu is not affiliated with other projects of the same or a similar name.
+
+The name is inspired by the [iDroid Project](https://theapplewiki.com/wiki/IDroid), which ran Android on iOS devices years ago and is close to this project in spirit. We have used the iDroid name since November 20, 2026, and published our source code on December 2, 2026, before the [iDroid.run](https://idroid.run/) project, which runs iOS on Android, appeared on December 9, 2026. The shared name is purely a coincidence.
+
+Another project with a similar name is iDroid PSP, a PSP emulator for Android.
+
+None of these projects are ours, but we are glad to see the emulator community thrive, and we wish them all the best.
+
 ## License
 
 This project is licensed under GPL-2.0-or-later, except where a file's SPDX header says otherwise; see [`LICENSES/`](/LICENSES/).
