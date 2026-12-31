@@ -519,6 +519,31 @@ struct LauncherTests {
         #expect(play([(200, 800, 0), (201, 801, 0.1)]) == .cancel)
     }
 
+    /// A tap in the bar is for the application under it; a swipe takes its
+    /// touch from the application as soon as it is one, up or sideways, and
+    /// one that catches an app on its way back was never the application's.
+    @Test func aTouchIsAndroidsUntilItIsASwipe() {
+        for (x, y) in [(200.0, 760.0), (260.0, 800.0)] {
+            var gesture = LauncherGesture()
+            #expect(!gesture.leavesTouchToAndroid)
+            gesture.begin(at: CGPoint(x: 200, y: 800), time: 0)
+            #expect(gesture.leavesTouchToAndroid)
+            gesture.move(to: CGPoint(x: 203, y: 796), time: 0.05)
+            gesture.tick(at: 1)
+            #expect(gesture.leavesTouchToAndroid)
+            gesture.move(to: CGPoint(x: x, y: y), time: 1.1)
+            #expect(!gesture.leavesTouchToAndroid)
+            // Back where it began, it is still the swipe's.
+            gesture.move(to: CGPoint(x: 200, y: 800), time: 1.2)
+            #expect(!gesture.leavesTouchToAndroid)
+            _ = gesture.end(at: CGPoint(x: 200, y: 800), time: 1.3)
+            #expect(!gesture.leavesTouchToAndroid)
+        }
+        var caught = LauncherGesture()
+        caught.begin(at: CGPoint(x: 200, y: 800), time: 0, caught: CGPoint(x: 0, y: 40))
+        #expect(!caught.leavesTouchToAndroid)
+    }
+
     @Test func aSwipeUpAndAPauseOpensTheCards() {
         let up: [(Double, Double, Double)] = [(200, 800, 0), (200, 760, 0.05), (200, 700, 0.1)]
         let ticks = stride(from: 0.116, to: 0.6, by: 0.016).map { $0 }

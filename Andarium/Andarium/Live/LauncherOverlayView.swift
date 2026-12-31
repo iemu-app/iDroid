@@ -5,9 +5,10 @@ import UIKit
 
 /// The native launcher's views over the guest's display, a subview of it
 /// that covers it and takes no touch of its own but these: in gesture
-/// navigation, every touch that starts in the bottom gesture inset, which
-/// Android never sees (`LauncherGesture`), and there on the device's keyboard
-/// a swipe (`KeyboardSwipes`); the multitasking cards while
+/// navigation, every swipe that starts in the bottom gesture inset
+/// (`LauncherGesture`; until a touch there is one it is Android's as well, so
+/// that a button of an application's under the bar can be tapped), and there
+/// on the device's keyboard a swipe (`KeyboardSwipes`); the multitasking cards while
 /// they show (`LauncherOverviewView`); a large screen's navigation bar,
 /// which it draws (`LauncherBarView`); and Slide Over's handle and tab in
 /// tablet mode (`LauncherSlideOverView`). In three-button navigation the cards
@@ -21,6 +22,8 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     private weak var launcher: NativeLauncher?
     private var gesture = LauncherGesture()
     private weak var tracked: UITouch?
+    /// The touches of the bar that Android has as well.
+    private var passed = Set<UITouch>()
     private var ticker: CADisplayLink?
     /// The app's card as a swipe, an opening or Home moves it.
     private var motion: LauncherMotionView?
@@ -48,7 +51,7 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
         slideOver = LauncherSlideOverView(launcher: launcher)
         super.init(frame: .zero)
         backgroundColor = .clear
-        isMultipleTouchEnabled = false
+        isMultipleTouchEnabled = true
         addSubview(slideOver)
     }
 
@@ -264,8 +267,28 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     // MARK: The gesture bar
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard tracked == nil, let touch = touches.first, gestures else { return }
-        begin(touch, at: touch.location(in: self), time: touch.timestamp)
+        guard gestures else { return }
+        if tracked == nil, let touch = touches.first {
+            begin(touch, at: touch.location(in: self), time: touch.timestamp)
+        }
+        // Another finger beside it is Android's alone.
+        if gesture.leavesTouchToAndroid, overview == nil, motion == nil { pass(touches, with: event) }
+    }
+
+    /// Android has `touches`, which begin, as if they were the display's.
+    private func pass(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let screen = launcher?.displayView else { return }
+        passed.formUnion(touches)
+        screen.touchesBegan(touches, with: event)
+    }
+
+    /// The touches are a swipe's now, or the bar's no more: Android's
+    /// applications hear that theirs were taken away, and do nothing of a tap.
+    private func takeBack(with event: UIEvent? = nil) {
+        guard !passed.isEmpty else { return }
+        let taken = passed
+        passed.removeAll()
+        launcher?.displayView?.touchesCancelled(taken, with: event)
     }
 
     /// A swipe of `touch`, from `point`; one that began on the device's
@@ -316,21 +339,35 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = tracked, touches.contains(touch) else { return }
-        for sample in event?.coalescedTouches(for: touch) ?? [touch] {
-            gesture.move(to: sample.location(in: self), time: sample.timestamp)
+        if let touch = tracked, touches.contains(touch) {
+            for sample in event?.coalescedTouches(for: touch) ?? [touch] {
+                gesture.move(to: sample.location(in: self), time: sample.timestamp)
+            }
+            if !gesture.leavesTouchToAndroid { takeBack(with: event) }
+            follow()
         }
-        follow()
+        let moving = passed.intersection(touches)
+        if !moving.isEmpty { launcher?.displayView?.touchesMoved(moving, with: event) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let touch = tracked, touches.contains(touch) else { return }
-        let outcome = gesture.end(at: touch.location(in: self), time: touch.timestamp)
-        endTracking()
-        finish(outcome)
+        if let touch = tracked, touches.contains(touch) {
+            // The last move may be the one that makes it a swipe.
+            gesture.move(to: touch.location(in: self), time: touch.timestamp)
+            if !gesture.leavesTouchToAndroid { takeBack(with: event) }
+            let outcome = gesture.end(at: touch.location(in: self), time: touch.timestamp)
+            endTracking()
+            finish(outcome)
+        }
+        let ending = passed.intersection(touches)
+        passed.subtract(ending)
+        if !ending.isEmpty { launcher?.displayView?.touchesEnded(ending, with: event) }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let ending = passed.intersection(touches)
+        passed.subtract(ending)
+        if !ending.isEmpty { launcher?.displayView?.touchesCancelled(ending, with: event) }
         guard let touch = tracked, touches.contains(touch) else { return }
         cancelGesture()
     }
@@ -347,6 +384,7 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     }
 
     private func cancelGesture() {
+        takeBack()
         guard tracked != nil else { return }
         gesture.cancel()
         endTracking()

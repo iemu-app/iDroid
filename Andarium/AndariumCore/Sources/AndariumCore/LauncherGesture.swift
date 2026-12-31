@@ -90,6 +90,11 @@ public struct LauncherGesture: Sendable {
         self.track = track
     }
 
+    /// Whether the touch is Android's still: it has moved too little to be a
+    /// swipe. Android's own gesture navigation leaves a touch to the
+    /// application under it as long, and then takes it away.
+    public var leavesTouchToAndroid: Bool { phase == .pending }
+
     /// How far the finger has moved since it went down.
     public var translation: CGPoint {
         guard let last = samples.last else { return .zero }
