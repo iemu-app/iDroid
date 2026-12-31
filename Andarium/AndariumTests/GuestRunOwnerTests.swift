@@ -64,6 +64,30 @@ struct GuestRunOwnerTests {
         #expect(!BackgroundQoSLaunch.raises(in: ["ANDARIUM_BACKGROUND_QOS": "default"]))
     }
 
+    @Test func aStartsRaiseAndASoundsRaiseDoNotEndEachOther() throws {
+        let calls = Recorder()
+        let effects = LiveMediaEffects(
+            queue: DispatchQueue(label: "test.guest-sync"), bound: GuestGPUHoldBound(),
+            raising: { raised in
+                calls.add("raise(\(raised))")
+                return 6
+            },
+            raisesQoS: true, microphone: { _ in })
+        effects.setStartBoost(true)
+        effects.setStartBoost(true)
+        #expect(calls.values == ["raise(true)"], "a start asks once")
+        effects.setBackgroundBoost(true)
+        effects.setStartBoost(false)
+        #expect(calls.values.last == "raise(true)", "the sound's raise outlives the start's")
+        effects.setBackgroundBoost(false)
+        #expect(calls.values.last == "raise(false)")
+        effects.setStartBoost(true)
+        effects.setBackgroundBoost(false)
+        #expect(calls.values.last == "raise(true)", "the start's raise outlives the sound's")
+        effects.setStartBoost(false)
+        #expect(calls.values.last == "raise(false)")
+    }
+
     @Test func aTrimQueuedForARunThatEndedIsNotMadeOnTheNextGuest() throws {
         let calls = Recorder()
         let owner = GuestRunOwner()

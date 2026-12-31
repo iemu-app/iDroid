@@ -199,6 +199,10 @@ final class LiveMediaEffects: MediaBackgroundEffects {
     /// Tells a request from the one that replaced it, so that a retry of the
     /// first does not undo the second.
     private let requests = TrimRequests()
+    /// Who asks for the raise: a sound behind the screen, and a start that
+    /// is waited for.
+    private var raisedForSound = false
+    private var raisedForStart = false
     /// Closes the microphone (true) or gives it back as the person's switch
     /// says (false).
     private let microphone: @MainActor (Bool) -> Void
@@ -334,7 +338,22 @@ final class LiveMediaEffects: MediaBackgroundEffects {
     }
 
     func setBackgroundBoost(_ raised: Bool) {
+        raisedForSound = raised
+        applyRaise()
+    }
+
+    /// Raises the vCPUs for a start, which a person watches until it is
+    /// done: the start goes before other work on the device then, and on the
+    /// faster cores.
+    func setStartBoost(_ raised: Bool) {
+        guard raisedForStart != raised else { return }
+        raisedForStart = raised
+        applyRaise()
+    }
+
+    private func applyRaise() {
         guard raisesQoS else { return }
+        let raised = raisedForSound || raisedForStart
         let changed = raising(raised)
         print("Andarium: guest vCPUs \(raised ? "raised to user-initiated" : "back to their own") (\(changed) thread(s))")
     }

@@ -387,6 +387,7 @@ final class LiveRuntime: RuntimeDriver {
     private(set) var view: GuestMetalView?
     private var geometry: GuestDisplayGeometry?
     private var bootStartedAt = Date()
+    private var startBoostEnd: Task<Void, Never>?
     private(set) var runStartedAt: Date?
     /// The memory, in MiB, the run in progress was started with; what a
     /// refusal of it by the host names.
@@ -1754,6 +1755,23 @@ final class LiveRuntime: RuntimeDriver {
             retainOutput: retainOutput)
     }
 
+    /// The first application a person opens comes right after the start, while
+    /// Android still finishes its own: the raise covers that as well.
+    private func endStartBoostSoon() {
+        startBoostEnd?.cancel()
+        startBoostEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.endStartBoost()
+        }
+    }
+
+    private func endStartBoost() {
+        startBoostEnd?.cancel()
+        startBoostEnd = nil
+        media.effects?.setStartBoost(false)
+    }
+
     func bootScreenClosed() {
         console?.bootScreenClosed()
         hostServices.bootScreenClosed()
@@ -1846,6 +1864,9 @@ final class LiveRuntime: RuntimeDriver {
         for milestone in milestones where model.bootTracker.reach(milestone, atSeconds: seconds) {
             print("Andarium: boot reached \(milestone) at \(seconds) s")
             StartTimes.note("\(milestone)")
+            // Android's init runs, and every vCPU with it.
+            if milestone == .androidStarting { media.effects?.setStartBoost(true) }
+            if milestone == .ready { endStartBoostSoon() }
         }
     }
 
@@ -1861,6 +1882,7 @@ final class LiveRuntime: RuntimeDriver {
         // The boot that follows is another one: it ends an update only by
         // reaching sys.boot_completed itself, and its console is read afresh.
         reachedBootCompleted = false
+        endStartBoost()
         applyScreen()
         androidIsGoingDown = false
         console?.restarted()
@@ -1934,6 +1956,7 @@ final class LiveRuntime: RuntimeDriver {
         console = nil
         background.guestEnded()
         pause.guestDidEnd()
+        endStartBoost()
         endMedia()
         runStop = nil
         pauseEffects.launchHold = nil
@@ -2766,6 +2789,8 @@ final class LiveRuntime: RuntimeDriver {
                 // The output's state as it is now, which the edge decides by.
                 $0.media.audio?.sync()
                 $0.stylus?.release()
+                // Behind the screen the background's rules hold, for a start as well.
+                $0.endStartBoost()
                 $0.pause.didEnterBackground()
                 $0.holdStartClock()
                 $0.updateSpaceWatch()
