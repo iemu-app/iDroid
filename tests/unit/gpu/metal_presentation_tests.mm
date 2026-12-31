@@ -35,6 +35,7 @@
 #include <thread>
 #include <vector>
 
+using uml::gpu::DisplayLayer;
 using uml::gpu::DisplayRotation;
 using uml::gpu::MetalPresentation;
 using uml::gpu::MetalScanout;
@@ -312,6 +313,41 @@ void checkCpuFrames(
     writeCpuFrame(presentation, red);
     require(harness.draw(pixels), "a CPU frame after a clear was not drawn");
     require(allOf(pixels, red), "a CPU frame after a clear was not shown");
+}
+
+/* Before the guest's first scanout the application's Home may already show
+ * as the one layer of a cleared frame. The scanout brings its mode with it, and
+ * takes a while to draw: the frame of the new mode must leave Home where it is
+ * until then, and not cover it with black. */
+void checkLayersAloneAcrossModes(
+    MetalPresentation& presentation, Harness& harness,
+    std::vector<std::uint8_t>& pixels)
+{
+    constexpr Pixel transparent {0, 0, 0, 0};
+    const std::vector<DisplayLayer> home {{
+        .id = 1, .width = framebufferWidth, .height = framebufferHeight,
+        .alpha = 1.0F}};
+    presentation.setCpuFrameLayers(home);
+    presentation.framebuffer().clear();
+    presentation.publishCpuFrame();
+    require(harness.draw(pixels), "layers without a frame were not drawn");
+    require(allOf(pixels, transparent), "layers without a frame were covered");
+    require(presentation.resize(framebufferWidth * 2, framebufferHeight * 2),
+        "the display did not take the scanout's mode");
+    require(harness.draw(pixels), "the new mode's first frame was not drawn");
+    require(allOf(pixels, transparent), "a new mode covered the layers");
+
+    /* The layers of a frame go with it. */
+    presentation.setCpuFrameLayers({});
+    require(accepted(harness.present({
+                .width = sourceWidth, .height = sourceHeight,
+                .layers = home})),
+        "a scanout with a layer was refused");
+    require(harness.draw(pixels), "a scanout with a layer was not drawn");
+    require(presentation.resize(framebufferWidth, framebufferHeight),
+        "the display did not take another mode");
+    require(harness.draw(pixels), "the frame after a scanout's was not drawn");
+    require(allOf(pixels, black), "a new mode kept a scanout's layers");
 }
 
 void checkClearSupersededByNativeFrame(
@@ -725,6 +761,7 @@ int run()
         "a scanout rectangle was not aspect-fitted at its own aspect");
 
     checkCpuFrames(*presentation, harness, pixels);
+    checkLayersAloneAcrossModes(*presentation, harness, pixels);
     checkClearSupersededByNativeFrame(*presentation, harness, pixels);
     checkNativeFrameReleasesFallback(*presentation, harness, pixels);
 

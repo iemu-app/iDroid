@@ -452,8 +452,12 @@ struct MetalPresentationState final :
                     contentWidth = width;
                     contentHeight = height;
                     latestTexture = nil;
+                    /* Layers shown without a frame outlast the mode: the
+                     * guest's first scanout brings its own and may take long
+                     * to draw. A frame's layers go with the frame. */
+                    if (!latestIsCpu)
+                        latestLayers.clear();
                     latestIsCpu = true;
-                    latestLayers.clear();
                     ++latestContentGeneration;
                     ++latestPresentationGeneration;
                 }
