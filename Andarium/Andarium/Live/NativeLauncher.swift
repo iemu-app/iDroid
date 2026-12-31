@@ -509,8 +509,8 @@ final class NativeLauncher {
             screen.addSubview(overlayFrame)
             screen.reloadDisplayLayerViews()
             // Under the boot screen, which has its window dark, Home looks as it will once that is gone.
-            if !connectedNow, let style = screen.window?.windowScene?.traitCollection.userInterfaceStyle {
-                homeContainer.overrideUserInterfaceStyle = style
+            if !connectedNow, let window = screen.window {
+                homeContainer.overrideUserInterfaceStyle = appearanceUnderBootScreen(of: window)
             }
         }
         updateInsets()

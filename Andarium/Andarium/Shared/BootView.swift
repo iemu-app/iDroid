@@ -642,6 +642,11 @@ struct PulsingDot: View {
     }
 }
 
+/// The appearance of `window` without the dark one the boot screen gives it.
+@MainActor func appearanceUnderBootScreen(of window: UIWindow) -> UIUserInterfaceStyle {
+    DarkWindow.looked(window) ?? window.traitCollection.userInterfaceStyle
+}
+
 /// Puts a dark appearance on the window the boot screen is in, for as long as
 /// it is there. Windows are counted, so a screen that replaces another in the
 /// window leaves the appearance it was given back and not the dark one.
@@ -654,9 +659,12 @@ private struct DarkWindow: UIViewRepresentable {
         weak var window: UIWindow?
         var users = 0
         let before: UIUserInterfaceStyle
+        /// How the window looked, which the scene no longer says on a Mac.
+        let looked: UIUserInterfaceStyle
         init(window: UIWindow) {
             self.window = window
             before = window.overrideUserInterfaceStyle
+            looked = window.traitCollection.userInterfaceStyle
         }
     }
 
@@ -673,6 +681,11 @@ private struct DarkWindow: UIViewRepresentable {
         }
         loan.users += 1
         window.overrideUserInterfaceStyle = .dark
+    }
+
+    @MainActor static func looked(_ window: UIWindow) -> UIUserInterfaceStyle? {
+        guard let loan = loans[ObjectIdentifier(window)], loan.window === window else { return nil }
+        return loan.looked
     }
 
     @MainActor static func give(_ window: UIWindow) {
