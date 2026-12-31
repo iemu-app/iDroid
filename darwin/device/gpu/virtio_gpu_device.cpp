@@ -1708,8 +1708,13 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
     /* A layer the list no longer names takes its last picture with it. */
     hostVideoLayers_.keepOnly(std::span(layers.data(), regionCount));
     /* No flush follows while the guest composes nothing of its own. */
-    if (layersAlone_)
+    if (layersAlone_ && !displayLayers_.empty()) {
         presentLayersAlone();
+    } else if (layersAlone_) {
+        /* Most often the guest is about to draw everything itself. */
+        UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
+        UML_GPU_DISPLAY.clearUnlessFollowed();
+    }
     for (std::uint32_t index = 0; index < shadowCount; ++index)
         lookUpVideoShadow(list->records[shadows[index]]);
     return success;

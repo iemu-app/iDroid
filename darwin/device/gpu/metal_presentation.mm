@@ -82,6 +82,10 @@ struct DisplayLayersHub final {
 
 } // namespace
 
+/* How long a frame of nothing but layers stays once they are gone and no
+ * frame has followed. The guest's next one was 1 to 2 ms behind on a Mac. */
+constexpr std::int64_t layersGoneNanoseconds = 100LL * NSEC_PER_MSEC;
+
 struct MetalPresentationState final :
     public std::enable_shared_from_this<MetalPresentationState> {
     MetalPresentationState(std::uint32_t width, std::uint32_t height)
@@ -151,6 +155,40 @@ struct MetalPresentationState final :
             } catch (...) {
                 latestLayers.clear();
             }
+            ++latestContentGeneration;
+            ++latestPresentationGeneration;
+        }
+        markTapDirty();
+        requestRedraw();
+    }
+
+    /* The layers shown alone are gone. The frame that takes their place
+     * follows within a few milliseconds, so nothing is shown in between;
+     * where none follows, the display is empty and goes black. */
+    void layersGone() noexcept
+    {
+        std::uint64_t generation = 0;
+        {
+            std::lock_guard lock(presentationMutex);
+            cpuFrameLayers.clear();
+            generation = latestContentGeneration;
+        }
+        const auto weak = weak_from_this();
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, layersGoneNanoseconds),
+            dispatch_get_main_queue(), ^{
+                if (const auto state = weak.lock())
+                    state->showNothingSince(generation);
+            });
+    }
+
+    void showNothingSince(std::uint64_t generation) noexcept
+    {
+        {
+            std::lock_guard lock(presentationMutex);
+            if (latestContentGeneration != generation)
+                return;
+            latestLayers.clear();
             ++latestContentGeneration;
             ++latestPresentationGeneration;
         }
@@ -687,14 +725,19 @@ struct MetalPresentationState final :
                  * the application's views beneath show through the regions
                  * the guest left transparent, and it is shown in the Core
                  * Animation transaction in which the application moves
-                 * them. */
+                 * them. So is the first frame without any: the views go in
+                 * its transaction, and an earlier frame, transparent where
+                 * they were, would show the black behind them. */
                 CAMetalLayer* metalLayer = view != nil ?
                     static_cast<CAMetalLayer*>(view.layer) : nil;
                 const bool holes = metalLayer != nil && !activeLayers.empty();
-                if (metalLayer != nil && holes != layersShown) {
+                const bool viewsMove =
+                    metalLayer != nil && (holes || layersShown);
+                if (metalLayer != nil && holes != layersShown)
                     metalLayer.opaque = !holes;
-                    metalLayer.presentsWithTransaction = holes;
-                }
+                if (metalLayer != nil &&
+                    metalLayer.presentsWithTransaction != viewsMove)
+                    metalLayer.presentsWithTransaction = viewsMove;
                 if (holes)
                     clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
                 if (useCpu) {
@@ -766,7 +809,7 @@ struct MetalPresentationState final :
                         viewport);
                 }
                 [encoder endEncoding];
-                if (metalLayer != nil && (holes || layersShown)) {
+                if (viewsMove) {
                     layersShown = holes;
                     drawnLayerTexture = holes ? sourceTexture : nil;
                     drawnLayersAlone = holes && sourceTexture == nil;
@@ -788,7 +831,7 @@ struct MetalPresentationState final :
                     }];
                 }
 #endif
-                if (!holes)
+                if (!viewsMove)
                     [buffer presentDrawable:drawable];
                 auto state = shared_from_this();
                 [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
@@ -798,7 +841,7 @@ struct MetalPresentationState final :
                         contentGeneration, presentationGeneration);
                 }];
                 [buffer commit];
-                if (holes) {
+                if (viewsMove) {
                     [buffer waitUntilScheduled];
                     [drawable present];
                 }
@@ -1133,6 +1176,11 @@ void MetalPresentation::setCpuFrameLayers(
 void MetalPresentation::publishCpuFrame() noexcept
 {
     state_->publishCpuFrame();
+}
+
+void MetalPresentation::layersGone() noexcept
+{
+    state_->layersGone();
 }
 
 PresentOutcome MetalPresentation::present(

@@ -71,6 +71,7 @@ public:
     /* The cleared frames, the layers of the last one and whether the guest's
      * display is on. */
     std::uint32_t clears {};
+    std::uint32_t clearsUnlessFollowed {};
     std::vector<DisplayLayer> clearedLayers;
     bool scanoutActive {};
     unsigned cpuFrames {};
@@ -95,6 +96,7 @@ public:
         ++clears;
         clearedLayers = cpuFrameLayers;
     }
+    void clearUnlessFollowed() noexcept override { ++clearsUnlessFollowed; }
     void setGuestScanoutActive(bool active) noexcept override
     {
         scanoutActive = active;
@@ -1011,10 +1013,12 @@ void layersAloneAreShownWithoutAScanout()
     require(display.clears == cleared + 2U &&
             display.clearedLayers == expected(moved),
         "a layer that moved alone was not shown");
+    /* The frame after them follows its list. */
     require(guest.setLayers({}) == GpuResponse::okNoData,
         "an empty list was refused");
-    require(display.clearedLayers.empty() && display.scanoutActive,
-        "a layer that went stayed");
+    require(display.clears == cleared + 2U &&
+            display.clearsUnlessFollowed == 1U && display.scanoutActive,
+        "layers that went were cleared before the frame after them");
 
     /* The guest has a picture of its own again. */
     require(guest.setLayers(home) == GpuResponse::okNoData,

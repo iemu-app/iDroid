@@ -126,6 +126,11 @@ void NativeDisplay::clear() noexcept
     state_->presentation.publishCpuFrame();
 }
 
+void NativeDisplay::clearUnlessFollowed() noexcept
+{
+    state_->presentation.layersGone();
+}
+
 void NativeDisplay::setCpuFrameLayers(
     const std::vector<DisplayLayer>& layers) noexcept
 {

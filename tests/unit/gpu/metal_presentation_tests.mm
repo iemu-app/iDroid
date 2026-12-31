@@ -153,6 +153,20 @@ public:
         return presentation_.present(scanout);
     }
 
+    /* Whether a draw finds no new frame. */
+    [[nodiscard]] bool idle()
+    {
+        const auto before = presentation_.statistics().presentedFrames;
+        const auto wait = [] {
+            [NSRunLoop.currentRunLoop
+                runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        };
+        wait();
+        [view_ draw];
+        wait();
+        return presentation_.statistics().presentedFrames == before;
+    }
+
     /* Draws the newest frame and returns the drawable's pixels, or nothing
      * when this host gives an offscreen view no drawables. A draw can find
      * the previous frame still retiring, so it is retried until a new frame
@@ -348,6 +362,45 @@ void checkLayersAloneAcrossModes(
         "the display did not take another mode");
     require(harness.draw(pixels), "the frame after a scanout's was not drawn");
     require(allOf(pixels, black), "a new mode kept a scanout's layers");
+}
+
+/* The guest names no layer any more just before the frame in which it draws
+ * everything itself: Home stays until that frame, and goes by itself only where
+ * none follows. */
+void checkLayersAloneThatGo(
+    MetalPresentation& presentation, Harness& harness,
+    std::vector<std::uint8_t>& pixels)
+{
+    const auto wait = [] {
+        [NSRunLoop.currentRunLoop
+            runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    };
+    const auto showHome = [&] {
+        presentation.setCpuFrameLayers({{
+            .id = 1, .width = framebufferWidth, .height = framebufferHeight,
+            .alpha = 1.0F}});
+        presentation.framebuffer().clear();
+        presentation.publishCpuFrame();
+        require(harness.draw(pixels), "layers without a frame were not drawn");
+        require(allOf(pixels, Pixel {0, 0, 0, 0}),
+            "layers without a frame were covered");
+    };
+    showHome();
+    presentation.layersGone();
+    require(harness.idle(), "layers that went took their frame with them");
+    require(accepted(harness.present(
+                {.width = sourceWidth, .height = sourceHeight})),
+        "the frame after the layers was refused");
+    require(harness.draw(pixels), "the frame after the layers was not drawn");
+    require(pixelIs(pixels, 0, 0, red), "the frame after the layers was not shown");
+    wait();
+    require(harness.idle(), "layers that went cleared the frame after them");
+
+    showHome();
+    presentation.layersGone();
+    wait();
+    require(harness.draw(pixels), "layers that went without a frame stayed");
+    require(allOf(pixels, black), "a display without anything was not black");
 }
 
 void checkClearSupersededByNativeFrame(
@@ -762,6 +815,7 @@ int run()
 
     checkCpuFrames(*presentation, harness, pixels);
     checkLayersAloneAcrossModes(*presentation, harness, pixels);
+    checkLayersAloneThatGo(*presentation, harness, pixels);
     checkClearSupersededByNativeFrame(*presentation, harness, pixels);
     checkNativeFrameReleasesFallback(*presentation, harness, pixels);
 

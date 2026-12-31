@@ -62,6 +62,7 @@ public:
     [[nodiscard]] bool claimResizeNotification() noexcept override;
     void releaseResizeNotification() noexcept override;
     void clear() noexcept override;
+    void clearUnlessFollowed() noexcept override;
     void update(
         std::span<const std::uint8_t> source,
         std::uint32_t sourceWidth,

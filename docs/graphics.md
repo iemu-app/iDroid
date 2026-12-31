@@ -144,6 +144,10 @@ that shows it.
   list names a layer is a frame with nothing of its own left: the regions stay,
   over a transparent frame. A display that goes off submits an empty list
   first.
+- An empty list after such a frame is most often followed by a frame the guest
+  draws all of. The last picture stays until it comes, and the display goes
+  black only where none has come after 0.1 s. The first frame without regions
+  is still shown in the Core Animation transaction, in which the views go.
 - The runtime tells the application each frame's regions before it is shown
   (`set_display_layers_callback`, runtime API 66), and answers the frame's
   opacity at a guest pixel (`display_alpha_at`).

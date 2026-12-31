@@ -256,6 +256,11 @@ public:
         return std::nullopt;
     }
     virtual void clear() noexcept = 0;
+    /* The layers a cleared display showed alone are gone. The guest names the
+     * layers of a frame just before the frame, so a display that shows layers
+     * keeps the picture for the moment until it comes, and clears where none
+     * does. */
+    virtual void clearUnlessFollowed() noexcept { clear(); }
     /* Whether the guest has its primary scanout on. The device sets it when
      * the guest binds a resource to the scanout and clears it when the guest
      * unbinds it, which an Android screen turning off does through its

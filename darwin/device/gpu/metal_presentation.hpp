@@ -75,6 +75,9 @@ public:
     /* The display layers of the CPU frame the next publishCpuFrame shows. */
     void setCpuFrameLayers(const std::vector<DisplayLayer>& layers) noexcept;
     void publishCpuFrame() noexcept;
+    /* The layers of the last CPU frame, which showed nothing else, are gone:
+     * it stays until the next frame, or shortly, where none follows. */
+    void layersGone() noexcept;
     [[nodiscard]] PresentOutcome present(
         const MetalScanout& scanout) noexcept;
     /* `budget` is what the draw may still wait for a drawable: it asks the
