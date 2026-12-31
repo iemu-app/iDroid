@@ -73,7 +73,9 @@ class AppIconTests(unittest.TestCase):
         names = re.findall(r'"ASSETCATALOG_COMPILER_APPICON_NAME":\s*"([^"]+)"',
                            PROJECT.read_text(encoding="utf-8"))
         self.assertTrue(names)
-        self.assertEqual(set(names), {DOCUMENT.stem})
+        self.assertEqual(set(names), {"$(APP_ICON_NAME)"})
+        branding = (REPOSITORY / "Andarium/Config/Branding.xcconfig").read_text(encoding="utf-8")
+        self.assertIn(f"APP_ICON_NAME = {DOCUMENT.stem}\n", branding)
         documents = sorted(p.name for p in (REPOSITORY / "Andarium").rglob("*.icon"))
         self.assertEqual(documents, [DOCUMENT.name])
 

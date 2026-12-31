@@ -282,6 +282,8 @@ private struct LauncherLetterIndex: View {
     let letters: [String]
     let jump: (String) -> Void
     @State private var last: String?
+    /// How often a section came up: each time ticks.
+    @State private var jumps = 0
 
     private static let alphabet = (UInt8(ascii: "A")...UInt8(ascii: "Z")).map { String(UnicodeScalar($0)) } + ["#"]
 
@@ -307,13 +309,14 @@ private struct LauncherLetterIndex: View {
                 let index = min(max(Int(value.location.y / row), 0), count - 1)
                 guard let letter = section(for: Self.alphabet[index]), letter != last else { return }
                 last = letter
+                jumps += 1
                 jump(letter)
             }.onEnded { _ in last = nil })
             .frame(height: height)
             .frame(maxHeight: .infinity)
         }
         .frame(width: 24)
-        .sensoryFeedback(.selection, trigger: last) { _, new in new != nil }
+        .interfaceFeedback(.selection, trigger: jumps)
         // The sections' headers are what VoiceOver goes by.
         .accessibilityHidden(true)
     }

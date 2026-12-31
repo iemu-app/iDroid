@@ -38,6 +38,7 @@ INTERFACE_CALL = re.compile(r"\.interfaceFeedback\(")
 SITES = {
     "Andarium/Andarium/Shared/SideKeys.swift": 3,
     "Andarium/Andarium/Shared/Ruler.swift": 1,
+    "Andarium/Andarium/Live/LauncherSearchView.swift": 1,
 }
 
 ROOT = Path(__file__).resolve().parents[3]
