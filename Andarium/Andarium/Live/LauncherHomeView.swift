@@ -110,13 +110,38 @@ final class LauncherHomeModel {
 
     /// The page the pager shows.
     var page: LauncherPagerPage? = .screen(0)
-    /// The App Library's list, searched.
+    /// The pager is moving: a field that takes the keyboard now would stop it
+    /// between two pages, as UIKit scrolls to show it.
+    @ObservationIgnored var pageTurning = false
+    /// A search is open: Home's, or the App Library's with its list.
     var searchOpen = false {
         didSet { if searchOpen != oldValue { panelChanged() } }
     }
     var query = ""
-    /// The search field takes the keyboard as the list opens.
-    var searchOnOpen = false
+    /// The search is the App Library's, not Home's.
+    var searchesLibrary = false
+    /// How far down a finger has pulled a search out, in points; 0 without one.
+    var searchPull: CGFloat = 0
+    /// The pull that has a search all the way out.
+    static let searchTravel: CGFloat = 200
+    /// How far a search is out, 0 to 1: as the finger pulls it, or open. An app
+    /// dragged out of it onto Home hides it.
+    private var out: Double {
+        leftLibrary ? 0 : searchOpen ? 1 : min(1, Double(searchPull / Self.searchTravel))
+    }
+    /// Home's search over it, and the App Library's over its page.
+    var searchOut: Double { searchesLibrary ? 0 : out }
+    var libraryOut: Double { searchesLibrary ? out : 0 }
+    /// The pages whose content is scrolled down from its top, where a finger
+    /// going down scrolls it back.
+    @ObservationIgnored private(set) var scrolledDown: Set<LauncherPagerPage> = []
+
+    func scrolled(_ page: LauncherPagerPage, down: Bool) {
+        if down { scrolledDown.insert(page) } else { scrolledDown.remove(page) }
+    }
+
+    /// How far what the finger pulls has come down, ever less of its way.
+    var searchDrop: CGFloat { 110 * (1 - 1 / (1 + searchPull * 0.0045)) }
     var openFolder: String? {
         didSet { if (openFolder != nil) != (oldValue != nil) { panelChanged() } }
     }
@@ -239,18 +264,33 @@ final class LauncherHomeModel {
         launched()
     }
 
-    /// The App Library's list, its search field taking the keyboard when `searching`.
-    func openSearch(searching: Bool = true) {
-        searchOnOpen = searching
+    /// Home's search, as Spotlight's, or the App Library's with its list
+    /// (`library`); its field takes the keyboard.
+    func openSearch(library: Bool = false) {
+        searchesLibrary = library
         openFolder = nil
         picker = nil
         openLibraryFolder = nil
-        withAnimation(.spring(duration: 0.35)) { searchOpen = true }
+        withAnimation(.spring(duration: 0.35)) {
+            searchOpen = true
+            searchPull = 0
+        }
     }
 
     func closeSearch() {
         withAnimation(.spring(duration: 0.3)) { searchOpen = false }
         query = ""
+    }
+
+    /// The finger that pulled the search out let go of it: it opens where the
+    /// pull went far enough, or would by its speed (`projected`), or goes back.
+    func endSearchPull(projected: CGFloat) {
+        guard searchPull > 0 else { return }
+        if searchPull >= Self.searchTravel * 0.6 || projected >= Self.searchTravel * 1.4 {
+            openSearch(library: searchesLibrary)
+        } else {
+            withAnimation(.spring(duration: 0.3)) { searchPull = 0 }
+        }
     }
 
     /// The App Library, the last page.
@@ -655,8 +695,9 @@ enum LauncherBackground {
 
 /// The native Home: the Today page of widgets, the screens of the launcher's
 /// apps, folders and widgets on a grid, and the App Library, paged sideways,
-/// with the page dots and the dock below the screens. A pull down on a
-/// screen opens the App Library's list with its search; a long press on an
+/// with the search button, which is the page dots while the page turns, and
+/// the dock below the screens. The button and a pull down on a screen or the
+/// Today page open the search, over Home blurred; a long press on an
 /// empty place opens the widget picker. An app dragged onto another makes a
 /// folder with it (on a screen or in the dock), onto a folder joins it;
 /// anything dragged elsewhere goes to the cell, the dock's place or the
@@ -664,6 +705,11 @@ enum LauncherBackground {
 struct LauncherHomeView: View {
     @Bindable var model: LauncherHomeModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// A finger is on the pager, and whether it pulls the search out; nil
+    /// before it is known.
+    @GestureState private var pulling = false
+    @State private var pullTaken: Bool?
 
     var body: some View {
         GeometryReader { geometry in
@@ -673,26 +719,43 @@ struct LauncherHomeView: View {
                 : LauncherGrid.fitting(width: area.width, height: area.height)
             let screens = model.screens(on: grid)
             let onScreen = if case .screen = model.page ?? .screen(0) { true } else { false }
+            // Under its search Home is only a blur, but for an app dragged out
+            // of it onto Home. The App Library's search is on its own page.
+            let searching = model.searchOpen && !model.searchesLibrary && !model.leftLibrary
+            let out = model.searchOut
             ZStack(alignment: .topLeading) {
                 LauncherBackground.view(dark: colorScheme == .dark)
-                pager(screens, grid: grid, area: area, size: size)
-                // The dots and the dock stay in the view and follow the page,
-                // so what shows is the page's whatever animation was cut short.
-                LauncherPageDots(model: model, count: screens.count)
-                    .frame(width: size.width, height: LauncherHomeMetrics.dots)
-                    .offset(y: LauncherHomeMetrics.dotsTop(size, model: model))
-                    .opacity(onScreen ? 1 : 0)
-                    .allowsHitTesting(onScreen)
-                    .accessibilityHidden(!onScreen)
-                if model.showsDock {
-                    let height = LauncherHomeMetrics.dockHeight(model)
-                    LauncherDockBar(model: model, floating: false)
-                        .frame(width: size.width, height: height)
-                        .offset(y: size.height - model.insets.bottom - (onScreen ? height : 0))
-                        .opacity(onScreen && !model.dockOut ? 1 : 0)
+                ZStack(alignment: .topLeading) {
+                    pager(screens, grid: grid, area: area, size: size)
+                        .blur(radius: 24 * out)
+                        .accessibilityHidden(searching)
+                    // The dots and the dock stay in the view and follow the page,
+                    // so what shows is the page's whatever animation was cut short.
+                    LauncherPageDots(model: model, count: screens.count)
+                        .frame(width: size.width, height: LauncherHomeMetrics.dots)
+                        .offset(y: LauncherHomeMetrics.dotsTop(size, model: model))
+                        // The button becomes the search's field.
+                        .opacity(onScreen ? 1 - LauncherHomeMetrics.ramp(out, from: 0.6, to: 0.85) : 0)
                         .allowsHitTesting(onScreen)
-                        .accessibilityHidden(!onScreen)
+                        .accessibilityHidden(!onScreen || searching)
+                    if model.showsDock {
+                        let height = LauncherHomeMetrics.dockHeight(model)
+                        LauncherDockBar(model: model, floating: false)
+                            .frame(width: size.width, height: height)
+                            .offset(y: size.height - model.insets.bottom - (onScreen ? height : 0))
+                            .opacity(onScreen && !model.dockOut ? 1 : 0)
+                            .blur(radius: 24 * out)
+                            .allowsHitTesting(onScreen)
+                            .accessibilityHidden(!onScreen || searching)
+                    }
                 }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .scaleEffect(1 - 0.06 * out)
+                .offset(y: model.searchesLibrary ? 0 : model.searchDrop * 0.4)
+                .allowsHitTesting(!searching)
+                (colorScheme == .dark ? Color.black : Color.white)
+                    .opacity(0.35 * out)
+                    .allowsHitTesting(false)
                 panels(size: size, grid: grid)
             }
             .animation(.easeInOut(duration: 0.25), value: onScreen)
@@ -722,11 +785,11 @@ struct LauncherHomeView: View {
                 .allowsHitTesting(!model.leftLibrary)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
         }
-        if model.searchOpen {
-            LauncherSearchView(model: model)
+        if model.searchOpen || model.searchPull > 0, !model.searchesLibrary {
+            LauncherSpotlightView(model: model, size: size)
                 .opacity(model.leftLibrary ? 0 : 1)
-                .allowsHitTesting(!model.leftLibrary)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(model.searchOpen && !model.leftLibrary)
+                .transition(.opacity)
         }
         if model.picker != nil {
             LauncherWidgetPicker(model: model, size: size)
@@ -745,6 +808,22 @@ struct LauncherHomeView: View {
                     if shown, !model.dragging { proxy.scrollTo(model.page ?? .screen(0)) }
                 }
                 .onChange(of: size) { proxy.scrollTo(model.page ?? .screen(0)) }
+                .onScrollPhaseChange { before, phase, context in
+                    model.pageTurning = phase != .idle
+                    guard phase == .idle, size.width > 0 else { return }
+                    let all = model.pages(screens.count)
+                    let offset = context.geometry.contentOffset.x / size.width
+                    let turned = Int(offset.rounded())
+                    let index = layoutDirection == .rightToLeft ? all.count - 1 - turned : turned
+                    guard all.indices.contains(index) else { return }
+                    if abs(offset - CGFloat(turned)) > 0.01 {
+                        // Something stopped the pager between two pages.
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(model.page ?? all[index]) }
+                    } else if before == .decelerating || before == .interacting, model.page != all[index] {
+                        // The page is the one a finger left the pager on.
+                        model.page = all[index]
+                    }
+                }
                 // A guest whose offer brings the Today page in front of the
                 // screens, or takes it away, leaves Home on its page.
                 .onChange(of: model.showsToday) {
@@ -780,18 +859,55 @@ struct LauncherHomeView: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $model.page)
         .scrollIndicators(.hidden)
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-            // Down on a screen, and more down than sideways: the App Library's search, as Spotlight opens.
-            guard case .screen = model.page ?? .screen(0), !model.dragging else { return }
-            let down = value.translation.height
-            if down > 60, down > abs(value.translation.width) * 1.5 { model.openSearch() }
-        })
+        .scrollDismissesKeyboard(.immediately)
+        // The App Library's search goes with its page, as iOS's does; a drag
+        // out of its list needs it until the drop.
+        .onChange(of: model.page) { _, page in
+            if page != .library, model.searchOpen, model.searchesLibrary, !model.dragging { model.closeSearch() }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 10)
+            .updating($pulling) { _, pulling, _ in pulling = true }
+            .onChanged { pullSearch(by: $0.translation) }
+            .onEnded { value in
+                pullTaken = nil
+                model.endSearchPull(projected: value.predictedEndTranslation.height)
+            })
+        .onChange(of: pulling) { _, pulling in
+            // A drag that UIKit took away ends without a word.
+            if !pulling, pullTaken != nil {
+                pullTaken = nil
+                model.endSearchPull(projected: 0)
+            }
+        }
+    }
+
+    /// A finger that goes down on a page at its top, and more down than
+    /// sideways as it sets out, pulls the search out, as it does Spotlight: the
+    /// App Library's on its page, Home's on a screen and the Today page.
+    private func pullSearch(by translation: CGSize) {
+        let page = model.page ?? .screen(0)
+        guard !model.dragging, !model.searchOpen else {
+            if model.searchPull > 0 { model.endSearchPull(projected: 0) }
+            pullTaken = false
+            return
+        }
+        if pullTaken == nil {
+            pullTaken = translation.height > abs(translation.width) * 1.5 && !model.scrolledDown.contains(page)
+            if pullTaken == true { model.searchesLibrary = page == .library }
+        }
+        guard pullTaken == true else { return }
+        model.searchPull = max(translation.height - 10, 0)
     }
 }
 
 /// Home's measures, in points.
 enum LauncherHomeMetrics {
     static let dots: CGFloat = 28
+
+    /// 0 up to `from`, 1 past `to`, and evenly between.
+    static func ramp(_ value: Double, from: Double, to: Double) -> Double {
+        min(max((value - from) / (to - from), 0), 1)
+    }
 
     /// The dock's height, with its margin below.
     static func dockHeight(_ model: LauncherHomeModel) -> CGFloat {
@@ -823,26 +939,56 @@ enum LauncherHomeMetrics {
     }
 }
 
-/// The dots of Home's screens, the one shown bright.
+/// The search button above the dock, which is the dots of Home's screens, the
+/// one shown bright, for a moment after the page turned and while a drag is
+/// over Home, as iOS's is.
 private struct LauncherPageDots: View {
     let model: LauncherHomeModel
     let count: Int
+    @State private var turned = false
+    @State private var rest: Task<Void, Never>?
 
     var body: some View {
         let current = if case let .screen(index) = model.page ?? .screen(0) { index } else { -1 }
-        HStack(spacing: 8) {
-            if count > 1 {
-                ForEach(0..<count, id: \.self) { index in
-                    Circle()
-                        .fill(.primary.opacity(index == current ? 0.8 : 0.3))
-                        .frame(width: 7, height: 7)
+        let dots = count > 1 && (turned || model.dragging)
+        ZStack {
+            if dots {
+                HStack(spacing: 8) {
+                    ForEach(0..<count, id: \.self) { index in
+                        Circle()
+                            .fill(.primary.opacity(index == current ? 0.8 : 0.3))
+                            .frame(width: 7, height: 7)
+                    }
                 }
+                .frame(height: LauncherHomeMetrics.dots)
+                .padding(.horizontal, 12)
+                .background(.ultraThinMaterial, in: Capsule())
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            } else {
+                Button { model.openSearch() } label: {
+                    Label(String(localized: "Search"), systemImage: "magnifyingglass")
+                        .font(.footnote)
+                        .imageScale(.small)
+                        .labelIconToTitleSpacing(4)
+                        .frame(height: LauncherHomeMetrics.dots)
+                        .padding(.horizontal, 12)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .contentShape(Rectangle().inset(by: -8))
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(count > 1 ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.clear), in: Capsule())
-        .accessibilityHidden(true)
+        .animation(.easeInOut(duration: 0.2), value: dots)
+        .onChange(of: model.page) {
+            turned = true
+            rest?.cancel()
+            rest = Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                if !Task.isCancelled { turned = false }
+            }
+        }
     }
 }
 

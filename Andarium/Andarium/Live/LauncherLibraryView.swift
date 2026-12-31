@@ -5,7 +5,8 @@ import SwiftUI
 import UIKit
 
 /// The App Library, Home's last page (`LauncherLibrary`): a search field
-/// that opens its list, then the suggestions, the apps added lately and a
+/// that opens its list over the page (`LauncherLibrarySearchView`), as a pull
+/// down does under the finger, then the suggestions, the apps added lately and a
 /// folder for each category, each a tile of its first apps, which a tap
 /// opens; a folder of more than four shows three and the next four small,
 /// whose tap opens the folder. Nothing on it is edited; an app dragged from
@@ -13,31 +14,51 @@ import UIKit
 struct LauncherLibraryView: View {
     let model: LauncherHomeModel
     let size: CGSize
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let searching = model.searchOpen && model.searchesLibrary && !model.leftLibrary
+        ZStack {
+            tiles(searching: searching)
+                .allowsHitTesting(!searching)
+                .accessibilityHidden(searching)
+            (colorScheme == .dark ? Color.black : Color.white)
+                .opacity(0.35 * model.libraryOut)
+                .allowsHitTesting(false)
+            if model.searchOpen || model.searchPull > 0, model.searchesLibrary {
+                LauncherLibrarySearchView(model: model)
+                    .opacity(LauncherHomeMetrics.ramp(model.libraryOut, from: 0.3, to: 0.95))
+                    .allowsHitTesting(searching)
+                    .accessibilityHidden(!searching)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func tiles(searching: Bool) -> some View {
         let library = model.library
         let side: CGFloat = 20
         let spacing: CGFloat = 20
         let usable = min(size.width - side * 2, 1100)
         let columns = max(2, Int((usable + spacing) / (170 + spacing)))
         let tile = (usable - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-        ScrollView {
+        return ScrollView {
             VStack(spacing: 20) {
-                Button { model.openSearch() } label: {
+                Button { model.openSearch(library: true) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .accessibilityHidden(true)
                         Text(String(localized: "App Library"))
-                        Spacer(minLength: 0)
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
                     .background(.thinMaterial, in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Search"))
+                // The list's own field takes its place once it is open.
+                .opacity(searching ? 0 : 1)
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(tile), spacing: spacing), count: columns),
                           spacing: 18) {
                     if !library.suggestions.isEmpty {
@@ -53,6 +74,8 @@ struct LauncherLibraryView: View {
                                             apps: folder.apps, panel: .category(folder.category), size: tile)
                     }
                 }
+                .blur(radius: 24 * model.libraryOut)
+                .scaleEffect(1 - 0.06 * model.libraryOut, anchor: .top)
             }
             .frame(width: usable)
             .padding(.top, model.insets.top + 8)
@@ -60,6 +83,9 @@ struct LauncherLibraryView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 1 - $0.contentInsets.top } action: { _, down in
+            model.scrolled(.library, down: down)
+        }
     }
 }
 
@@ -269,6 +295,9 @@ struct LauncherTodayView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 1 - $0.contentInsets.top } action: { _, down in
+            model.scrolled(.today, down: down)
+        }
         .background {
             Rectangle()
                 .fill(.ultraThinMaterial)

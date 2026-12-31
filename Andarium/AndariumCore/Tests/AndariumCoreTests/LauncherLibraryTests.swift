@@ -183,6 +183,23 @@ struct LauncherLibraryTests {
         #expect(few.suggestions.map(\.label) == ["Busy", "Old", "Task"])
     }
 
+    @Test func theSearchSuggestsMoreAndNeverLessThanARow() {
+        let used = (1...10).map {
+            Self.app("App\($0)", details: LauncherAppDetails(version: 1, used: 1_000 * $0, usage: $0))
+        }
+        let library = LauncherLibrary.make(used, cache: LauncherCategoryCache())
+        #expect(library.suggestions.map(\.label) == ["App10", "App9", "App8", "App7"])
+        #expect(library.searchSuggestions.map(\.label)
+            == ["App10", "App9", "App8", "App7", "App6", "App5", "App4", "App3"])
+        // A row of the first by name, none twice, where few were used; all there are where that is less.
+        let fresh = [Self.app("D"), Self.app("C"), Self.app("E"), Self.app("B"), used[0]]
+        let first = LauncherLibrary.make(fresh, cache: LauncherCategoryCache())
+        #expect(first.suggestions.map(\.label) == ["App1"])
+        #expect(first.searchSuggestions.map(\.label) == ["App1", "B", "C", "D"])
+        let two = LauncherLibrary.make(Array(fresh.prefix(2)), cache: LauncherCategoryCache())
+        #expect(two.searchSuggestions.map(\.label) == ["C", "D"])
+    }
+
     @Test func recentlyAddedLeavesOutTheImagesOwnApps() {
         let day = 24 * 3600 * 1000
         let start = 1_700_000_000_000

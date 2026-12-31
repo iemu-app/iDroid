@@ -15686,41 +15686,6 @@
         }
       }
     },
-    "No Recent Items" : {
-      "comment" : "What the multitasking cards show when Android has no recent apps.",
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sin elementos recientes"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近の項目はありません"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无最近项目"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有最近項目"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لا توجد عناصر حديثة"
-          }
-        }
-      }
-    },
     "No Results" : {
       "comment" : "The app drawer of the native Home when no app's name holds what was typed.",
       "localizations" : {
@@ -20168,7 +20133,7 @@
       }
     },
     "Search" : {
-      "comment" : "A widget of the native Home: a search box for apps and the web; also its placeholder.",
+      "comment" : "The native Home's search of apps and the web: its button above the dock, its widget, and its field's placeholder.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -20954,6 +20919,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示於「搜尋」"
+          }
+        }
+      }
+    },
+    "Show Less" : {
+      "comment" : "A button beside the suggested apps of the native Home's search: one row of them.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض أقل"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar menos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示を減らす"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更少"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示較少"
+          }
+        }
+      }
+    },
+    "Show More" : {
+      "comment" : "A button beside the suggested apps of the native Home's search: a second row of them.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض المزيد"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar más"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "さらに表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更多"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示更多"
           }
         }
       }

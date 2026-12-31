@@ -225,6 +225,8 @@ public struct LauncherLibraryFolder: Equatable, Sendable, Identifiable {
 /// lately.
 public struct LauncherLibrary: Equatable, Sendable {
     public static let suggestionCount = 4
+    /// The suggestions of the search over Home, two rows of a phone's.
+    public static let searchSuggestionCount = 8
     public static let recentlyAddedCount = 12
     /// How long an app is recently added.
     public static let recentWindow: TimeInterval = 30 * 24 * 3600
@@ -232,12 +234,16 @@ public struct LauncherLibrary: Equatable, Sendable {
     public static let imageWindow: TimeInterval = 3600
 
     public var suggestions: [LauncherApp]
+    /// The same, more of them, for the search over Home; the first apps by
+    /// name make up a row where few were used.
+    public var searchSuggestions: [LauncherApp]
     public var recentlyAdded: [LauncherApp]
     public var folders: [LauncherLibraryFolder]
 
-    public init(suggestions: [LauncherApp] = [], recentlyAdded: [LauncherApp] = [],
-                folders: [LauncherLibraryFolder] = []) {
+    public init(suggestions: [LauncherApp] = [], searchSuggestions: [LauncherApp] = [],
+                recentlyAdded: [LauncherApp] = [], folders: [LauncherLibraryFolder] = []) {
         self.suggestions = suggestions
+        self.searchSuggestions = searchSuggestions
         self.recentlyAdded = recentlyAdded
         self.folders = folders
     }
@@ -270,18 +276,24 @@ public struct LauncherLibrary: Equatable, Sendable {
             .map { ($1.key, $0) })
         let amount = Dictionary(uniqueKeysWithValues: active.sorted { usage($0) > usage($1) }.enumerated()
             .map { ($1.key, $0) })
-        var suggestions = active.sorted { a, b in
+        let ranked = active.sorted { a, b in
             let left = (recency[a.key] ?? 0) + (amount[a.key] ?? 0)
             let right = (recency[b.key] ?? 0) + (amount[b.key] ?? 0)
             if left != right { return left < right }
             if used(a) != used(b) { return used(a) > used(b) }
             return byName(a, b)
-        }.prefix(suggestionCount).map { $0 }
-        let suggested = Set(suggestions.map(\.key))
-        for app in LauncherDock.recents(tasks, apps: apps, excluding: suggested,
-                                        count: suggestionCount - suggestions.count) {
-            suggestions.append(app)
         }
+        func suggested(_ count: Int) -> [LauncherApp] {
+            let first = Array(ranked.prefix(count))
+            return first + LauncherDock.recents(tasks, apps: apps, excluding: Set(first.map(\.key)),
+                                                count: count - first.count)
+        }
+        let suggestions = suggested(suggestionCount)
+        // The search has a row at least on a system whose apps nobody used yet.
+        var searchSuggestions = suggested(searchSuggestionCount)
+        let present = Set(searchSuggestions.map(\.key))
+        searchSuggestions += apps.filter { !present.contains($0.key) }.sorted(by: byName)
+            .prefix(max(0, suggestionCount - searchSuggestions.count))
 
         // Recently added.
         let installs = apps.compactMap { app -> Int? in
@@ -316,6 +328,7 @@ public struct LauncherLibrary: Equatable, Sendable {
             if left != right { return left > right }
             return order[a.category, default: 0] < order[b.category, default: 0]
         }
-        return LauncherLibrary(suggestions: suggestions, recentlyAdded: recentlyAdded, folders: folders)
+        return LauncherLibrary(suggestions: suggestions, searchSuggestions: searchSuggestions,
+                               recentlyAdded: recentlyAdded, folders: folders)
     }
 }

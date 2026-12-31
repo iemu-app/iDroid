@@ -79,8 +79,8 @@ private struct LauncherClockWidget: View {
     }
 }
 
-/// A search box: it opens the App Library's list with its search field,
-/// which finds apps and offers a web search.
+/// A search box: it opens Home's search, which finds apps and offers a web
+/// search.
 private struct LauncherSearchWidget: View {
     let model: LauncherHomeModel
 
