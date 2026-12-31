@@ -765,6 +765,7 @@ struct MetalPresentationState final :
                 if (metalLayer != nil && (holes || layersShown)) {
                     layersShown = holes;
                     drawnLayerTexture = holes ? sourceTexture : nil;
+                    drawnLayersAlone = holes && sourceTexture == nil;
                     drawnLayerSampling = *activeSampling;
                     auto& hub = DisplayLayersHub::instance();
                     {
@@ -816,6 +817,9 @@ struct MetalPresentationState final :
     int alphaAt(std::int32_t x, std::int32_t y) noexcept
     {
         @autoreleasepool {
+            /* Nothing of the guest's covers layers that are alone. */
+            if (drawnLayersAlone)
+                return 0;
             id<MTLTexture> texture = drawnLayerTexture;
             const auto& sampling = drawnLayerSampling;
             if (texture == nil || x < 0 || y < 0 ||
@@ -1029,6 +1033,7 @@ struct MetalPresentationState final :
      * and that frame's texture and sampling, which the alpha probe reads. */
     bool layersShown {};
     id<MTLTexture> drawnLayerTexture;
+    bool drawnLayersAlone {};
     ScanoutSampling drawnLayerSampling {};
     std::mutex callbackMutex;
     std::function<void()> redrawCallback;
