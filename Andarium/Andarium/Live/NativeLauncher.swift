@@ -574,7 +574,9 @@ final class NativeLauncher {
     func bootScreenClosed() {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            self?.homeContainer.overrideUserInterfaceStyle = .unspecified
+            guard let self else { return }
+            homeContainer.overrideUserInterfaceStyle = .unspecified
+            sendAppearance()
         }
     }
 
@@ -895,7 +897,9 @@ final class NativeLauncher {
     /// Light or dark status bar icons over Home's background.
     private func sendAppearance() {
         guard connectedNow else { return }
-        let traits = homeContainer.window?.traitCollection ?? screen?.traitCollection ?? UITraitCollection.current
+        // Home's own look, which is not its window's while that is dark for the boot screen.
+        let traits = homeContainer.window == nil ? screen?.traitCollection ?? UITraitCollection.current
+            : homeContainer.traitCollection
         let dark = LauncherBackground.darkIcons(for: traits)
         guard dark != sentDarkIcons else { return }
         sentDarkIcons = dark
