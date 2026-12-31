@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 20:11:54 +0800
+Subject: [PATCH] SystemUI: keep the shade's window hidden at a start without a
+ lock screen
+
+The window's state is applied when it changes. With a lock screen that is at
+once; without one the window came up as a view is by default, visible, and
+covered the home screen in black for most of a second.
+
+The boot's transition to the lock screen is left out then as well: the scenes
+have moved the state past OFF, and it ended as LOCKSCREEN on the home screen.
+---
+ .../domain/interactor/KeyguardTransitionBootInteractor.kt  | 7 ++++++-
+ .../shade/NotificationShadeWindowControllerImpl.java       | 5 +++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTransitionBootInteractor.kt b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTransitionBootInteractor.kt
+index 38e1891d8025885cafc274e19bdfbf43002d709e..f279efac12f39dc5af1768ab81758f2f28c94365 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTransitionBootInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTransitionBootInteractor.kt
+@@ -47,7 +47,12 @@ constructor(
+ ) {
+     fun start() {
+         scope.launch {
+-            if (internalTransitionInteractor.currentTransitionInfoInternal().from != OFF) {
++            val current = internalTransitionInteractor.currentTransitionInfoInternal()
++            if (SceneContainerFlag.isEnabled && current.from == OFF && current.to != OFF) {
++                // The scenes started without a lock screen, and the state followed them.
++                return@launch
++            }
++            if (current.from != OFF) {
+                 Log.e(
+                     "KeyguardTransitionBootInteractor",
+                     "We've already transitioned to a state other than OFF. We'll respect that " +
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java b/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java
+index 25f87803e40a487b4496c73e483c273fb5995dcb..ceb867d4826994c3a928b2aab032edd0e3b5e2cc 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java
+@@ -331,6 +331,11 @@ public class NotificationShadeWindowControllerImpl
+         if (windowContext != null) {
+             windowContext.attachWindow(mWindowRootView);
+         }
++        // The window's state is applied when it changes. Where no lock screen shows, that is some
++        // time after the window's first frame, which covers the screen in black: hide it now.
++        if (!mKeyguardViewMediator.isShowingAndNotOccluded()) {
++            applyVisibility(mCurrentState);
++        }
+         mWindowManager.addView(mWindowRootView, mLp);
+         // After the notification shade window is attached, set the fallback window type to attached
+         // dialog, which override the window type if the attached window is not a sub-window.

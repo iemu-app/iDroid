@@ -58,3 +58,4 @@ patch	zygote-wait-for-init-s-data-before-the-system-server-s-fork.patch
 patch	camera-let-an-application-wait-for-the-camera-service.patch
 patch	am-prepare-the-system-user-s-storage-while-the-system-starts.patch
 patch	SystemUI-start-without-a-lock-screen-where-there-is-none.patch
+patch	SystemUI-keep-the-shade-s-window-hidden-at-a-start-without-a-lock-sc.patch

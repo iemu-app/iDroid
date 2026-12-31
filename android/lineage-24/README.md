@@ -421,6 +421,8 @@ boot waits for neither. SystemUI starts on its scene without a lock screen
 (`p0007`; AOSP's flag `start_on_gone_scene_if_no_lockscreen`): otherwise it
 reports one when it comes up, a second after Home, and WindowManager stops the
 application in front until SystemUI finds that there is none.
+The window of the notification shade, which would cover Home in black until
+its first change of state, starts hidden then (`p0007`).
 
 
 ### Keyboard and mouse
