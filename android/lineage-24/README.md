@@ -423,6 +423,9 @@ reports one when it comes up, a second after Home, and WindowManager stops the
 application in front until SystemUI finds that there is none.
 The window of the notification shade, which would cover Home in black until
 its first change of state, starts hidden then (`p0007`).
+A boot that is neither the first nor one after an update prepares the core
+applications' data beside the package manager's start instead of within it
+(`p0007`).
 
 
 ### Keyboard and mouse

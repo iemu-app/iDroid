@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 21:09:37 +0800
+Subject: [PATCH] pm: prepare the core apps' data beside the boot
+
+The package manager prepares the data of the core apps while the system
+server's main thread waits, some 70 ms at every boot, and hands the rest of
+the apps to the init thread pool. A boot that is neither the first nor one
+after an update finds that data in place: the core apps go to the pool as
+well then. The system server waits for the pool before any app may start.
+---
+ .../com/android/server/pm/AppDataHelper.java  | 21 ++++++++++++-------
+ .../server/pm/PackageManagerService.java      |  5 ++++-
+ 2 files changed, 18 insertions(+), 8 deletions(-)
+
+diff --git a/services/core/java/com/android/server/pm/AppDataHelper.java b/services/core/java/com/android/server/pm/AppDataHelper.java
+index 8a2b0ada36134b8d14aaba51fe90fc19b28989b4..8a736e8824a85d30f4fa095a4d06af1d7e6838e5 100644
+--- a/services/core/java/com/android/server/pm/AppDataHelper.java
++++ b/services/core/java/com/android/server/pm/AppDataHelper.java
+@@ -555,20 +555,18 @@ public class AppDataHelper {
+      * since core system apps like SettingsProvider and SystemUI
+      * can't wait for user to start
+      */
+-    public Future<?> fixAppsDataOnBoot() {
++    public Future<?> fixAppsDataOnBoot(boolean deferCoreApps) {
+         final @StorageManager.StorageFlags int storageFlags;
+         if (StorageManager.isFileEncrypted()) {
+             storageFlags = StorageManager.FLAG_STORAGE_DE;
+         } else {
+             storageFlags = StorageManager.FLAG_STORAGE_DE | StorageManager.FLAG_STORAGE_CE;
+         }
+-        final List<String> deferPackages;
+-        try (PackageManagerTracedLock installLock = mPm.mInstallLock.acquireLock()) {
+-            deferPackages = reconcileAppsDataLI(StorageManager.UUID_PRIVATE_INTERNAL,
+-                    UserHandle.USER_SYSTEM, storageFlags, true /* migrateAppData */,
+-                    true /* onlyCoreApps */);
+-        }
++        final List<String> packagesAfterCore =
++                deferCoreApps ? null : reconcileCoreAppsData(storageFlags);
+         Future<?> prepareAppDataFuture = SystemServerInitThreadPool.submit(() -> {
++            final List<String> deferPackages =
++                    deferCoreApps ? reconcileCoreAppsData(storageFlags) : packagesAfterCore;
+             TimingsTraceLog traceLog = new TimingsTraceLog("SystemServerTimingAsync",
+                     Trace.TRACE_TAG_PACKAGE_MANAGER);
+             traceLog.traceBegin("AppDataFixup");
+@@ -607,6 +605,15 @@ public class AppDataHelper {
+         return prepareAppDataFuture;
+     }
+ 
++    /** Prepares the data of the core apps, and returns the packages that are left. */
++    private List<String> reconcileCoreAppsData(@StorageManager.StorageFlags int storageFlags) {
++        try (PackageManagerTracedLock installLock = mPm.mInstallLock.acquireLock()) {
++            return reconcileAppsDataLI(StorageManager.UUID_PRIVATE_INTERNAL,
++                    UserHandle.USER_SYSTEM, storageFlags, true /* migrateAppData */,
++                    true /* onlyCoreApps */);
++        }
++    }
++
+     void clearAppDataLIF(AndroidPackage pkg, @CanBeALL @UserIdInt int userId, int flags) {
+         if (pkg == null) {
+             return;
+diff --git a/services/core/java/com/android/server/pm/PackageManagerService.java b/services/core/java/com/android/server/pm/PackageManagerService.java
+index 737aeecae0d91a182b4065c385394b16658e579f..f299b16d6486919e4b0304a80d583b8e8709a611 100644
+--- a/services/core/java/com/android/server/pm/PackageManagerService.java
++++ b/services/core/java/com/android/server/pm/PackageManagerService.java
+@@ -2465,7 +2465,10 @@ public class PackageManagerService implements PackageSender, TestUtilityService
+             }
+ 
+             // Defer the app data fixup until we are done with app data clearing above.
+-            mPrepareAppDataFuture = mAppDataHelper.fixAppsDataOnBoot();
++            // The system server's own providers use the core apps' data before the fixup is waited
++            // for: only a boot that finds that data in place, as the last one left it, defers it.
++            mPrepareAppDataFuture =
++                    mAppDataHelper.fixAppsDataOnBoot(!mFirstBoot && !mIsUpgrade);
+ 
+             // Legacy existing (installed before Q) non-system apps to hide
+             // their icons in launcher.
