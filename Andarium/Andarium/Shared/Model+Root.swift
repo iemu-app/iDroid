@@ -280,7 +280,7 @@ extension AppModel {
     /// app: the runtime's record of that boot says so (a restart in place may
     /// have booted another ramdisk, and a request may never have begun), and
     /// the release holds both of root's files.
-    private var bootedRooted: Bool {
+    var bootedRooted: Bool {
         guard rootAvailable, let driver, currentRootRecord?.ramdisk == .root else { return false }
         return driver.rootRelease != nil && driver.rootApkURL != nil
     }

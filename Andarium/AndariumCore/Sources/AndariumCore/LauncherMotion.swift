@@ -181,6 +181,15 @@ public struct LauncherSpring: Equatable, Sendable {
         return min(longest, last + step)
     }
 
+    /// How long the spring takes from rest to come `share` of its way for the
+    /// first time, at most `longest` seconds.
+    public func time(reaching share: Double, longest: Double = 3) -> Double {
+        let step = 1.0 / 480
+        var time = step
+        while time < longest, progress(at: time, velocity: 0) < share { time += step }
+        return time
+    }
+
     /// The most a release's velocity gives a spring, in UIKit's terms.
     public static let largestRelativeVelocity = 12.0
 
@@ -311,4 +320,16 @@ public enum LauncherMotionTiming {
     public static let frameLag = 0.1
     /// The fade from the motion's last frame to the guest's.
     public static let fade = 0.18
+    /// How far an opening app has come when it looks arrived: from then on
+    /// the guest may take over. What is left of the spring is its tail, which
+    /// takes as long again and shows nothing.
+    public static let arrival = 0.985
+    /// An opening is over once a frame without Home is drawn, which the
+    /// screen shows a frame later.
+    public static let openingLag = 0.02
+    /// The fade from an opening app's card to the app.
+    public static let openingFade = 0.12
+    /// The longest an app opened before the guest is connected is covered: it
+    /// opens once the guest is.
+    public static let longestStart = 8.0
 }

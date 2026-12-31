@@ -371,8 +371,9 @@ final class LauncherMotionView: UIView {
     /// Covers the guest until `ready` says it shows what was asked, and
     /// `allowance` after, or at most `longest`; then fades and goes.
     func cover(until ready: @escaping () -> Bool, allowance: TimeInterval, longest: TimeInterval,
-               fade: TimeInterval, completion: @escaping () -> Void) {
-        let made = LauncherMotionWait(ready: ready, allowance: allowance, longest: longest) { [weak self] in
+               fade: TimeInterval, earliest: TimeInterval = 0, completion: @escaping () -> Void) {
+        let made = LauncherMotionWait(ready: ready, allowance: allowance, longest: longest,
+                                      earliest: earliest) { [weak self] in
             self?.wait = nil
             self?.fadeOut(fade, completion: completion)
         }
@@ -420,14 +421,18 @@ private final class LauncherMotionWait: NSObject {
     private let ready: () -> Bool
     private let allowance: TimeInterval
     private let deadline: CFTimeInterval
+    private let opening: CFTimeInterval
     private var readyAt: CFTimeInterval?
     private var done: (() -> Void)?
     private var link: CADisplayLink?
 
-    init(ready: @escaping () -> Bool, allowance: TimeInterval, longest: TimeInterval, done: @escaping () -> Void) {
+    init(ready: @escaping () -> Bool, allowance: TimeInterval, longest: TimeInterval, earliest: TimeInterval,
+         done: @escaping () -> Void) {
         self.ready = ready
         self.allowance = allowance
-        deadline = CACurrentMediaTime() + longest
+        let now = CACurrentMediaTime()
+        deadline = now + longest
+        opening = now + earliest
         self.done = done
     }
 
@@ -448,7 +453,7 @@ private final class LauncherMotionWait: NSObject {
         let now = CACurrentMediaTime()
         if readyAt == nil, ready() { readyAt = now }
         let finished = readyAt.map { now - $0 >= allowance } ?? false
-        guard finished || now >= deadline else { return }
+        guard (finished && now >= opening) || now >= deadline else { return }
         let done = self.done
         cancel()
         done?()

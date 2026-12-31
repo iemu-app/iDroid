@@ -608,14 +608,12 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     }
 
     /// The motion's last frame covers the guest until `ready`, and then
-    /// fades. `ready` that the guest's own animation (where it plays one)
-    /// begins with is given the time it runs; `readyWhenDone`, one that only
-    /// holds once the guest's change is over, a frame's.
-    private func cover(_ motion: LauncherMotionView?, readyWhenDone: Bool = false, until ready: @escaping () -> Bool) {
+    /// fades. The guest's own animation, where it plays one, begins with
+    /// `ready` and is given the time it runs.
+    private func cover(_ motion: LauncherMotionView?, until ready: @escaping () -> Bool) {
         guard let motion, let launcher else { return }
-        let animates = !launcher.offersMotion && !readyWhenDone
         motion.cover(until: ready,
-                     allowance: animates ? LauncherMotionTiming.guestAnimation : LauncherMotionTiming.frameLag,
+                     allowance: launcher.offersMotion ? LauncherMotionTiming.frameLag : LauncherMotionTiming.guestAnimation,
                      longest: LauncherMotionTiming.longestWait, fade: LauncherMotionTiming.fade) {
             [weak self, weak motion] in self?.motionEnded(motion)
         }
@@ -640,9 +638,12 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
 
     /// An app opening: it grows out of its icon (`anchor`), or out of the
     /// middle of the screen, over a copy of what showed, which recedes; the
-    /// motion covers the guest until `ready` says the app shows. False where
-    /// there is none (a swipe is going, or nothing shows).
-    func zoomOpen(icon: UIImage?, anchor: CGRect?, thumbnail: UIImage?, ready: @escaping () -> Bool) -> Bool {
+    /// motion covers the guest until `ready` says the app shows, for `longest`
+    /// seconds at most. The app comes in as soon as the card looks arrived,
+    /// not after the spring's tail. False where there is none (a swipe is
+    /// going, or nothing shows).
+    func zoomOpen(icon: UIImage?, anchor: CGRect?, thumbnail: UIImage?, longest: TimeInterval,
+                  ready: @escaping () -> Bool) -> Bool {
         guard tracked == nil, let launcher, let copy = copyShown() else { return false }
         endMotion()
         let guest = guestRect
@@ -671,9 +672,8 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
         motion = made
         // No frame is copied for the cards while the motion covers the guest.
         launcher.gestureDidChange(moving: true)
-        let done: () -> Void = { [weak self, weak made] in self?.cover(made, readyWhenDone: true, until: ready) }
         if anchor != nil {
-            made.zoom(onto: start, closing: false, corner: 0, spring: .open, velocity: 0, completion: done)
+            made.zoom(onto: start, closing: false, corner: 0, spring: .open, velocity: 0, completion: {})
         } else {
             made.run(.open, velocity: 0, catchable: false, {
                 made.card.frame = guest
@@ -681,7 +681,12 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
                 made.card.alpha = 1
                 made.card.layoutIfNeeded()
                 made.recede(1)
-            }, completion: done)
+            }, completion: {})
+        }
+        made.cover(until: ready, allowance: LauncherMotionTiming.openingLag, longest: longest,
+                   fade: LauncherMotionTiming.openingFade,
+                   earliest: LauncherSpring.open.time(reaching: LauncherMotionTiming.arrival)) {
+            [weak self, weak made] in self?.motionEnded(made)
         }
         return true
     }

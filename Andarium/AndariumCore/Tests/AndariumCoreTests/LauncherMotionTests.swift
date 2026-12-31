@@ -359,6 +359,11 @@ struct LauncherMotionTests {
         let spring = LauncherSpring.open
         #expect(spring.progress(at: 0.15, velocity: 0) > 0.85 && spring.progress(at: 0.15, velocity: 0) < 0.95)
         #expect(spring.duration(velocity: 0) < 0.4)
+        // The app may take over once the card looks arrived, well before the spring's tail ends.
+        let arrival = spring.time(reaching: LauncherMotionTiming.arrival)
+        #expect(arrival > 0.15 && arrival < 0.25)
+        #expect(spring.progress(at: arrival, velocity: 0) >= LauncherMotionTiming.arrival)
+        #expect(spring.time(reaching: 2, longest: 1) >= 1)
     }
 
     @Test func theSpringIsUIKits() {

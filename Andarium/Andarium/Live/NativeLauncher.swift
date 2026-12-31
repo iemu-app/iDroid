@@ -14,6 +14,10 @@ final class LauncherHost {
     private let screen: () -> GuestMetalView?
     private let dataFolder: () -> URL?
     private var launcher: NativeLauncher?
+    /// Home showed before the guest's host services answered, which are there by then.
+    var homeShown: (() -> Void)?
+    /// Home is drawn, icons and all, for the first time in this run.
+    var homeDrawn: (() -> Void)?
     /// Whether iDroidLauncher holds the Home role, until the guest says otherwise.
     private var holdsHome = true
     private var tasks = LauncherTaskList()
@@ -212,6 +216,7 @@ final class LauncherHost {
                                                             navigation: navigation, gestureInset: inset),
                         connected: answered)
         made.readArrangement()
+        made.drawn = { [weak self] in self?.homeDrawn?() }
         // The display is placing its views now; starting asks it to do so again.
         Task { [weak self, weak made] in
             guard let self, let made, launcher === made else { return }
@@ -222,6 +227,7 @@ final class LauncherHost {
             }
             StartTimes.note("home placed")
         }
+        homeShown?()
     }
 
     /// Android's navigation bar comes a second after Home, and until then the
@@ -327,8 +333,11 @@ final class NativeLauncher {
     /// Holds the overlay over the display, turned as Android's picture is.
     private lazy var overlayFrame = LauncherOverlayFrame(overlay: overlay)
     private var connectedNow: Bool
-    /// The app tapped on a Home that shows before the guest answers.
-    private var openOnceConnected: LauncherApp?
+    /// Called once, as Home has its icons.
+    var drawn: (() -> Void)?
+    /// The app tapped on a Home that shows before the guest answers, and
+    /// whether it is shown opening already.
+    private var openOnceConnected: (app: LauncherApp, zoomed: Bool)?
     private var apps = LauncherApps(generation: 0, apps: [])
     private var layout = LauncherLayout()
     /// Where `layout` came from: nothing read yet, no file, or the file.
@@ -525,6 +534,7 @@ final class NativeLauncher {
             // Under the boot screen, which has its window dark, Home looks as it will once that is gone.
             if !connectedNow, let window = screen.window {
                 homeContainer.overrideUserInterfaceStyle = appearanceUnderBootScreen(of: window)
+                overlayFrame.overrideUserInterfaceStyle = homeContainer.overrideUserInterfaceStyle
             }
         }
         updateInsets()
@@ -564,9 +574,10 @@ final class NativeLauncher {
         sendAppearance()
         overlay.stateChanged()
         arrange()
-        if let app = openOnceConnected {
+        if let waiting = openOnceConnected {
             openOnceConnected = nil
-            openFromHome(app)
+            StartTimes.note("open")
+            send(.open(waiting.app.key, animate: !(waiting.zoomed && offersMotion)))
         }
     }
 
@@ -576,6 +587,7 @@ final class NativeLauncher {
             try? await Task.sleep(for: .seconds(1))
             guard let self else { return }
             homeContainer.overrideUserInterfaceStyle = .unspecified
+            overlayFrame.overrideUserInterfaceStyle = .unspecified
             sendAppearance()
         }
     }
@@ -696,6 +708,10 @@ final class NativeLauncher {
         }
         arrange()
         if appsRead == appsReads, read.apps != nil { categorize() }
+        if read.icons != nil, let drawn {
+            self.drawn = nil
+            drawn()
+        }
     }
 
     private func arrange() {
@@ -1074,16 +1090,15 @@ final class NativeLauncher {
     /// An app tapped on Home (its page, dock, a folder or search) opens
     /// out of its icon where Home shows it in front, else out of the
     /// screen's middle; in PC mode it opens as Android's desktop window does.
+    /// Before the guest is connected the app opens the same way, and Android
+    /// hears of it as soon as it is.
     private func openFromHome(_ app: LauncherApp) {
-        guard connectedNow else {
-            StartTimes.note("open waits")
-            openOnceConnected = app
-            return
-        }
-        StartTimes.note("open")
+        guard openOnceConnected == nil else { return }
+        StartTimes.note(connectedNow ? "open" : "open waits")
         putDockAway()
         var zoomed = false
-        if active, connectedNow, !overviewShown, bar?.kind != .taskbar {
+        let windows = bar.map { $0.kind == .taskbar } ?? UserDefaults.standard.bool(forKey: LauncherMode.desktopKey)
+        if active, !overviewShown, !windows {
             let package = app.key.component.packageName
             // Search, the widget picker and an App Library folder cover the
             // page: the app opens out of the middle.
@@ -1091,11 +1106,16 @@ final class NativeLauncher {
             let anchor = covered ? nil : homeAnchors?.iconFrame(forPackage: package, in: overlay)
             let task = tasks.tasks.first { $0.component == app.key.component && $0.user == app.key.user }
             zoomed = overlay.zoomOpen(
-                icon: icons[app.key.component.identifier], anchor: anchor, thumbnail: task.flatMap { thumbnails[$0.id] }
+                icon: icons[app.key.component.identifier], anchor: anchor, thumbnail: task.flatMap { thumbnails[$0.id] },
+                longest: connectedNow ? LauncherMotionTiming.longestWait : LauncherMotionTiming.longestStart
             ) { [weak self] in
                 guard let self else { return true }
                 return !self.homeRegionShown && self.tasks.foregroundTask?.component?.packageName == package
             }
+        }
+        guard connectedNow else {
+            openOnceConnected = (app, zoomed)
+            return
         }
         send(.open(app.key, animate: !(zoomed && offersMotion)))
     }

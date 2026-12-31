@@ -101,6 +101,9 @@ final class LiveRuntime: RuntimeDriver {
     /// Android reached `sys.boot_completed` in the boot under way, which a
     /// clean end records.
     var reachedBootCompleted = false
+    /// The guest's Home is on its display, which it is a third of a second or
+    /// more before the guest says that it booted. Its host services run by then.
+    private var reachedHome = false
     /// Android began to power off or restart in the boot under way (`androidGoingDown`): what is asked of its adb
     /// meanwhile fails for that alone, so nothing more is, until the guest restarts or Android completes its boot
     /// again.
@@ -1043,6 +1046,16 @@ final class LiveRuntime: RuntimeDriver {
         }
         hostServices.sharedStorage = sharedStoragePath.map { URL(fileURLWithPath: $0, isDirectory: true) }
         hostServices.dataFolder = URL(fileURLWithPath: dataFolderPath, isDirectory: true)
+        hostServices.homeShown = { [weak self] in
+            guard let self, runActive, !reachedHome else { return }
+            reachedHome = true
+            hostServices.update(running: normalRun, active: active)
+        }
+        hostServices.homeDrawn = { [weak self] in
+            guard let self, runActive else { return }
+            StartTimes.note("home drawn")
+            model?.homeDrawn = true
+        }
         hostServices.pcModeChoiceChanged = { [weak self] offered in self?.model?.guestOffersPCMode = offered }
         hostServices.screenKeptOnChanged = { [weak self] on in self?.guestKeepsScreenOnChanged(on) }
         hostServices.accessibility.changed = { [weak self] offered, on in
@@ -1067,6 +1080,7 @@ final class LiveRuntime: RuntimeDriver {
             }
         }
         reachedBootCompleted = false
+        reachedHome = false
         androidIsGoingDown = false
         normalRun = run.mode == .normal
         beginPartialSweep()
@@ -1882,6 +1896,7 @@ final class LiveRuntime: RuntimeDriver {
         // The boot that follows is another one: it ends an update only by
         // reaching sys.boot_completed itself, and its console is read afresh.
         reachedBootCompleted = false
+        reachedHome = false
         endStartBoost()
         applyScreen()
         androidIsGoingDown = false
@@ -2156,8 +2171,9 @@ final class LiveRuntime: RuntimeDriver {
             ready: normalRun && reachedBootCompleted && !androidIsGoingDown && active && !holdsGuestStill)
         updateMotionSensors()
         // Every edge that moves the rotation (boot completed, a restart, the
-        // run's end, the application's activity) moves the services too.
-        hostServices.update(running: normalRun && reachedBootCompleted, active: active)
+        // run's end, the application's activity) moves the services too, and
+        // so does the first Home, so that a tap on it opens an app at once.
+        hostServices.update(running: normalRun && (reachedBootCompleted || reachedHome), active: active)
         // From the boot's start: the guest's fingerprint sensor reports the
         // owner's biometrics to the framework before sys.boot_completed.
         authentication.update(running: normalRun, active: active)

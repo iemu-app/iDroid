@@ -680,6 +680,19 @@ final class AppModel {
     @ObservationIgnored private var installAttemptTag = 0
     /// How far the current boot has got, from the guest's console.
     var bootTracker = BootTracker()
+    /// Android's native Home is drawn under the boot screen, with its icons.
+    var homeDrawn = false
+    /// The boot screen lets Home through as soon as it is drawn, which it is a
+    /// third of a second or more before Android says that it booted: a tap on
+    /// Home opens an app. It stays where it has something to say or ask.
+    var bootScreenGivesWay: Bool {
+        guard homeDrawn, case .booting = phase, !rootAppInstalling, !bootedRooted, !slowStart.showing,
+              !slowStart.stopping, !confirmingStop, androidApps.open.pending == nil else { return false }
+        #if !NO_JIT
+        guard jitQuestion == nil else { return false }
+        #endif
+        return true
+    }
     /// When the start under way began and whether the boot screen says it is
     /// slow (`SlowStart`).
     var slowStart = SlowStart()
@@ -2509,6 +2522,7 @@ final class AppModel {
             snapshots.cancelReads()
             frozenBootStage = nil
             bootTracker = BootTracker()
+            homeDrawn = false
             bootStartedUnfinished = driver?.firstBootPending() ?? false
             beginLocationRun()
             // Whether this start asks for root: the Magisk ramdisk, or KernelSU
@@ -2736,6 +2750,7 @@ final class AppModel {
         session.portForwarding.busy = portForwardingRequestOut
         statisticsMeter = StatsMeter()
         bootTracker = BootTracker()
+        homeDrawn = false
         rootAppInstalling = false
         bootRun &+= 1
         // A restart before the start finished is the same start; a running

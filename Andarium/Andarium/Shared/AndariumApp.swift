@@ -206,6 +206,10 @@ struct RootView: View {
                 case .booting(let kind):
                     BootView(kind: kind)
                         .id(kind)
+                        .opacity(model.bootScreenGivesWay ? 0 : 1)
+                        .allowsHitTesting(!model.bootScreenGivesWay)
+                        .accessibilityHidden(model.bootScreenGivesWay)
+                        .animation(.easeOut(duration: 0.15), value: model.bootScreenGivesWay)
                 case .running(let mode):
                     SessionView(mode: mode)
                 case .failed:

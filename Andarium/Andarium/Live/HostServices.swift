@@ -71,11 +71,17 @@ final class HostServices {
     /// The guest's /data as a folder of the device, for a guest that keeps it
     /// there; set before each run. The native launcher reads its files there.
     var dataFolder: URL?
+    /// The guest's native Home is on its display, before it has said that it booted.
+    var homeShown: () -> Void = {}
+    /// It is drawn, icons and all.
+    var homeDrawn: () -> Void = {}
     private lazy var launcher: LauncherHost = {
         let made = LauncherHost(
             send: { [weak self] message in self?.stream?.send(.launcher(message)) },
             screen: { [weak self] in self?.screen }, dataFolder: { [weak self] in self?.dataFolder })
         made.choiceChanged = { [weak self] offered in self?.pcModeChoiceChanged(offered) }
+        made.homeShown = { [weak self] in self?.homeShown() }
+        made.homeDrawn = { [weak self] in self?.homeDrawn() }
         return made
     }()
     private lazy var lentFiles = LentFiles(send: { [weak self] message in self?.stream?.send(message) })
