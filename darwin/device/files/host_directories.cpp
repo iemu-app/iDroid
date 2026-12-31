@@ -4,6 +4,7 @@
 #include "descriptor_ceiling.hpp"
 #include "host_sockets/translation.hpp"
 #include "platform/host_wait.hpp"
+#include "platform/read_observer.hpp"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -650,6 +651,8 @@ long HostDirectories::read(int identifier, void *buffer, std::size_t length,
 			break;
 		done += static_cast<std::size_t>(count);
 	}
+	platform::observe_file_read(found->descriptor.get(), offset,
+		static_cast<long>(done));
 	return static_cast<long>(done);
 }
 

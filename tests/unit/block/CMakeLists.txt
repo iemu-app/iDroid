@@ -73,6 +73,16 @@ uml_add_unit_test(NAME android-seeds-placement
     LABELS android;device
 )
 
+# What a guest's start uses, recorded and read ahead: the list's text, the order
+# and bounds of a plan, and starts over files made here.
+add_executable(uml_boot_readahead_tests boot_readahead_tests.cpp)
+target_link_libraries(uml_boot_readahead_tests PRIVATE UML::AndroidBoot)
+target_include_directories(uml_boot_readahead_tests PRIVATE ${PROJECT_SOURCE_DIR}/darwin)
+uml_add_unit_test(NAME android-boot-readahead
+    COMMAND uml_boot_readahead_tests
+    LABELS android;device
+)
+
 # The data disk of an image boot, which the runtime makes: its tables against
 # the golden files that tools/rootfs/steam-x86_64/boot.py's writer made (the
 # tooling test rootfs-steam-data-disk-golden keeps them true), its marker,

@@ -147,6 +147,47 @@ refuses a start whose identity or Bluetooth file is one of the start's folders,
 disks or boot images, the other file or the lock (`rejectIdentityNameClash`),
 before it touches anything.
 
+## Reading ahead
+
+A start uses about 850 MB of the host's files: some 500 MB of ahead-of-time
+code, 350 MB of the system disk and a few files of the data folder. In the
+host's file cache they cost nothing. After a while of other use, or after an
+update, they are not there, and a guest that waits for them a few pages at a
+time needs about two seconds more on a Mac. `BootReadahead`
+(`boot_readahead.hpp`) gets them ahead of the guest, in two halves that work
+without each other. A start does both; `--android-readahead=off` and
+`--android-readahead-record=off` (the runtime: `KERNARIUM_READAHEAD=0` and
+`KERNARIUM_READAHEAD_RECORD=0`) turn one off for a measurement.
+
+- **Recording** notes the pages the start uses and replaces the list
+  `identity.json.readahead` beside the identity file with them, 20 s and 60 s
+  into the start. So an application a person opens at once is in it, and what
+  the start did not use is not: an application that was replaced or removed is
+  gone after one start. The kernel's block device and the shared directories
+  report each read, whether or not the host had the page in memory. The
+  ahead-of-time code is mapped, not read; there a page counts when the system
+  has checked its signature, which it does as the page is first run and not as
+  it is read ahead. That mark lasts as long as the page stays in memory, so the
+  list can name code that only an earlier start ran.
+- **Reading ahead** asks for the list's pages with `F_RDADVISE` as soon as the
+  folders are known, before the kernel starts. The host reads into its file
+  cache, without a copy; the whole list takes a quarter of a second on a Mac,
+  and a few milliseconds when everything is cached.
+
+A list names at most an eighth of the device's memory; a recording that reaches
+it ends there, which keeps what the start used first. A file of the data folder
+that a start uses more than 32 MB of is left out. Pages of the system disk and of
+the code count only for the release they were recorded with. Where the
+installation has none for the release it boots, on the first start and the first
+one after an update, the release's own list stands in: `readahead.txt` in the
+release root, which Andarium's staging puts there from
+`android/lineage-24/metadata/accepted-readahead.txt`
+(`android/lineage-24/tools/readahead-list.py` makes it from a recorded first
+boot, once for each accepted release).
+
+The file's name starts with the identity file's, so an erase and a new data
+folder remove it with the identity. Nothing here can fail a start.
+
 ## Folders locked with Andarium's key store
 
 A guest locked with Andarium's key store is Andarium's alone to start.

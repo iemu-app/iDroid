@@ -81,6 +81,7 @@
 #include "input/virtio/in_process_service.hpp"
 #include "input/virtio/touchscreen.hpp"
 #include "block/android_boot.hpp"
+#include "block/boot_readahead.hpp"
 #include "block/boot_initramfs.hpp"
 #include "block/image_data_disk.hpp"
 #include "block/ubd_path.hpp"
@@ -2881,6 +2882,15 @@ int runtimePlanGpuBudget(
 }
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* Every start reads ahead what the last one used of the storage and is recorded
+ * for the next (block/boot_readahead.hpp), but for a harness launch that turns
+ * one of the two off: KERNARIUM_READAHEAD=0, KERNARIUM_READAHEAD_RECORD=0. */
+[[nodiscard]] bool switchedOn(const char* name) noexcept
+{
+    const char* const value = std::getenv(name);
+    return value == nullptr || std::string_view {value} != "0";
+}
+
 /* The caller's absolute path, at most PATH_MAX - 1 bytes, read no further. */
 [[nodiscard]] bool absolutePath(const char* text, std::string& path)
 {
@@ -3225,6 +3235,8 @@ int runtimeRun(
             std::fprintf(stderr, "Kernarium: %s\n", refusal.c_str());
             return -UML_EMULATOR_INVALID_ARGUMENT;
         }
+        /* Records and reads ahead for as long as the guest runs. */
+        std::optional<uml::android::BootReadahead> readahead;
         std::string dataFolder;
         std::string metadataFolder;
         if (boot->android_release_path == nullptr ||
@@ -3297,6 +3309,15 @@ int runtimeRun(
             request.identity = kernarium::identity::guestIdentity(resolved);
             request.androidStorage.emplace(
                 release, folders, request.hostMediaPath);
+            /* As early as the paths are known: the storage has the rest of the
+             * preparation and the kernel's start to get ahead. */
+            auto ahead = uml::android::readaheadRequest(
+                *request.androidStorage,
+                uml::android::identityFile(folders.data));
+            ahead.prefetch = switchedOn("KERNARIUM_READAHEAD");
+            ahead.record = switchedOn("KERNARIUM_READAHEAD_RECORD");
+            if (ahead.prefetch || ahead.record)
+                readahead.emplace(std::move(ahead));
             request.camera.coverFollowed =
                 releaseFollowsCameraCover(*request.androidStorage);
             /* The root ramdisk is the release's own file; a release that has

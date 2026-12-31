@@ -3,9 +3,11 @@
 
 #include "carrier_activity.hpp"
 #include "platform/host_wait.hpp"
+#include "platform/read_observer.hpp"
 #include "vcpu_carrier_name.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <dlfcn.h>
 #include <poll.h>
@@ -179,7 +181,10 @@ ssize_t kernel_sendto(int descriptor, const void *buffer, size_t length,
 ssize_t kernel_pread(int descriptor, void *buffer, size_t length, off_t offset)
 {
 	const ScopedHostWait wait{HostWait::disk_read};
-	return real.pread(descriptor, buffer, length, offset);
+	const ssize_t count = real.pread(descriptor, buffer, length, offset);
+	platform::observe_disk_read(descriptor,
+		static_cast<std::uint64_t>(offset), count);
+	return count;
 }
 
 ssize_t kernel_pwrite(int descriptor, const void *buffer, size_t length,
@@ -193,7 +198,10 @@ ssize_t kernel_preadv(int descriptor, const iovec *vector, int count,
 	off_t offset)
 {
 	const ScopedHostWait wait{HostWait::disk_read};
-	return real.preadv(descriptor, vector, count, offset);
+	const ssize_t length = real.preadv(descriptor, vector, count, offset);
+	platform::observe_disk_read(descriptor,
+		static_cast<std::uint64_t>(offset), length);
+	return length;
 }
 
 ssize_t kernel_pwritev(int descriptor, const iovec *vector, int count,

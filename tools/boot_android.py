@@ -361,6 +361,16 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         ),
     )
     parser.add_argument(
+        "--no-readahead",
+        action="store_true",
+        help="do not read ahead what the instance's last start used of the storage",
+    )
+    parser.add_argument(
+        "--no-readahead-record",
+        action="store_true",
+        help="do not record what this start uses for the next to read ahead",
+    )
+    parser.add_argument(
         "--rescue-erase",
         action="store_true",
         help=(
@@ -583,6 +593,12 @@ def emulator_command(
         f"--android-metadata-folder={instance / android_instance.METADATA_FOLDER}",
         *identity_arguments(options, instance),
         *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
+        *(["--android-readahead=off"] if getattr(options, "no_readahead", False) else []),
+        *(
+            ["--android-readahead-record=off"]
+            if getattr(options, "no_readahead_record", False)
+            else []
+        ),
         *root_arguments(options, release),
         *(["--android-safe-mode"] if getattr(options, "safe_mode", False) else []),
         # The guest reaches the Mac's network through host sockets, and its

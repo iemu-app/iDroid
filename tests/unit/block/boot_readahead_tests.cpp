@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+/* What a guest's start uses of the host's files, recorded and read ahead: the
+ * list's text, which refuses anything the host did not write, the order and the
+ * bounds of a plan, and starts over a disk, a data folder and code made here:
+ * what is recorded and what is left out, each half without the other, the
+ * limits, and when a release's list stands in. */
+
+#include "boot_readahead.hpp"
+#include "platform/read_observer.hpp"
+#include "readahead_list.hpp"
+#include "require.hpp"
+#include "scratch_directory.hpp"
+
+#include <fcntl.h>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace {
+
+namespace android = uml::android;
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+using android::PageSet;
+using android::readaheadPage;
+using android::ReadaheadList;
+using android::ReadaheadSpan;
+using uml::testing::require;
+
+ReadaheadList sample()
+{
+	ReadaheadList list{.systemKey = "disk", .codeKey = "code"};
+	list.system.addRange(0, 3 * readaheadPage, 0);
+	list.system.addRange(100 * readaheadPage, 1, 3);
+	list.code.addRange(7 * readaheadPage + 5, readaheadPage, 1);
+	list.files["app/a b/base.apk"].addRange(0, 10, 2);
+	return list;
+}
+
+void testText()
+{
+	const auto text = sample().text();
+	const auto read = ReadaheadList::parse(text);
+	require(read.has_value(), "the host's own list was refused");
+	require(read->text() == text, "a list did not survive its text");
+	require(read->system.size() == 4 && read->code.size() == 2 &&
+			read->files.at("app/a b/base.apk").size() == 1,
+		"a list lost pages");
+	require(ReadaheadList::parse(ReadaheadList{}.text()).has_value(),
+		"an empty list was refused");
+	/* Cut short at every place, and what no host wrote. */
+	for (std::size_t length = 0; length < text.size(); ++length)
+		require(!ReadaheadList::parse(
+				std::string_view{text}.substr(0, length)),
+			"a list that was cut short was read");
+	const std::string head = "uml-readahead 1\nsystem d\ncode c\n";
+	for (const std::string_view line :
+	     {"s 0 1", "s 0 1 0", "s 9 1 1", "s 0 -1 1", "s 0 67108863 2",
+	      "s 0 1 1 x", "x 0 1 1", "f 0 1 1", "f 0 1 1 ",
+	      "f 0 1 1 /etc/passwd", "f 0 1 1 a/../../b", "f 0 1 1 a//b",
+	      "s 0 0 1048576\ns 0 1048576 1", "s", ""})
+		require(!ReadaheadList::parse(head + std::string{line} + "\nend\n"),
+			"a line that is not a list's was read");
+	require(ReadaheadList::parse(head + "f 0 1 1 a/b\nend\n").has_value(),
+		"a plain line was refused");
+	require(!ReadaheadList::parse(head + "end\nmore\n"),
+		"text after the end was read");
+	/* A name the text cannot hold is left out. */
+	auto odd = sample();
+	odd.files["a\nb"].addRange(0, 1, 0);
+	require(odd.text() == text, "a name with a line end was written");
+}
+
+void testPlan()
+{
+	ReadaheadList list{.systemKey = "disk", .codeKey = "code"};
+	list.system.addRange(10 * readaheadPage, readaheadPage, 1);
+	list.system.addRange(13 * readaheadPage, readaheadPage, 1);
+	list.system.addRange(12 * readaheadPage, readaheadPage, 4);
+	list.system.addRange(40 * readaheadPage, 130 * readaheadPage, 0);
+	require(list.system.addRange(9 * readaheadPage, 2 * readaheadPage, 5) == 1,
+		"a page counts twice");
+	list.code.addRange(0, readaheadPage, 1);
+	list.files["b"].addRange(0, 1, 0);
+	const auto plan = android::readaheadPlan(list, 1U << 30U);
+	using Source = ReadaheadSpan::Source;
+	require(plan.size() == 7, "a plan has the wrong requests");
+	require(plan[0].source == Source::system &&
+			plan[0].offset == 40 * readaheadPage &&
+			plan[0].length == 64 * readaheadPage &&
+			plan[2].length == 2 * readaheadPage,
+		"a long run is not split");
+	require(plan[3].source == Source::file && *plan[3].path == "b",
+		"a file is not in its phase");
+	require(plan[4].source == Source::code &&
+			plan[5].offset == 10 * readaheadPage &&
+			plan[5].length == 4 * readaheadPage,
+		"a gap is not joined");
+	require(plan[6].offset == 9 * readaheadPage &&
+			plan[6].length == readaheadPage,
+		"a page is asked for twice");
+	require(android::readaheadPlan(list, 65 * readaheadPage).size() == 1,
+		"a plan is larger than its budget");
+	require(android::readaheadPlan({}, 1U << 30U).empty(),
+		"nothing makes a plan");
+}
+
+void writeFile(const fs::path &path, std::size_t bytes)
+{
+	fs::create_directories(path.parent_path());
+	std::ofstream file(path, std::ios::binary | std::ios::trunc);
+	file << std::string(bytes, 'x');
+}
+
+std::string readFile(const fs::path &path)
+{
+	std::ifstream file(path, std::ios::binary);
+	return {std::istreambuf_iterator<char>{file}, {}};
+}
+
+/* Reads and reports as the kernel's disk and the shared directories do. */
+void guestReads(const fs::path &path, std::uint64_t offset, std::size_t length,
+		bool disk)
+{
+	std::string buffer(length, '\0');
+	const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+	require(descriptor >= 0, "a test file cannot be opened");
+	const auto count = pread(descriptor, buffer.data(), length,
+				 static_cast<off_t>(offset));
+	if (disk)
+		uml::platform::observe_disk_read(descriptor, offset, count);
+	else
+		uml::platform::observe_file_read(descriptor, offset, count);
+	close(descriptor);
+}
+
+/* Waits until `start` has written its list so often and is done asking. */
+android::BootReadahead::Progress waitFor(const android::BootReadahead &start,
+					 unsigned saves, bool asks = true)
+{
+	for (int attempt = 0; attempt < 500; ++attempt) {
+		const auto progress = start.progress();
+		if (progress.saves >= saves && progress.finished == asks)
+			return progress;
+		std::this_thread::sleep_for(10ms);
+	}
+	throw std::runtime_error("a start did not do what it was asked to");
+}
+
+/* A disk, a data folder and a shared one, and the start that uses them. */
+struct Guest {
+	Guest()
+	{
+		writeFile(disk, 40 * readaheadPage);
+		writeFile(data / "app/base.apk", 3 * readaheadPage);
+		writeFile(data / "big", 20 * readaheadPage);
+		writeFile(data / "gone", 10);
+		writeFile(shared, 10);
+		request = {.systemDisk = disk,
+			   .systemKey = "disk",
+			   .dataFolder = data,
+			   .list = root / "identity.json.readahead",
+			   .releaseList = root / "none",
+			   .firstSave = 200ms,
+			   .lastSave = 400ms};
+	}
+
+	const uml::testing::ScratchSubdirectory scratch{"readahead-XXXXXX"};
+	const fs::path root = scratch.path();
+	const fs::path disk = root / "system.img";
+	const fs::path data = root / "data";
+	const fs::path shared = root / "shared/photo.jpg";
+	android::ReadaheadRequest request;
+};
+
+constexpr std::string_view head = "uml-readahead 1\nsystem disk\ncode \n";
+
+void testStarts()
+{
+	Guest guest;
+	const auto &request = guest.request;
+	{
+		const android::BootReadahead start{request};
+		guestReads(guest.disk, 2 * readaheadPage, 2 * readaheadPage, true);
+		guestReads(guest.disk, 40 * readaheadPage, 10, true);
+		guestReads(guest.data / "app/base.apk", 0, 10, false);
+		guestReads(guest.data / "gone", 0, 10, false);
+		guestReads(guest.shared, 0, 10, false);
+		guestReads(guest.shared, 0, 10, true);
+		require(waitFor(start, 2).requests == 0,
+			"a first start read something ahead");
+	}
+	require(uml::platform::read_observer.load() == nullptr,
+		"a start that ended still listens");
+	guestReads(guest.disk, 9 * readaheadPage, 10, true);
+	require(readFile(request.list) ==
+			std::string{head} +
+				"s 0 2 2\nf 0 0 1 app/base.apk\nf 0 0 1 gone\nend\n",
+		"the recording is another one");
+
+	/* The next start asks for that, all but the file that is not there, and
+	 * its own list is what it used alone. */
+	fs::remove(guest.data / "gone");
+	{
+		const android::BootReadahead start{request};
+		guestReads(guest.disk, 0, 10, true);
+		const auto progress = waitFor(start, 2);
+		require(progress.requests == 2 &&
+				progress.bytes == 3 * readaheadPage,
+			"the next start did not ask for what the first used");
+	}
+	const auto kept = std::string{head} + "s 0 0 1\nend\n";
+	require(readFile(request.list) == kept,
+		"a list holds more than the last start");
+
+	/* A start that ends early leaves the list as it was. */
+	{
+		auto brief = request;
+		brief.firstSave = 1h;
+		brief.lastSave = 2h;
+		const android::BootReadahead start{brief};
+		guestReads(guest.disk, 5 * readaheadPage, 10, true);
+	}
+	require(readFile(request.list) == kept, "a brief start changed the list");
+
+	/* Each half without the other. */
+	{
+		auto ahead = request;
+		ahead.record = false;
+		const android::BootReadahead start{ahead};
+		guestReads(guest.disk, 5 * readaheadPage, 10, true);
+		require(waitFor(start, 0).requests == 1,
+			"a start that is not recorded reads nothing ahead");
+		std::this_thread::sleep_for(500ms);
+	}
+	require(readFile(request.list) == kept,
+		"a start that is not recorded changed the list");
+	{
+		auto recorded = request;
+		recorded.prefetch = false;
+		const android::BootReadahead start{recorded};
+		guestReads(guest.disk, 6 * readaheadPage, 10, true);
+		require(waitFor(start, 2, false).requests == 0,
+			"a start told not to read ahead did");
+	}
+	require(readFile(request.list) == std::string{head} + "s 0 6 1\nend\n",
+		"a start that reads nothing ahead was not recorded");
+}
+
+void testLimits()
+{
+	Guest guest;
+	auto &request = guest.request;
+	/* A file the start reads more of than the limit is not in the list, and
+	 * does not count for it; the rest is cut where the list is full. */
+	request.fileLimit = 10 * readaheadPage;
+	request.totalLimit = 12 * readaheadPage;
+	{
+		const android::BootReadahead start{request};
+		guestReads(guest.data / "big", 0, 9 * readaheadPage, false);
+		guestReads(guest.data / "big", 9 * readaheadPage, 2 * readaheadPage,
+			   false);
+		guestReads(guest.data / "big", 11 * readaheadPage, 10, false);
+		guestReads(guest.disk, 0, 8 * readaheadPage, true);
+		guestReads(guest.data / "app/base.apk", 0, 10, false);
+		guestReads(guest.disk, 8 * readaheadPage, 4 * readaheadPage, true);
+		guestReads(guest.disk, 30 * readaheadPage, 10, true);
+		(void)waitFor(start, 2);
+	}
+	require(readFile(request.list) ==
+			std::string{head} + "s 0 0 12\nf 0 0 1 app/base.apk\nend\n",
+		"the limits are not kept");
+}
+
+void testReleaseList()
+{
+	Guest guest;
+	auto &request = guest.request;
+	request.record = false;
+	request.releaseList = guest.root / "readahead.txt";
+	std::ofstream{request.releaseList} << head << "s 0 0 1\ns 0 20 2\nend\n";
+	const auto asked = [&request] {
+		const android::BootReadahead start{request};
+		return waitFor(start, 0).bytes / readaheadPage;
+	};
+	require(asked() == 3, "a release's list does not serve a first start");
+	std::ofstream{request.list} << head << "s 0 7 1\nend\n";
+	require(asked() == 1, "a release's list is used beside the start's own");
+	/* After an update: the own list is of the old disk, but the guest's own
+	 * files are the same. */
+	std::ofstream{request.list} << "uml-readahead 1\nsystem old\ncode \n"
+				    << "s 0 7 9\nf 0 0 1 app/base.apk\nend\n";
+	require(asked() == 4, "an old disk's list was used, or a file was not");
+	request.systemKey = "newer";
+	require(asked() == 1, "a release's list was used for another disk");
+}
+
+/* This program's own code: the pages it ran are marked, others are not all. */
+void testCode()
+{
+	Guest guest;
+	auto &request = guest.request;
+	unsigned long size = 0;
+	const auto *const text = getsegmentdata(
+		reinterpret_cast<const mach_header_64 *>(_dyld_get_image_header(0)),
+		"__TEXT", &size);
+	require(text != nullptr, "the program's code was not found");
+	request.code = {.begin = reinterpret_cast<const std::byte *>(text),
+			.size = size,
+			.file = _dyld_get_image_name(0),
+			.offset = 0,
+			.key = "program"};
+	const auto here = static_cast<std::uint32_t>(
+		(reinterpret_cast<std::uintptr_t>(&testCode) -
+		 reinterpret_cast<std::uintptr_t>(text)) /
+		readaheadPage);
+	{
+		const android::BootReadahead start{request};
+		(void)waitFor(start, 2);
+	}
+	const auto list = ReadaheadList::parse(readFile(request.list));
+	require(list && list->codeKey == "program" &&
+			list->code.pages().contains(here),
+		"code that ran is not in the list");
+	const android::BootReadahead start{request};
+	require(waitFor(start, 0).bytes >= readaheadPage,
+		"the code is not read ahead");
+}
+
+} // namespace
+
+int main()
+{
+	try {
+		testText();
+		testPlan();
+		testStarts();
+		testLimits();
+		testReleaseList();
+		testCode();
+	} catch (const std::exception &error) {
+		std::fprintf(stderr, "%s\n", error.what());
+		return 1;
+	}
+	return 0;
+}

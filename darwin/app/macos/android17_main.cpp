@@ -3,6 +3,7 @@
 #include "launcher.hpp"
 #include "block/android_boot.hpp"
 #include "block/android_identity.hpp"
+#include "block/boot_readahead.hpp"
 #include "camera/camera_layout.hpp"
 #include "options.hpp"
 
@@ -49,6 +50,9 @@ constexpr std::string_view root_option{"--android-root"};
  * file for it turns into Android's own safe mode. */
 constexpr std::string_view safe_mode_option{"--android-safe-mode"};
 constexpr std::string_view identity_option{"--android-identity="};
+constexpr std::string_view readahead_off_option{"--android-readahead=off"};
+constexpr std::string_view readahead_record_off_option{
+	"--android-readahead-record=off"};
 constexpr std::string_view serial_option{"--android-serialno="};
 constexpr std::string_view net_mac_option{"--net-mac="};
 constexpr std::string_view dpi_option{"--gpu-dpi="};
@@ -119,6 +123,11 @@ struct AndroidOptions {
 	 * number and eth0 address, made when absent. Empty keeps the guest's
 	 * fixed values. */
 	std::filesystem::path identity_file;
+	/* --android-readahead=off and --android-readahead-record=off: a start
+	 * without reading ahead what the last one used, and one that is not
+	 * recorded for the next (boot_readahead.hpp). */
+	bool readahead = true;
+	bool readahead_record = true;
 	/* --android-serialno= and --net-mac=: values a run states for itself, which
 	 * exclude the identity file. */
 	std::optional<std::string> serial;
@@ -249,6 +258,14 @@ AndroidOptions parse_options(int argc, char *const argv[])
 		if (argument.starts_with(media_folder_option)) {
 			set_folder(options.media_folder, argument,
 				   media_folder_option);
+			continue;
+		}
+		if (argument == readahead_off_option) {
+			options.readahead = false;
+			continue;
+		}
+		if (argument == readahead_record_off_option) {
+			options.readahead_record = false;
 			continue;
 		}
 		if (argument == rescue_erase_option) {
@@ -407,6 +424,9 @@ void print_usage()
 			"  --android-safe-mode (the first boot of the run, never a restart,\n"
 			"      starts in Android's safe mode; a release whose image has the init\n"
 			"      file for it)\n"
+			"  --android-readahead=off (do not read ahead what the last start used)\n"
+			"  --android-readahead-record=off (do not record what this start uses for\n"
+			"      the next)\n"
 			"  --android-identity=/absolute/identity.json (this installation's serial\n"
 			"      number and eth0 address, made when absent or when the data folder\n"
 			"      is new; without it, or --android-serialno and --net-mac, the guest\n"
@@ -653,6 +673,7 @@ int main(int argc, char *argv[], char *envp[])
 			print_usage();
 		auto options = parse_options(argc, argv);
 		bool normal_boot = false;
+		std::optional<uml::android::BootReadahead> readahead;
 		uml::app::LaunchConfiguration configuration{
 			.rootfs_path = nullptr,
 			.default_guest_memory = android_default_guest_memory,
@@ -711,6 +732,16 @@ int main(int argc, char *argv[], char *envp[])
 			const auto serial = resolved.identity.serial;
 			const uml::android::Storage storage{release, folders,
 							     options.media_folder};
+			/* As early as the paths are known: the storage has the rest of
+			 * the preparation and the kernel's start to get ahead. */
+			if (!options.identity_file.empty() &&
+			    (options.readahead || options.readahead_record)) {
+				auto request = uml::android::readaheadRequest(
+					storage, options.identity_file);
+				request.prefetch = options.readahead;
+				request.record = options.readahead_record;
+				readahead.emplace(std::move(request));
+			}
 			take_bootloader_request(storage, options.rescue_erase);
 			const bool root_on = kernelsu_on(options.forwarded);
 			place_seeds(storage, root_on);
