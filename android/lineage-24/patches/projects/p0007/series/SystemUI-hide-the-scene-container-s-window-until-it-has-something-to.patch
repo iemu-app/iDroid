@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 21:43:33 +0800
+Subject: [PATCH] SystemUI: hide the scene container's window until it has
+ something to show
+
+The window's root view ignores the visibility its controller sets, so that
+hiding it as the window is attached did nothing. The view's own binder sets
+it, some 0.4 s after the window's first and black frame.
+
+AOSP has the fix behind the flag black_screen_on_scene_container_start_fix:
+the view starts hidden, and is hidden again on the home screen only once that
+scene has composed, without which it takes no gestures. Setting the flag
+rebuilds nearly all of the system; do so always here, and take the earlier
+attempt back.
+---
+ .../android/systemui/scene/ui/composable/SceneContainer.kt  | 3 +--
+ .../systemui/scene/domain/interactor/SceneInteractor.kt     | 4 +---
+ .../android/systemui/scene/ui/view/SceneWindowRootView.kt   | 6 ++----
+ .../shade/NotificationShadeWindowControllerImpl.java        | 5 -----
+ 4 files changed, 4 insertions(+), 14 deletions(-)
+
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/scene/ui/composable/SceneContainer.kt b/packages/SystemUI/compose/features/src/com/android/systemui/scene/ui/composable/SceneContainer.kt
+index 414b1c157022b0a87ae853fcc6507f178aa3ec75..a81ed40abe6a51b0da3b9c70174c6dcacca33cb8 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/scene/ui/composable/SceneContainer.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/scene/ui/composable/SceneContainer.kt
+@@ -55,7 +55,6 @@ import com.android.compose.animation.scene.observableTransitionState
+ import com.android.compose.animation.scene.rememberMutableSceneTransitionLayoutState
+ import com.android.compose.gesture.effect.rememberOffsetOverscrollEffectFactory
+ import com.android.compose.snapshot.ObserveReads
+-import com.android.systemui.Flags.blackScreenOnSceneContainerStartFix
+ import com.android.systemui.keyguard.ui.composable.modifier.burnInAware
+ import com.android.systemui.lifecycle.rememberActivated
+ import com.android.systemui.lifecycle.rememberViewModel
+@@ -221,7 +220,7 @@ private fun InternalSceneContainer(
+         onDispose { viewModel.setTransitionState(null) }
+     }
+ 
+-    if (blackScreenOnSceneContainerStartFix() && state.transitionState.isIdle()) {
++    if (state.transitionState.isIdle()) {
+         DisposableEffect(state.transitionState.currentScene) {
+             viewModel.onIdleSceneEnteredComposition(state.transitionState.currentScene)
+             onDispose { viewModel.onIdleSceneExitedComposition(state.transitionState.currentScene) }
+diff --git a/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SceneInteractor.kt b/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SceneInteractor.kt
+index 9db6f2f2e0c26252a16be9a3a03461e6ff84b8df..97e43faec6a1b018db1d14a3a9c9b88d239a3e35 100644
+--- a/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SceneInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/scene/domain/interactor/SceneInteractor.kt
+@@ -29,7 +29,6 @@ import com.android.compose.animation.scene.TransitionKey
+ import com.android.compose.animation.scene.UserAction
+ import com.android.compose.animation.scene.UserActionResult
+ import com.android.compose.animation.scene.content.state.TransitionState
+-import com.android.systemui.Flags.blackScreenOnSceneContainerStartFix
+ import com.android.systemui.authentication.domain.interactor.AuthenticationInteractor
+ import com.android.systemui.dagger.SysUISingleton
+ import com.android.systemui.dagger.qualifiers.Application
+@@ -747,8 +746,7 @@ constructor(
+                             //
+                             // Thus we delay toggling the View to INVISIBLE until the transparent
+                             // scene has composed (and is ready to handle input events).
+-                            blackScreenOnSceneContainerStartFix() &&
+-                                repository.composedIdleScene != transitionState.currentScene ->
++                            repository.composedIdleScene != transitionState.currentScene ->
+                                 IsVisibleWithLoggingReason(
+                                     true,
+                                     "waiting for ${transitionState.currentScene.debugName} to be composed (currently composed: ${repository.composedIdleScene?.debugName ?: "<none>"})",
+diff --git a/packages/SystemUI/src/com/android/systemui/scene/ui/view/SceneWindowRootView.kt b/packages/SystemUI/src/com/android/systemui/scene/ui/view/SceneWindowRootView.kt
+index 8706116969ac7b7e3f4143b9dc19ed81c344a737..a9b0b556b1d4623784a56b60e29205d8755675d1 100644
+--- a/packages/SystemUI/src/com/android/systemui/scene/ui/view/SceneWindowRootView.kt
++++ b/packages/SystemUI/src/com/android/systemui/scene/ui/view/SceneWindowRootView.kt
+@@ -7,7 +7,6 @@ import android.view.View
+ import android.view.WindowInsets
+ import androidx.compose.runtime.MutableState
+ import androidx.compose.runtime.mutableStateOf
+-import com.android.systemui.Flags.blackScreenOnSceneContainerStartFix
+ import com.android.systemui.keyguard.ui.viewmodel.AuthRippleScrimViewModel
+ import com.android.systemui.scene.shared.model.SceneContainerConfig
+ import com.android.systemui.scene.shared.model.SceneDataSourceDelegator
+@@ -39,9 +38,8 @@ class SceneWindowRootView(context: Context, attrs: AttributeSet?) : WindowRootVi
+         tintedIconManagerFactory: TintedIconManager.Factory,
+         authRippleViewModelFactory: AuthRippleScrimViewModel.Factory,
+     ) {
+-        if (blackScreenOnSceneContainerStartFix()) {
+-            super.setVisibility(View.INVISIBLE)
+-        }
++        // Hidden until the view-binder says otherwise: the window's first frames are black.
++        super.setVisibility(View.INVISIBLE)
+         setLayoutInsetsController(layoutInsetController)
+         SceneWindowRootViewBinder.bind(
+             view = this@SceneWindowRootView,
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java b/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java
+index ceb867d4826994c3a928b2aab032edd0e3b5e2cc..25f87803e40a487b4496c73e483c273fb5995dcb 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/shade/NotificationShadeWindowControllerImpl.java
+@@ -331,11 +331,6 @@ public class NotificationShadeWindowControllerImpl
+         if (windowContext != null) {
+             windowContext.attachWindow(mWindowRootView);
+         }
+-        // The window's state is applied when it changes. Where no lock screen shows, that is some
+-        // time after the window's first frame, which covers the screen in black: hide it now.
+-        if (!mKeyguardViewMediator.isShowingAndNotOccluded()) {
+-            applyVisibility(mCurrentState);
+-        }
+         mWindowManager.addView(mWindowRootView, mLp);
+         // After the notification shade window is attached, set the fallback window type to attached
+         // dialog, which override the window type if the attached window is not a sub-window.
