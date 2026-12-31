@@ -65,9 +65,9 @@ class BrandingTests(unittest.TestCase):
         self.assertEqual(names.keys(), OTHER.keys())
         written = "".join(branding.files(OTHER).values())
         for key, value in names.items():
-            self.assertNotIn(f"{value}\n", written, key)
+            if value not in "".join(OTHER.values()):
+                self.assertNotIn(value, written.replace(branding.NOTE, ""), key)
         for key, value in OTHER.items():
-            # Xcode's project names the icon and nothing else holds the parts of the CPU's name.
             self.assertIn(value, written, key)
 
     def test_no_other_source_spells_the_name(self) -> None:
