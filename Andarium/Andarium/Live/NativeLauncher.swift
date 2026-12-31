@@ -17,6 +17,8 @@ final class LauncherHost {
     /// Whether iDroidLauncher holds the Home role, until the guest says otherwise.
     private var holdsHome = true
     private var tasks = LauncherTaskList()
+    /// Whether the guest's host services have answered and are there still.
+    private var answered = false
     private var offersInfo = false
     private var offersCards = false
     private var homeOffers = LauncherHomeOffers()
@@ -73,6 +75,7 @@ final class LauncherHost {
     }
 
     func connected(capabilities: Set<String>) {
+        answered = true
         offersInfo = capabilities.contains("launcher.info")
         offersCards = capabilities.contains("launcher.cards")
         homeOffers = LauncherHomeOffers(capabilities: capabilities)
@@ -107,6 +110,7 @@ final class LauncherHost {
     /// Nothing the person does on the cards or the gesture bar can reach the
     /// guest until it greets again, which tells the state anew.
     func disconnected() {
+        answered = false
         launcher?.disconnected()
     }
 
@@ -118,6 +122,7 @@ final class LauncherHost {
     /// The run is over.
     func end() {
         release()
+        answered = false
         holdsHome = true
         tasks = LauncherTaskList()
         bar = nil
@@ -189,25 +194,32 @@ final class LauncherHost {
     }
 
     /// Home's region is on the guest's display and nothing draws it yet. At a
-    /// start it is there before the guest's host services have said so, which
-    /// takes a busy guest a second: the launcher draws Home from its files at
-    /// once, laid out as when it last showed, and hears the rest as it comes.
+    /// start it is mostly there before the guest's host services have said so,
+    /// which takes a busy guest a second: the launcher draws Home from its files
+    /// at once, laid out as when it last showed, and hears the rest as it comes.
+    /// Where they answered first, nothing tells the launcher so again.
     fileprivate func homeAppeared() {
         guard launcher == nil, holdsHome, let screen = screen() else { return }
         StartTimes.note("home region")
         let defaults = UserDefaults.standard
         let navigation = defaults.string(forKey: Self.navigationKey).flatMap(LauncherHomeState.Navigation.init) ?? .gestures
         let inset = min(max(defaults.integer(forKey: Self.gestureInsetKey), 0), LauncherHomeState.largestInset)
-        homeOffers = LauncherHomeOffers(capabilities: Set(defaults.stringArray(forKey: Self.offersKey) ?? []))
+        if !answered {
+            homeOffers = LauncherHomeOffers(capabilities: Set(defaults.stringArray(forKey: Self.offersKey) ?? []))
+        }
         expectedInset = inset > 0 ? inset : nil
         let made = make(on: screen, home: LauncherHomeState(visible: true, region: LauncherHomeState.homeRegion,
                                                             navigation: navigation, gestureInset: inset),
-                        connected: false)
+                        connected: answered)
         made.readArrangement()
         // The display is placing its views now; starting asks it to do so again.
         Task { [weak self, weak made] in
-            guard let made, self?.launcher === made else { return }
+            guard let self, let made, launcher === made else { return }
             made.start()
+            if answered {
+                StartTimes.note("home connected")
+                sendMode()
+            }
             StartTimes.note("home placed")
         }
     }
