@@ -555,6 +555,10 @@ private:
         std::optional<DeferredFence>* deferredFence);
     void releaseBlobScanout() noexcept;
     void clearScanout() noexcept;
+    /* The guest turned its scanout off itself (SET_SCANOUT without a
+     * resource): the picture is black, or display layers alone. */
+    void endScanout() noexcept;
+    void presentLayersAlone() noexcept;
     [[nodiscard]] protocol::GpuResponse presentReadback(
         std::uint32_t resourceId,
         protocol::GpuFormat format,
@@ -614,6 +618,13 @@ private:
     /* The primary scanout's display layers: the list of the last valid
      * display-layers submit, which every Metal presentation carries. */
     std::vector<DisplayLayer> displayLayers_;
+    /* The list is newer than the last frame. The guest sends one with every
+     * frame it composes, so a scanout it turns off with a new list is a frame
+     * in which nothing but these layers is left, and one it turns off without
+     * is a display that goes off. */
+    bool displayLayersNew_ {};
+    /* The display shows the layers alone, over no scanout. */
+    bool layersAlone_ {};
     /* The video layers the host shows, with their last pictures. */
     HostVideoLayers hostVideoLayers_;
     std::vector<std::uint8_t> transferStaging_;

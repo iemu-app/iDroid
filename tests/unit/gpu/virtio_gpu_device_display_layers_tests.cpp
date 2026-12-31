@@ -68,6 +68,11 @@ public:
      * is read back and given to the display as CPU pixels. */
     bool metal {true};
     std::vector<DisplayLayer> cpuFrameLayers;
+    /* The cleared frames, the layers of the last one and whether the guest's
+     * display is on. */
+    std::uint32_t clears {};
+    std::vector<DisplayLayer> clearedLayers;
+    bool scanoutActive {};
     unsigned cpuFrames {};
     std::vector<DisplayLayer> lastCpuFrameLayers;
 
@@ -85,7 +90,15 @@ public:
         return true;
     }
     void resetGuestSession() noexcept override {}
-    void clear() noexcept override {}
+    void clear() noexcept override
+    {
+        ++clears;
+        clearedLayers = cpuFrameLayers;
+    }
+    void setGuestScanoutActive(bool active) noexcept override
+    {
+        scanoutActive = active;
+    }
     void update(std::span<const std::uint8_t>, std::uint32_t, std::uint32_t,
         std::size_t, protocol::GpuFormat, std::uint32_t, std::uint32_t,
         std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
@@ -559,6 +572,20 @@ struct Guest {
             "the scanout was refused");
     }
 
+    /* Binds the scanout, or with no resource turns it off. */
+    void setScanout(std::uint32_t resourceId)
+    {
+        auto scanout =
+            newRequest<protocol::GpuSetScanout>(GpuCommand::setScanout);
+        if (resourceId != protocol::invalidResourceId)
+            scanout.rectangle = {
+                .x = 0, .y = 0, .width = scanoutSize, .height = scanoutSize};
+        scanout.scanoutId = protocol::primaryScanoutId;
+        scanout.resourceId = resourceId;
+        require(answer(device, bytesOf(scanout)) == GpuResponse::okNoData,
+            "the scanout was refused");
+    }
+
     /* Flushes the scanout and returns the layers the display was given. */
     [[nodiscard]] std::vector<DisplayLayer> flush(
         std::uint32_t resourceId = virglResource)
@@ -955,6 +982,64 @@ void aMalformedListIsRefusedAndChangesNothing()
         layer(33, 0, 0, 0, 4, 1, 65535),
     };
     refused(layerList(partlyBad), "a list with one bad layer changed the list");
+}
+
+/* Android's composer turns its plane off when nothing of its own is left on a
+ * display that is on, as while its Home, which the application draws, is there
+ * and SystemUI is not yet. No flush carries the list then. */
+void layersAloneAreShownWithoutAScanout()
+{
+    Guest guest;
+    auto& display = guest.renderer;
+    const std::array home {layer(0xC000, 0, 0, 16, 16, 0, 65535)};
+    const std::array moved {layer(0xC000, 0, 4, 16, 12, 0, 65535)};
+    require(guest.flush().empty() && display.scanoutActive,
+        "the guest's display is not on");
+
+    auto cleared = display.clears;
+    require(guest.setLayers(home) == GpuResponse::okNoData,
+        "a list was refused");
+    require(display.clears == cleared, "a list was shown before its frame");
+    guest.setScanout(protocol::invalidResourceId);
+    require(display.clears == cleared + 1U &&
+            display.clearedLayers == expected(home) && display.scanoutActive,
+        "layers left alone were not shown");
+
+    /* Every further frame is a list and nothing else. */
+    require(guest.setLayers(moved) == GpuResponse::okNoData,
+        "a list was refused");
+    require(display.clears == cleared + 2U &&
+            display.clearedLayers == expected(moved),
+        "a layer that moved alone was not shown");
+    require(guest.setLayers({}) == GpuResponse::okNoData,
+        "an empty list was refused");
+    require(display.clearedLayers.empty() && display.scanoutActive,
+        "a layer that went stayed");
+
+    /* The guest has a picture of its own again. */
+    require(guest.setLayers(home) == GpuResponse::okNoData,
+        "a list was refused");
+    cleared = display.clears;
+    guest.setScanout(virglResource);
+    require(guest.setLayers(moved) == GpuResponse::okNoData,
+        "a list was refused");
+    require(display.clears == cleared, "a list was shown before its frame");
+    require(guest.flush() == expected(moved), "the frame lost its layers");
+
+    /* A display that goes off sends no list: nothing shows. */
+    guest.setScanout(protocol::invalidResourceId);
+    require(display.clears == cleared + 1U && display.clearedLayers.empty() &&
+            !display.scanoutActive,
+        "a display that is off shows layers");
+    guest.setScanout(virglResource);
+    require(guest.setLayers(home) == GpuResponse::okNoData,
+        "a list was refused");
+    guest.setScanout(protocol::invalidResourceId);
+    require(display.scanoutActive && !display.clearedLayers.empty(),
+        "layers left alone were not shown again");
+    guest.setScanout(protocol::invalidResourceId);
+    require(!display.scanoutActive && display.clearedLayers.empty(),
+        "a display that goes off from layers alone still shows them");
 }
 
 void aResetEndsTheContextsAndTheList()
@@ -1749,6 +1834,7 @@ int main()
     aListReachesEveryPresentationUntilReplaced();
     aReadBackFrameCarriesTheList();
     aMalformedListIsRefusedAndChangesNothing();
+    layersAloneAreShownWithoutAScanout();
     aResetEndsTheContextsAndTheList();
     aVersion2ListKeepsItsShadowLayersFromTheApplication();
     aMalformedVersion2ListIsRefusedAndChangesNothing();
