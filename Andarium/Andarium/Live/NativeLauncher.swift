@@ -194,6 +194,7 @@ final class LauncherHost {
     /// once, laid out as when it last showed, and hears the rest as it comes.
     fileprivate func homeAppeared() {
         guard launcher == nil, holdsHome, let screen = screen() else { return }
+        StartTimes.note("home region")
         let defaults = UserDefaults.standard
         let navigation = defaults.string(forKey: Self.navigationKey).flatMap(LauncherHomeState.Navigation.init) ?? .gestures
         let inset = min(max(defaults.integer(forKey: Self.gestureInsetKey), 0), LauncherHomeState.largestInset)
@@ -207,6 +208,7 @@ final class LauncherHost {
         Task { [weak self, weak made] in
             guard let made, self?.launcher === made else { return }
             made.start()
+            StartTimes.note("home placed")
         }
     }
 
@@ -543,6 +545,7 @@ final class NativeLauncher {
     }
 
     func connected() {
+        StartTimes.note("home connected")
         connectedNow = true
         migrationSent = false
         sentDarkIcons = nil
@@ -1056,9 +1059,11 @@ final class NativeLauncher {
     /// screen's middle; in PC mode it opens as Android's desktop window does.
     private func openFromHome(_ app: LauncherApp) {
         guard connectedNow else {
+            StartTimes.note("open waits")
             openOnceConnected = app
             return
         }
+        StartTimes.note("open")
         putDockAway()
         var zoomed = false
         if active, connectedNow, !overviewShown, bar?.kind != .taskbar {

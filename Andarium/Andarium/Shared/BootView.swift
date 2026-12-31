@@ -170,6 +170,7 @@ struct BootView: View {
         // Nothing is held for the last tick: Home is under this screen, and a
         // tap on it opens an application.
         withAnimation(.snappy) { stage = model.rootAppInstalling ? BootSteps.countWithRootApp : stepCount }
+        StartTimes.note("boot screen ends")
         model.finishBoot(kind)
     }
 

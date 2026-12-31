@@ -17,6 +17,7 @@ final class AndariumApp: UIResponder, UIApplicationDelegate {
         // environment when the runtime thread creates the guest's screen.
         // Set them here, before any scene or runtime exists.
         MesaShaderCache.configureBeforeFirstUse()
+        StartTimes.note("application")
         return true
     }
 

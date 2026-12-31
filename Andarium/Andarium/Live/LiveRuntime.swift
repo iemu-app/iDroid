@@ -1022,6 +1022,7 @@ final class LiveRuntime: RuntimeDriver {
         shuttingDown = false
         bootStartedAt = Date()
         runStartedAt = Date()
+        StartTimes.note("guest")
         startThermalObservation()
         let size = GuestInputCoordinateSpace.boundedDisplaySize(geometry.pixelSize)
         let width = UInt32(size.width.rounded(.down))
@@ -1844,6 +1845,7 @@ final class LiveRuntime: RuntimeDriver {
         }
         for milestone in milestones where model.bootTracker.reach(milestone, atSeconds: seconds) {
             print("Andarium: boot reached \(milestone) at \(seconds) s")
+            StartTimes.note("\(milestone)")
         }
     }
 
