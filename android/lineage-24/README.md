@@ -709,7 +709,9 @@ bounds, and exit statuses.
 
 ### Branding and diagnostics
 
-The guest reports itself as iDroid Emu: brand and maker iDroid, device
+The guest reports itself as the application's device, by the names in
+[`branding.toml`](../../branding.toml) (`overlay/branding.mk`,
+`overlay/config/odm.prop`): iDroid Emu, with brand and maker iDroid, device
 `idroidemu`, product `lineage_idroidemu` (in its build properties, the build
 fingerprint and LineageOS's version) and the SoC `iDroid` `UML vCPU`, while the
 build keeps the lunch target `lineage_andarium` and the device tree's paths;

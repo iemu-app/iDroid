@@ -16,6 +16,7 @@ import re
 import stat
 import struct
 import sys
+import tomllib
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
@@ -1810,17 +1811,19 @@ def init_actions(payload: str) -> dict[str, list[str]]:
 
 
 # The Android product's identity: what the guest reports as its brand, maker, device,
-# product name and model, and so the prefix of its fingerprint. The guest is iDroid's emulated
-# device and carries the application's name: brand and maker iDroid, model iDroid Emu, device
-# idroidemu and product lineage_idroidemu, which the product sets over the device tree's and the
-# lunch target's names. It is not a Cuttlefish, "Darwin" or Andarium device; the host platform
-# keeps the name darwin. The brand opens the fingerprint, whose fields hold no space.
+# product name and model, and so the prefix of its fingerprint: branding.toml's. The guest is the
+# application's emulated device, which the product sets over the device tree's and the lunch
+# target's names. It is not a Cuttlefish, "Darwin" or Andarium device; the host platform keeps the
+# name darwin. The brand opens the fingerprint, whose fields hold no space.
+BRANDING = tomllib.loads(
+    (Path(__file__).resolve().parents[3] / "branding.toml").read_text(encoding="utf-8")
+)
 PRODUCT_IDENTITY = {
-    "brand": "iDroid",
-    "manufacturer": "iDroid",
-    "device": "idroidemu",
-    "name": "lineage_idroidemu",
-    "model": "iDroid Emu",
+    "brand": BRANDING["android"]["brand"],
+    "manufacturer": BRANDING["android"]["manufacturer"],
+    "device": BRANDING["android"]["device"],
+    "name": BRANDING["android"]["product"],
+    "model": BRANDING["android"]["model"],
 }
 
 
@@ -1830,8 +1833,11 @@ PRODUCT_IDENTITY = {
 # space, the pair is the name the host gives the CPU (darwin/cpu/guest_identity.hpp), which a
 # tooling test requires. The ODM partition states it (overlay/config/odm.prop); the vendor
 # partition carries no SoC property, since the Cuttlefish values it would inherit are dropped.
-BOARD_NAME = "idroidemu"
-SOC_IDENTITY = {"ro.soc.manufacturer": "iDroid", "ro.soc.model": "UML vCPU"}
+BOARD_NAME = BRANDING["android"]["device"]
+SOC_IDENTITY = {
+    "ro.soc.manufacturer": BRANDING["cpu"]["manufacturer"],
+    "ro.soc.model": BRANDING["cpu"]["model"],
+}
 # What CTS accepts (android.os.cts.BuildTest#testBuildConstants): each value is trimmed, matches
 # its pattern, and is not "unknown" (the test compares exactly; the check here ignores case).
 BOARD_PATTERN = re.compile(r"^[0-9A-Za-z._-]+$")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Generate and check iDroid Emu's application icon.
+"""Generate and check the application's icon.
 
 The icon is the Icon Composer document `Andarium/Andarium/Shared/iDroidEmu.icon`
 (`ASSETCATALOG_COMPILER_APPICON_NAME`). This script is its generator: the

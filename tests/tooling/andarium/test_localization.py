@@ -40,7 +40,8 @@ ARABIC_CATEGORIES = ("zero", "one", "two", "few", "many", "other")
 RLM, FSI, PDI = "\u200f", "\u2068", "\u2069"
 ISOLATED_PAIR = f"{RLM}{FSI}%1$@{PDI} من {FSI}%2$@{PDI}"
 PHRASE = "Open ${target} in ${applicationName}"
-APP = "iDroid Emu"
+# What the build replaces with the name of branding.toml.
+APP = "$(APP_DISPLAY_NAME)"
 # A word of the fixture's permission texts, in each language.
 WORD = {
     "ja": "麦克风",
@@ -2072,8 +2073,8 @@ class CheckTests(unittest.TestCase):
 
     def test_a_localized_application_name_that_is_empty_or_not_the_name(self) -> None:
         for language, text in (
-            *(("es", text) for text in ("", " ", "iDroid Emu Móvil", "iDroid emu", "Andarium")),
-            *(("ar", text) for text in ("", " ", "آي درويد إيمو", "iDroid Emu الجوال", "Andarium")),
+            *(("es", text) for text in ("", " ", "$(APP_DISPLAY_NAME) Móvil", "$(app_display_name)", "Andarium")),
+            *(("ar", text) for text in ("", " ", "آي درويد إيمو", "$(APP_DISPLAY_NAME) الجوال", "Andarium")),
         ):
             with self.subTest(language=language, text=text):
                 self.setUp()
@@ -2082,22 +2083,22 @@ class CheckTests(unittest.TestCase):
                     "localizations": {"en": unit(APP), language: unit(text)}
                 }
                 self.assertFinds(
-                    f"CFBundleDisplayName' ({language}): is {text!r}, not the name 'iDroid Emu'"
+                    f"CFBundleDisplayName' ({language}): is {text!r}, not the name '$(APP_DISPLAY_NAME)'"
                 )
         self.setUp()
         self.tree.files["InfoPlist"]["strings"]["CFBundleName"] = {
             "localizations": {"ja": unit("")}
         }
-        self.assertFinds("CFBundleName' (ja): is '', not the name 'iDroid Emu'")
+        self.assertFinds("CFBundleName' (ja): is '', not the name '$(APP_DISPLAY_NAME)'")
 
     def test_a_localized_application_name_is_compared_as_supplied(self) -> None:
         for language in ("es", "ar"):
             for text in (
-                " iDroid Emu",
-                "iDroid Emu ",
-                " iDroid Emu ",
-                "iDroid Emu\n",
-                "\tiDroid Emu",
+                " $(APP_DISPLAY_NAME)",
+                "$(APP_DISPLAY_NAME) ",
+                " $(APP_DISPLAY_NAME) ",
+                "$(APP_DISPLAY_NAME)\n",
+                "\t$(APP_DISPLAY_NAME)",
             ):
                 with self.subTest(language=language, text=text):
                     self.setUp()
@@ -2106,18 +2107,18 @@ class CheckTests(unittest.TestCase):
                         "localizations": {"en": unit(APP), language: unit(text)}
                     }
                     self.assertFinds(
-                        f"CFBundleDisplayName' ({language}): is {text!r}, not the name 'iDroid Emu'"
+                        f"CFBundleDisplayName' ({language}): is {text!r}, not the name '$(APP_DISPLAY_NAME)'"
                     )
                     self.setUp()
                     self.tree.files["InfoPlist"]["strings"]["CFBundleName"] = {
                         "localizations": {language: unit(text)}
                     }
                     self.assertFinds(
-                        f"CFBundleName' ({language}): is {text!r}, not the name 'iDroid Emu'"
+                        f"CFBundleName' ({language}): is {text!r}, not the name '$(APP_DISPLAY_NAME)'"
                     )
 
     def test_a_localized_application_name_that_is_not_text_is_a_diagnostic(self) -> None:
-        for value in (None, 5, True, ["iDroid Emu"], {"name": "iDroid Emu"}):
+        for value in (None, 5, True, ["$(APP_DISPLAY_NAME)"], {"name": "$(APP_DISPLAY_NAME)"}):
             with self.subTest(value=value):
                 self.setUp()
                 names = self.tree.files["InfoPlist"]["strings"]
@@ -2128,7 +2129,7 @@ class CheckTests(unittest.TestCase):
                     }
                 }
                 self.assertFinds(
-                    "CFBundleDisplayName' (es): is " + repr(value) + ", not the name 'iDroid Emu'"
+                    "CFBundleDisplayName' (es): is " + repr(value) + ", not the name '$(APP_DISPLAY_NAME)'"
                 )
 
     def test_a_value_that_is_not_text_is_a_diagnostic_wherever_the_check_reads_one(self) -> None:

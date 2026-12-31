@@ -209,21 +209,22 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES_EXCLUDE += \
     device/google/cuttlefish/shared/bluetooth/excluded_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/bluetooth_excluded_hardware.xml
 
-# The guest is iDroid's emulated device. The build's product and device names
-# are the lunch target's and the device tree's; the guest reports its own,
-# idroidemu and lineage_idroidemu, in its build properties, in LineageOS's
-# version and in the build fingerprint (BoardConfig.mk). The brand opens the
-# fingerprint, whose fields hold no space.
+# The guest is the application's emulated device. The build's product and device
+# names are the lunch target's and the device tree's; the guest reports its own
+# (branding.mk) in its build properties, in LineageOS's version and in the build
+# fingerprint (BoardConfig.mk). The brand opens the fingerprint, whose fields
+# hold no space.
+include device/kernarium/andarium/branding.mk
 PRODUCT_NAME := lineage_andarium
 PRODUCT_DEVICE := andarium
-PRODUCT_BRAND := iDroid
-PRODUCT_MANUFACTURER := iDroid
-PRODUCT_MODEL := iDroid Emu
+PRODUCT_BRAND := $(BRANDING_BRAND)
+PRODUCT_MANUFACTURER := $(BRANDING_MANUFACTURER)
+PRODUCT_MODEL := $(BRANDING_MODEL)
 PRODUCT_BUILD_PROP_OVERRIDES += \
-    DeviceName=idroidemu \
-    DeviceProduct=lineage_idroidemu \
-    LineageDevice=idroidemu
-LINEAGE_BUILD := idroidemu
+    DeviceName=$(BRANDING_DEVICE) \
+    DeviceProduct=$(BRANDING_PRODUCT) \
+    LineageDevice=$(BRANDING_DEVICE)
+LINEAGE_BUILD := $(BRANDING_DEVICE)
 
 # A fresh guest has no setup wizard. The iOS host sets the language, the
 # appearance and the text size through the host services' configuration, and

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include "cpu/branding.hpp"
+
 #include <string_view>
 
 namespace uml::cpu {
@@ -9,7 +11,7 @@ namespace uml::cpu {
  * it can read the model name in /proc/cpuinfo, which the kernel fills from
  * `darwin_uml_guest_cpu_model_name()`, or it can execute CPUID and read the
  * brand string out of leaves 0x80000002 through 0x80000004. Both answers
- * originate here. An arm64 guest's /proc/cpuinfo names no model, as on arm64
+ * originate here; the words are branding.toml's. An arm64 guest's /proc/cpuinfo names no model, as on arm64
  * Linux, which prints one only to a 32-bit task.
  *
  * The emulator is the authority because it is the component that decides what
@@ -23,7 +25,7 @@ namespace uml::cpu {
  * The array is the definition so the bridge can hand the kernel a plain
  * NUL-terminated pointer into it; the view is what host code reads.
  */
-inline constexpr char guest_cpu_model_name_storage[] = "iDroid UML vCPU";
+inline constexpr char guest_cpu_model_name_storage[] = UML_BRANDING_CPU_NAME;
 
 inline constexpr std::string_view guest_cpu_model_name{
 	guest_cpu_model_name_storage};

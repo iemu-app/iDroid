@@ -12,6 +12,7 @@
 
 #include "../../GuestHost/Config/Signing.xcconfig"
 #include "../../GuestHost/Config/Update.xcconfig"
+#include "Branding.xcconfig"
 
 // Send feedback, an email sheet from Home's menu, Settings and the slow-start
 // notice, exists only in a build whose maker has the ignored

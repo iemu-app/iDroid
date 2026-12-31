@@ -112,7 +112,7 @@ extension WhatsNewCatalog {
         return releases
     }
 
-    /// The first build of iDroid Emu with release notes of its own. The notes
+    /// The first build of the application with release notes of its own. The notes
     /// of lower builds are upstream's, about versions of Andarium.
     nonisolated static let firstOwnBuild = 60
 

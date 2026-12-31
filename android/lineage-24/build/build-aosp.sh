@@ -364,8 +364,10 @@ fi
 # The board is the device's own, not Cuttlefish's, and the SoC identity is the
 # product's odm property file (overlay/config/odm.prop). The target-files
 # verifier checks the properties the images carry.
-[[ "$(get_build_var TARGET_BOOTLOADER_BOARD_NAME)" == idroidemu ]] ||
-	fail "the board must be named idroidemu, not the inherited Cuttlefish board"
+BOARD_NAME=$(python3 -B "$OUTER_ROOT/scripts/branding.py" --get android.device) ||
+	fail "branding.toml does not name the device"
+[[ "$(get_build_var TARGET_BOOTLOADER_BOARD_NAME)" == "$BOARD_NAME" ]] ||
+	fail "the board must be named $BOARD_NAME, not the inherited Cuttlefish board"
 [[ " $(get_build_var TARGET_ODM_PROP) " == *" device/kernarium/andarium/config/odm.prop "* ]] ||
 	fail "TARGET_ODM_PROP must name the product's SoC identity file"
 for variable in \

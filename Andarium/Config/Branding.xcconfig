@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Written by scripts/branding.py from branding.toml: change that file, not this one.
+APP_DISPLAY_NAME = iDroid Emu
+APP_ICON_NAME = iDroidEmu

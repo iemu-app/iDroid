@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The names people see. A fork that goes by another name changes them here and
+# runs `python3 scripts/branding.py`, which writes them to the files that Xcode,
+# the Android build and the runtime read; its bundle identifier is
+# ANDARIUM_BUNDLE_IDENTIFIER in GuestHost/Config/Signing.local.xcconfig.
+#
+# Identifiers nobody sees (the app.iemu.idroid packages, the lunch target
+# lineage_andarium, the console's `Andarium:` prefix) are not names: saved data
+# and the guest's own settings hold them, and they stay as they are.
+
+[application]
+# On the Home Screen, in the permission texts and in every message.
+name = "iDroid Emu"
+# The icon set in Andarium/Andarium that the application uses.
+icon = "iDroidEmu"
+# The project's page, which the Info sheet links to.
+page = "https://github.com/iemu-app/iDroid"
+
+# What the guest reports as its device (android.os.Build). The brand opens the
+# build fingerprint, whose fields hold no space; brand, device and product are
+# words of letters, digits, `.`, `_` and `-`.
+[android]
+brand = "iDroid"
+manufacturer = "iDroid"
+model = "iDroid Emu"
+device = "idroidemu"
+product = "lineage_idroidemu"
+
+# The virtual CPU: the SoC's maker and model in Android, and the two joined with
+# a space as the processor's name everywhere else.
+[cpu]
+manufacturer = "iDroid"
+model = "UML vCPU"

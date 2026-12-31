@@ -170,11 +170,11 @@ struct GuestKeyboardTests {
     /// iOS selects the character before the caret, then deletes: the guest
     /// removes that character, not the one before it.
     @Test func aDeleteOfTheKeyboardsRangeRemovesTheRange() {
-        var mirror = editing("iDroid Emu")
+        var mirror = editing("An example")
         #expect(mirror.select(9..<10).isEmpty)
         let deleted = mirror.deleteBackward()
         #expect(deleted == (.replace(before: 1, after: 0, text: ""), 1))
-        #expect(mirror.text == "iDroid Em" && mirror.selection == 9..<9 && mirror.guestSelection == 9..<9)
+        #expect(mirror.text == "An exampl" && mirror.selection == 9..<9 && mirror.guestSelection == 9..<9)
         // A character of two units.
         var wave = editing("a😀")
         _ = wave.select(1..<3)

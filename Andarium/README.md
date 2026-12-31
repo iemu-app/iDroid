@@ -169,6 +169,17 @@ staging copies under `tmp/PickedFiles/` and sweeping stale temporary folders on
 startup). JIT policy and UI live in the app target (`Shared/Jit.swift`,
 `Live/JitDebugger.swift`), not `AndariumCore`.
 
+The names people see are in [`branding.toml`](../branding.toml) alone: the
+application's name, icon and project page, the device Android reports and the
+virtual CPU. [`scripts/branding.py`](../scripts/branding.py) writes them to
+`Config/Branding.xcconfig`, `AndariumCore`'s `Branding.swift`, the Android
+product's `branding.mk` and `config/odm.prop`, and `darwin/cpu/branding.hpp`
+(`style-branding` checks that they are current and that no other source spells
+them). The permission texts say `$(APP_DISPLAY_NAME)`; Xcode puts the name into
+Info.plist and the "Name the application in its permission texts" build phase
+into every language. A fork changes that one file, its icon, and
+`ANDARIUM_BUNDLE_IDENTIFIER` in `GuestHost/Config/Signing.local.xcconfig`.
+
 Release is used by Archive (`xcodebuild -project Andarium/Andarium.xcodeproj
 -scheme Andarium archive`). The app icon is `iDroidEmu`
 (`Shared/iDroidEmu.icon`), an Icon Composer document that

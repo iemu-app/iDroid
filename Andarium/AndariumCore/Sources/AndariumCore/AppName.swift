@@ -12,7 +12,7 @@ public enum AppName {
     public static let display = name(of: application(containing: .main))
 
     /// The name when the bundle gives none.
-    public static let fallback = "iDroid Emu"
+    public static let fallback = Branding.applicationName
 
     /// The name a bundle's Info.plist gives, in the bundle's language.
     static func name(of bundle: Bundle?) -> String {

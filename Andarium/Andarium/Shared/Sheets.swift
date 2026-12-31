@@ -63,7 +63,7 @@ struct SystemSheet: View {
 /// The app, the system it carries and the notices for what is in it. Read-only.
 struct InfoSheet: View {
     /// The project's page on GitHub.
-    static let projectURL = URL(string: "https://github.com/iemu-app/iDroid")!
+    static let projectURL = Branding.projectPage
     /// The project whose wiki has the pages on JIT and sideloading: upstream's.
     static let guidesURL = URL(string: "https://github.com/imxieyi/Kernarium")!
 

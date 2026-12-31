@@ -6,37 +6,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         }
       }
@@ -46,37 +46,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu"
+            "value" : "$(APP_DISPLAY_NAME)"
           }
         }
       }
@@ -86,37 +86,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستخدم Andarium تقنية Bluetooth فقط عند تشغيل Bluetooth LE، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامها."
+            "value" : "يستخدم $(APP_DISPLAY_NAME) تقنية Bluetooth فقط عند تشغيل Bluetooth LE، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامها."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu uses Bluetooth only when you turn on Bluetooth LE, so that apps in the virtual machine can use it."
+            "value" : "$(APP_DISPLAY_NAME) uses Bluetooth only when you turn on Bluetooth LE, so that apps in the virtual machine can use it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu solo usa Bluetooth cuando activas Bluetooth LE, para que las apps de la máquina virtual puedan usarlo."
+            "value" : "$(APP_DISPLAY_NAME) solo usa Bluetooth cuando activas Bluetooth LE, para que las apps de la máquina virtual puedan usarlo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emuは、“Bluetooth LE”をオンにしたときだけBluetoothを使用し、仮想マシン内のアプリが使えるようにします。"
+            "value" : "$(APP_DISPLAY_NAME)は、“Bluetooth LE”をオンにしたときだけBluetoothを使用し、仮想マシン内のアプリが使えるようにします。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有在你开启“低功耗蓝牙”时，iDroid Emu才会使用蓝牙，以供虚拟机中的应用使用。"
+            "value" : "只有在你开启“低功耗蓝牙”时，$(APP_DISPLAY_NAME)才会使用蓝牙，以供虚拟机中的应用使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有在你開啟「低功耗藍牙」時，iDroid Emu才會使用藍牙，以供虛擬機器中的應用程式使用。"
+            "value" : "只有在你開啟「低功耗藍牙」時，$(APP_DISPLAY_NAME)才會使用藍牙，以供虛擬機器中的應用程式使用。"
           }
         }
       }
@@ -126,37 +126,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستخدم Andarium الكاميرا فقط عند تشغيل «الكاميرا»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامها."
+            "value" : "يستخدم $(APP_DISPLAY_NAME) الكاميرا فقط عند تشغيل «الكاميرا»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامها."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu uses the camera when you turn on Camera, so that apps in the virtual machine can use it, and when an app in Android asks you to take a photo or a video."
+            "value" : "$(APP_DISPLAY_NAME) uses the camera when you turn on Camera, so that apps in the virtual machine can use it, and when an app in Android asks you to take a photo or a video."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu solo usa la cámara cuando activas Cámara, para que las apps de la máquina virtual puedan usarla."
+            "value" : "$(APP_DISPLAY_NAME) solo usa la cámara cuando activas Cámara, para que las apps de la máquina virtual puedan usarla."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emuは、“カメラ”をオンにしたときに仮想マシン内のアプリが使えるようにカメラを使用します。また、Android内のアプリから写真やビデオの撮影を求められたときにも使用します。"
+            "value" : "$(APP_DISPLAY_NAME)は、“カメラ”をオンにしたときに仮想マシン内のアプリが使えるようにカメラを使用します。また、Android内のアプリから写真やビデオの撮影を求められたときにも使用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启“相机”时，iDroid Emu会使用相机，以供虚拟机中的应用使用；Android中的应用请你拍照或录像时也会使用。"
+            "value" : "开启“相机”时，$(APP_DISPLAY_NAME)会使用相机，以供虚拟机中的应用使用；Android中的应用请你拍照或录像时也会使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟「相機」時，iDroid Emu會使用相機，以供虛擬機器中的應用程式使用；Android中的應用程式請你拍照或錄影時也會使用。"
+            "value" : "開啟「相機」時，$(APP_DISPLAY_NAME)會使用相機，以供虛擬機器中的應用程式使用；Android中的應用程式請你拍照或錄影時也會使用。"
           }
         }
       }
@@ -166,37 +166,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When an app in Android asks you to confirm it’s you, such as to unlock a password manager, iDroid Emu uses Face ID."
+            "value" : "When an app in Android asks you to confirm it’s you, such as to unlock a password manager, $(APP_DISPLAY_NAME) uses Face ID."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cuando una app de Android te pide confirmar que eres tú, por ejemplo para desbloquear un gestor de contraseñas, iDroid Emu usa Face ID."
+            "value" : "Cuando una app de Android te pide confirmar que eres tú, por ejemplo para desbloquear un gestor de contraseñas, $(APP_DISPLAY_NAME) usa Face ID."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android内のアプリから本人確認を求められたとき（パスワードマネージャのロック解除など）、iDroid EmuはFace IDを使用します。"
+            "value" : "Android内のアプリから本人確認を求められたとき（パスワードマネージャのロック解除など）、$(APP_DISPLAY_NAME)はFace IDを使用します。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当Android中的应用要求确认是你本人时（例如解锁密码管理器），iDroid Emu会使用面容ID。"
+            "value" : "当Android中的应用要求确认是你本人时（例如解锁密码管理器），$(APP_DISPLAY_NAME)会使用面容ID。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "當Android中的應用程式要求確認是你本人時（例如解鎖密碼管理工具），iDroid Emu會使用Face ID。"
+            "value" : "當Android中的應用程式要求確認是你本人時（例如解鎖密碼管理工具），$(APP_DISPLAY_NAME)會使用Face ID。"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "عندما يطلب تطبيق في Android التأكد من هويتك، مثل فتح قفل مدير كلمات المرور، يستخدم iDroid Emu وجهك عبر Face ID."
+            "value" : "عندما يطلب تطبيق في Android التأكد من هويتك، مثل فتح قفل مدير كلمات المرور، يستخدم $(APP_DISPLAY_NAME) وجهك عبر Face ID."
           }
         }
       }
@@ -206,37 +206,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تستخدم التطبيقات التي تعمل في Andarium هذا الإذن للاتصال بالأجهزة على شبكتك المحلية. الوصول إلى الإنترنت لا يتطلبه."
+            "value" : "تستخدم التطبيقات التي تعمل في $(APP_DISPLAY_NAME) هذا الإذن للاتصال بالأجهزة على شبكتك المحلية. الوصول إلى الإنترنت لا يتطلبه."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apps running in iDroid Emu use this to connect to devices on your local network, such as printers, media servers and computers, and ADB over network uses it to let a computer on your network connect to iDroid Emu. Internet access doesn't need it."
+            "value" : "Apps running in $(APP_DISPLAY_NAME) use this to connect to devices on your local network, such as printers, media servers and computers, and ADB over network uses it to let a computer on your network connect to $(APP_DISPLAY_NAME). Internet access doesn't need it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las apps que se ejecutan en iDroid Emu usan este permiso para conectarse a dispositivos de tu red local. El acceso a Internet no lo necesita."
+            "value" : "Las apps que se ejecutan en $(APP_DISPLAY_NAME) usan este permiso para conectarse a dispositivos de tu red local. El acceso a Internet no lo necesita."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu内で動作するアプリが、プリンタ、メディアサーバ、コンピュータなど、ローカルネットワーク上のデバイスに接続するために使用します。また、“ネットワーク経由のADB”でネットワーク上のコンピュータをiDroid Emuに接続させるためにも使用します。インターネットへのアクセスには必要ありません。"
+            "value" : "$(APP_DISPLAY_NAME)内で動作するアプリが、プリンタ、メディアサーバ、コンピュータなど、ローカルネットワーク上のデバイスに接続するために使用します。また、“ネットワーク経由のADB”でネットワーク上のコンピュータを$(APP_DISPLAY_NAME)に接続させるためにも使用します。インターネットへのアクセスには必要ありません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在iDroid Emu中运行的应用会使用此权限连接本地网络上的设备（例如打印机、媒体服务器和电脑），“通过网络使用ADB”也会使用此权限，让你网络上的电脑连接到iDroid Emu。访问互联网不需要此权限。"
+            "value" : "在$(APP_DISPLAY_NAME)中运行的应用会使用此权限连接本地网络上的设备（例如打印机、媒体服务器和电脑），“通过网络使用ADB”也会使用此权限，让你网络上的电脑连接到$(APP_DISPLAY_NAME)。访问互联网不需要此权限。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在iDroid Emu中執行的應用程式會使用此權限連線到區域網路上的裝置（例如印表機、媒體伺服器和電腦），「透過網路使用ADB」也會使用此權限，讓你網路上的電腦連線到iDroid Emu。連線到網際網路不需要此權限。"
+            "value" : "在$(APP_DISPLAY_NAME)中執行的應用程式會使用此權限連線到區域網路上的裝置（例如印表機、媒體伺服器和電腦），「透過網路使用ADB」也會使用此權限，讓你網路上的電腦連線到$(APP_DISPLAY_NAME)。連線到網際網路不需要此權限。"
           }
         }
       }
@@ -246,37 +246,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يشارك Andarium موقع هذا الجهاز فقط عند تشغيل «الموقع»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامه."
+            "value" : "يشارك $(APP_DISPLAY_NAME) موقع هذا الجهاز فقط عند تشغيل «الموقع»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامه."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu shares this device's location with the virtual machine when you turn on Location, and with the apps in Android that you let use it, while iDroid Emu is open. The weather widget, once you add it to Android's Home, sends an approximate location to Open-Meteo."
+            "value" : "$(APP_DISPLAY_NAME) shares this device's location with the virtual machine when you turn on Location, and with the apps in Android that you let use it, while $(APP_DISPLAY_NAME) is open. The weather widget, once you add it to Android's Home, sends an approximate location to Open-Meteo."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu solo comparte la ubicación de este dispositivo cuando activas Ubicación, para que las apps de la máquina virtual puedan usarla."
+            "value" : "$(APP_DISPLAY_NAME) solo comparte la ubicación de este dispositivo cuando activas Ubicación, para que las apps de la máquina virtual puedan usarla."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emuは、“位置情報”をオンにしたとき、iDroid Emuを開いている間、このデバイスの位置情報を仮想マシンと、使用を許可したAndroid内のアプリに共有します。Androidのホームに天気ウィジェットを追加すると、おおよその位置情報がOpen-Meteoに送信されます。"
+            "value" : "$(APP_DISPLAY_NAME)は、“位置情報”をオンにしたとき、$(APP_DISPLAY_NAME)を開いている間、このデバイスの位置情報を仮想マシンと、使用を許可したAndroid内のアプリに共有します。Androidのホームに天気ウィジェットを追加すると、おおよその位置情報がOpen-Meteoに送信されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开启“位置”后，iDroid Emu会在打开期间将此设备的位置共享给虚拟机，以及你允许使用位置的Android应用。你在Android主屏幕添加天气小组件后，它会将大致位置发送给Open-Meteo。"
+            "value" : "开启“位置”后，$(APP_DISPLAY_NAME)会在打开期间将此设备的位置共享给虚拟机，以及你允许使用位置的Android应用。你在Android主屏幕添加天气小组件后，它会将大致位置发送给Open-Meteo。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟「位置」後，iDroid Emu會在開啟期間將此裝置的位置分享給虛擬機器，以及你允許使用位置的Android應用程式。你在Android主畫面加入天氣小工具後，它會將大概位置傳送給Open-Meteo。"
+            "value" : "開啟「位置」後，$(APP_DISPLAY_NAME)會在開啟期間將此裝置的位置分享給虛擬機器，以及你允許使用位置的Android應用程式。你在Android主畫面加入天氣小工具後，它會將大概位置傳送給Open-Meteo。"
           }
         }
       }
@@ -286,37 +286,37 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يسجّل Andarium الصوت من الميكروفون فقط عند تشغيل «الميكروفون»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامه."
+            "value" : "يسجّل $(APP_DISPLAY_NAME) الصوت من الميكروفون فقط عند تشغيل «الميكروفون»، لتتمكن التطبيقات في الجهاز الافتراضي من استخدامه."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu records from the microphone only when you turn on Microphone, so that apps in the virtual machine can use it."
+            "value" : "$(APP_DISPLAY_NAME) records from the microphone only when you turn on Microphone, so that apps in the virtual machine can use it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emu solo graba con el micrófono cuando activas Micrófono, para que las apps de la máquina virtual puedan usarlo."
+            "value" : "$(APP_DISPLAY_NAME) solo graba con el micrófono cuando activas Micrófono, para que las apps de la máquina virtual puedan usarlo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iDroid Emuは、“マイク”をオンにしたときだけマイクから録音し、仮想マシン内のアプリが使えるようにします。"
+            "value" : "$(APP_DISPLAY_NAME)は、“マイク”をオンにしたときだけマイクから録音し、仮想マシン内のアプリが使えるようにします。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有在你开启“麦克风”时，iDroid Emu才会使用麦克风录音，以供虚拟机中的应用使用。"
+            "value" : "只有在你开启“麦克风”时，$(APP_DISPLAY_NAME)才会使用麦克风录音，以供虚拟机中的应用使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有在你開啟「麥克風」時，iDroid Emu才會使用麥克風錄音，以供虛擬機器中的應用程式使用。"
+            "value" : "只有在你開啟「麥克風」時，$(APP_DISPLAY_NAME)才會使用麥克風錄音，以供虛擬機器中的應用程式使用。"
           }
         }
       }

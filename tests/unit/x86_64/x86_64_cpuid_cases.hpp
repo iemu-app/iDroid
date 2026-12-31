@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include "cpu/branding.hpp"
 #include "cpu/x86_64/cpuid.hpp"
 #include "cpu/x86_64/cpu_state.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <string_view>
@@ -12,8 +14,25 @@ namespace uml::test::x86_64_cpuid {
 
 using cpu::x86_64::CpuidResult;
 
+/* The brand string's words in one leaf, from branding.toml's name. */
+[[nodiscard]] constexpr CpuidResult brand(std::size_t leaf) noexcept
+{
+	constexpr std::string_view name = UML_BRANDING_CPU_NAME;
+	const auto word = [&](std::size_t index) {
+		std::uint32_t value = 0;
+		for (std::size_t byte = 0; byte != 4; ++byte) {
+			const auto at = leaf * 16 + index * 4 + byte;
+			if (at < name.size())
+				value |= static_cast<std::uint32_t>(
+					static_cast<unsigned char>(name[at])) << (byte * 8);
+		}
+		return value;
+	};
+	return {word(0), word(1), word(2), word(3)};
+}
+
 /* The guest's default CPUID. Keep this independent of the production
- * table and brand string. */
+ * table. */
 [[nodiscard]] constexpr CpuidResult baseline(std::uint32_t leaf,
 	std::uint32_t subleaf) noexcept
 {
@@ -36,8 +55,9 @@ using cpu::x86_64::CpuidResult;
 		return {};
 	case 0x80000000U: return {0x80000008U, 0, 0, 0};
 	case 0x80000001U: return {0, 0, 0x121, 0x20100800};
-	/* "iDroid UML vCPU" (cpu/guest_identity.hpp). */
-	case 0x80000002U: return {0x6f724469, 0x55206469, 0x76204c4d, 0x555043};
+	case 0x80000002U:
+	case 0x80000003U:
+	case 0x80000004U: return brand(leaf - 0x80000002U);
 	default: return {};
 	}
 }

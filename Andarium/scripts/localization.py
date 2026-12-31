@@ -164,8 +164,9 @@ BUILD_DIRECTORIES = {"build", "DerivedData", "node_modules"}
 UNFORMATTED_TABLES = tuple(NOTE_FILES)
 # The target of the application: its settings name the permission texts.
 APPLICATION_TARGET = "Andarium"
-# The name no language translates: a localized bundle name is this text, or none.
-APPLICATION_NAME = "iDroid Emu"
+# The name no language translates: a localized bundle name is this text, or none. The build puts branding.toml's name
+# in its place, in Info.plist and in every language (scripts/name-permission-texts.py).
+APPLICATION_NAME = "$(APP_DISPLAY_NAME)"
 
 # The feedback line that collapses the no-Google-apps note: its first words and then the word that opens the answer,
 # which the code colours. The line must be those two texts, in this order, in every language.

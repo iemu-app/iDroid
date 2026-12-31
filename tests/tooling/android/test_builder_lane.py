@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import traceback
 import xml.etree.ElementTree as ET
 import zipfile
@@ -30,6 +31,24 @@ import zlib
 from pathlib import Path
 
 from erofs_fixture import synthetic_erofs_image
+
+# The names of branding.toml, which a build's image carries and so do the fixtures here.
+BRANDING = tomllib.loads(
+    (Path(__file__).resolve().parents[3] / "branding.toml").read_text(encoding="utf-8")
+)
+IDENTITY = {
+    "brand": BRANDING["android"]["brand"],
+    "manufacturer": BRANDING["android"]["manufacturer"],
+    "device": BRANDING["android"]["device"],
+    "name": BRANDING["android"]["product"],
+    "model": BRANDING["android"]["model"],
+}
+SOC = {
+    "ro.soc.manufacturer": BRANDING["cpu"]["manufacturer"],
+    "ro.soc.model": BRANDING["cpu"]["model"],
+}
+# What the build fingerprint begins with.
+FINGERPRINT = f"{IDENTITY['brand']}/{IDENTITY['name']}/{IDENTITY['device']}:"
 
 
 def fail(message: str) -> None:
@@ -2656,15 +2675,9 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 )
                 # The product's identity, or (earlier_product_identity) the one an earlier release's
                 # product had: the Darwin UML device it first was, and the Andarium virtual device it
-                # was until the guest took iDroid's name.
+                # was until the guest took the application's name.
                 product_identity = {
-                    None: {
-                        "brand": "iDroid",
-                        "manufacturer": "iDroid",
-                        "device": "idroidemu",
-                        "name": "lineage_idroidemu",
-                        "model": "iDroid Emu",
-                    },
+                    None: dict(IDENTITY),
                     "darwin": {
                         "brand": "Android",
                         "manufacturer": "Kernarium",
@@ -5401,7 +5414,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             "ro.vendor.build.version.incremental=7\n"
                         ),
                         "eng": (
-                            "ro.vendor.build.fingerprint=iDroid/lineage_idroidemu/idroidemu:17/FIXTURE/eng.build:userdebug/release-keys\n"
+                            f"ro.vendor.build.fingerprint={FINGERPRINT}17/FIXTURE/eng.build:userdebug/release-keys\n"
                             "ro.vendor.build.type=userdebug\n"
                             "ro.vendor.build.tags=release-keys\n"
                             "ro.vendor.build.id=FIXTURE\n"
@@ -5450,7 +5463,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                     # The board's own name, and the inherited SoC values, which the denylist
                     # comments out of the vendor partition (the odm file states the SoC).
                     + {
-                        None: "ro.product.board=idroidemu\n",
+                        None: f"ro.product.board={IDENTITY['device']}\n",
                         "cutf": "ro.product.board=cutf\n",
                         "missing": "",
                     }[board_variant]
@@ -5565,10 +5578,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                         ).items()
                     ),
                 )
-                soc_properties = {
-                    "ro.soc.manufacturer": "iDroid",
-                    "ro.soc.model": "UML vCPU",
-                }
+                soc_properties = dict(SOC)
                 soc_properties.update(
                     {
                         None: {},
@@ -5578,7 +5588,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                             "ro.soc.manufacturer": "Google",
                             "ro.soc.model": "vsoc_arm64_pgagnostic",
                         },
-                        "joined-model": {"ro.soc.model": "iDroid UML vCPU"},
+                        "joined-model": {"ro.soc.model": " ".join(SOC.values())},
                         "lowercase-model": {"ro.soc.model": "UML vcpu"},
                         "unknown-model": {"ro.soc.model": "unknown"},
                         "vendor-manufacturer": {},
@@ -7713,7 +7723,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
             (
                 "wrong-type-fingerprint-cause",
                 {"fingerprint_variant": "wrong-type"},
-                "unexpected build fingerprint for a .* build: 'iDroid/lineage_idroidemu/idroidemu:",
+                f"unexpected build fingerprint for a .* build: '{re.escape(FINGERPRINT)}",
             ),
             ("multilib-zygote-cause", {"zygote": "zygote64_32"}, "unexpected zygote"),
             (
@@ -8596,7 +8606,7 @@ def verify_target_files_fixtures(verifier: Path) -> None:
                 "cuttlefish-board-cause",
                 {"board_variant": "cutf"},
                 "unexpected board name ro.product.board in VENDOR/build.prop: 'cutf', "
-                "not 'idroidemu'",
+                f"not '{IDENTITY['device']}'",
             ),
             (
                 "missing-board-cause",
@@ -14967,16 +14977,10 @@ def verify_product_identity(android_root: Path) -> None:
 
     The system partition is AOSP's generic system (generic_system.mk) and reports Android /
     generic / Generic System; the product and vendor partitions and the public fingerprint
-    carry the iDroid identity, which is what Build.* reports."""
+    carry the application's identity (branding.toml), which is what Build.* reports."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
     identity = verifier.PRODUCT_IDENTITY
-    if identity != {
-        "brand": "iDroid",
-        "manufacturer": "iDroid",
-        "device": "idroidemu",
-        "name": "lineage_idroidemu",
-        "model": "iDroid Emu",
-    }:
+    if identity != IDENTITY:
         fail(f"the product identity is {identity}")
     generic = {
         "ro.product.system.brand": "Android",
@@ -14985,7 +14989,7 @@ def verify_product_identity(android_root: Path) -> None:
         "ro.product.system.model": "Generic System",
         "ro.product.system.name": "generic_system",
         "ro.system.build.fingerprint": "Android/generic_system/generic:17/CP2A.260605.016/eng.build:user/test-keys",
-        "ro.build.fingerprint": "iDroid/lineage_idroidemu/idroidemu:17/CP2A.260605.016/eng.build:user/test-keys",
+        "ro.build.fingerprint": f"{FINGERPRINT}17/CP2A.260605.016/eng.build:user/test-keys",
     }
     product = {f"ro.product.product.{key}": value for key, value in identity.items()}
     # The vendor partition states the build's identity too (ro.vendor.build.*), the same as the
@@ -15053,7 +15057,7 @@ def verify_product_identity(android_root: Path) -> None:
             dict(
                 vendor,
                 **{
-                    "ro.vendor.build.fingerprint": "iDroid/lineage_idroidemu/idroidemu:17/CP2A.260605.016/eng.build:userdebug/test-keys",
+                    "ro.vendor.build.fingerprint": f"{FINGERPRINT}17/CP2A.260605.016/eng.build:userdebug/test-keys",
                     "ro.vendor.build.type": "userdebug",
                 },
             ),
@@ -15093,7 +15097,7 @@ def verify_product_identity(android_root: Path) -> None:
                 generic,
                 **{
                     "ro.build.fingerprint": generic["ro.build.fingerprint"].replace(
-                        "iDroid/", "Andarium/", 1
+                        f"{IDENTITY['brand']}/", "Andarium/", 1
                     )
                 },
             ),
@@ -15137,25 +15141,25 @@ def verify_hardware_identity(android_root: Path) -> None:
     states its own in an odm property file (a make list cannot carry a value with a space) and
     renames the board; the verifier requires the result in the image."""
     verifier = load_tool(android_root / "tools/verify-target-files.py")
-    soc = {"ro.soc.manufacturer": "iDroid", "ro.soc.model": "UML vCPU"}
-    if verifier.SOC_IDENTITY != soc or verifier.BOARD_NAME != "idroidemu":
+    soc = dict(SOC)
+    if verifier.SOC_IDENTITY != soc or verifier.BOARD_NAME != IDENTITY["device"]:
         fail(f"the verifier expects {verifier.SOC_IDENTITY} on board {verifier.BOARD_NAME}")
     if odm_properties(android_root) != soc:
         fail(f"overlay/config/odm.prop sets {odm_properties(android_root)}, not {soc}")
     board = (android_root / "overlay/BoardConfig.mk").read_text()
     product = (android_root / "overlay/lineage_andarium.mk").read_text()
     for text, name, line in (
-        (board, "BoardConfig.mk", "TARGET_BOOTLOADER_BOARD_NAME := idroidemu\n"),
-        # The guest reports iDroid Emu's device and product over the lunch target's.
+        (board, "BoardConfig.mk", "TARGET_BOOTLOADER_BOARD_NAME := $(BRANDING_DEVICE)\n"),
+        # The guest reports the application's device and product over the lunch target's.
         (
             board,
             "BoardConfig.mk",
-            "BUILD_FINGERPRINT = $(PRODUCT_BRAND)/lineage_idroidemu/idroidemu:",
+            "BUILD_FINGERPRINT = $(PRODUCT_BRAND)/$(BRANDING_PRODUCT)/$(BRANDING_DEVICE):",
         ),
-        (product, "lineage_andarium.mk", "    DeviceName=idroidemu \\\n"),
-        (product, "lineage_andarium.mk", "    DeviceProduct=lineage_idroidemu \\\n"),
-        (product, "lineage_andarium.mk", "    LineageDevice=idroidemu\n"),
-        (product, "lineage_andarium.mk", "LINEAGE_BUILD := idroidemu\n"),
+        (product, "lineage_andarium.mk", "    DeviceName=$(BRANDING_DEVICE) \\\n"),
+        (product, "lineage_andarium.mk", "    DeviceProduct=$(BRANDING_PRODUCT) \\\n"),
+        (product, "lineage_andarium.mk", "    LineageDevice=$(BRANDING_DEVICE)\n"),
+        (product, "lineage_andarium.mk", "LINEAGE_BUILD := $(BRANDING_DEVICE)\n"),
         (board, "BoardConfig.mk", "TARGET_ODM_PROP += device/kernarium/andarium/config/odm.prop\n"),
         (
             product,
@@ -15181,11 +15185,11 @@ def verify_hardware_identity(android_root: Path) -> None:
         verifier.SOC_PATTERNS["ro.soc.model"],
     )
     for value, pattern in (
-        ("iDroid", manufacturer),
-        ("UML vCPU", model),
+        (SOC["ro.soc.manufacturer"], manufacturer),
+        (SOC["ro.soc.model"], model),
         ("SM8550", model),
         ("a.b_c/d+e-f 1", model),
-        ("idroidemu", verifier.BOARD_PATTERN),
+        (IDENTITY["device"], verifier.BOARD_PATTERN),
     ):
         problems = verifier.cts_build_value_problems("x", value, pattern)
         if problems:
@@ -15210,7 +15214,7 @@ def verify_hardware_identity(android_root: Path) -> None:
             fail(f"the CTS value check accepts {value!r}, which {reason}")
 
     odm = dict(soc)
-    vendor = {"ro.product.board": "idroidemu"}
+    vendor = {"ro.product.board": IDENTITY["device"]}
     verifier.check_hardware_identity(odm, vendor)
     # An inherited key with a comment sign is not a property; a value the vendor drops is absent.
     verifier.check_hardware_identity(
@@ -15228,7 +15232,7 @@ def verify_hardware_identity(android_root: Path) -> None:
             dict(odm, **{"ro.soc.manufacturer": "Qualcomm"}),
             vendor,
         ),
-        ("the joined model", dict(odm, **{"ro.soc.model": "iDroid UML vCPU"}), vendor),
+        ("the joined model", dict(odm, **{"ro.soc.model": " ".join(SOC.values())}), vendor),
         ("a SoC in the vendor partition", odm, dict(vendor, **{"ro.soc.model": "UML vCPU"})),
         (
             "another SoC property in the vendor partition",
@@ -15246,7 +15250,7 @@ def verify_hardware_identity(android_root: Path) -> None:
     # The expected values are checked against CTS too: a value CTS would refuse fails the image.
     original = verifier.SOC_IDENTITY
     try:
-        verifier.SOC_IDENTITY = {"ro.soc.manufacturer": "iDroid", "ro.soc.model": "unknown"}
+        verifier.SOC_IDENTITY = dict(SOC, **{"ro.soc.model": "unknown"})
         try:
             verifier.check_hardware_identity(dict(verifier.SOC_IDENTITY), vendor)
         except SystemExit:
@@ -15264,11 +15268,15 @@ def verify_host_cpu_name(root: Path, android_root: Path) -> None:
     the CPUID brand string and the /proc/cpuinfo model name, and every kernel's SMBIOS tables
     carry it. The Android image states it the way a chip vendor does, as a maker and a chip
     (ro.soc.manufacturer and ro.soc.model), which a space joins; the pair must not drift from the
-    host's name."""
+    host's name. Both are written from branding.toml (scripts/branding.py)."""
     header = (root / "darwin/cpu/guest_identity.hpp").read_text()
-    names = re.findall(r'guest_cpu_model_name_storage\[\]\s*=\s*"([^"\\]*)"\s*;', header)
+    if header.count("guest_cpu_model_name_storage[] = UML_BRANDING_CPU_NAME;") != 1:
+        fail("guest_identity.hpp does not take the CPU's name from cpu/branding.hpp")
+    names = re.findall(
+        r'#define UML_BRANDING_CPU_NAME "([^"\\]*)"\n', (root / "darwin/cpu/branding.hpp").read_text()
+    )
     if len(names) != 1:
-        fail(f"guest_identity.hpp does not define the CPU name exactly once: {names}")
+        fail(f"branding.hpp does not define the CPU name exactly once: {names}")
     host = names[0]
     if not host or len(host) >= 48:
         fail(f"the host CPU name {host!r} does not fit a CPUID brand string")

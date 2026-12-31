@@ -47,6 +47,12 @@ uml_add_tooling_test(NAME style-apple-metadata-fixtures
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 30
 )
 
+# The names people see have one source, branding.toml.
+uml_add_tooling_test(NAME style-branding
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_LIST_DIR}/test_branding.py"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 30
+)
+
 foreach(
     _fixture
     IN

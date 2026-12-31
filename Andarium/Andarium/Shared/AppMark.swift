@@ -2,7 +2,7 @@
 
 import SwiftUI
 
-/// The app's mark drawn live, as the iDroid Emu icon draws it: the cube's white
+/// The app's mark drawn live, as its icon draws it: the cube's white
 /// strokes and the dot of its "i" (`AppMarkGeometry`, written by
 /// `scripts/app-icon.py`). A lit dot is mint with a ring around it; an unlit
 /// one is dim, and a guest that stopped unexpectedly shows a red one.
