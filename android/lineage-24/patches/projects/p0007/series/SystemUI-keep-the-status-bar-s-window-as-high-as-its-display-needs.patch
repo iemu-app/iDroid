@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 03:06:14 +0800
+Subject: [PATCH] SystemUI: keep the status bar's window as high as its display
+ needs
+
+With a display cutout at the top the bar is higher upright than turned. A
+display that turns while SystemUI adds the window left it at the height of the
+rotation before: the configuration listener reads the height through the
+window's context, which had not heard of the turn yet, and nothing read it
+again. The clock and the icons then stood too high, and a swipe that began in
+the lower half of the bar did not reach it.
+
+The height is now also read after each layout of the window, which follows once
+the context knows the rotation.
+---
+ .../window/StatusBarWindowControllerImpl.java         | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
+index c4cadbad29afc6e384c49923d6d82779cd64e38e..3e2d0807ac3e6ca25cc040a91c500900e13e8ec4 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
+@@ -104,6 +104,15 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+                 }
+             };
+ 
++    /**
++     * The window's context may hear of a turn of the display after the listener above has: the
++     * height read there is the old rotation's then, and no other change follows. The bar's content
++     * is laid out anew once the context knows.
++     */
++    private final View.OnLayoutChangeListener mLayoutListener =
++            (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
++                    view.post(this::refreshStatusBarHeight);
++
+     @AssistedInject
+     public StatusBarWindowControllerImpl(
+             @Assisted Context context,
+@@ -185,6 +194,7 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+                     e);
+         }
+         mStatusBarConfigurationController.addCallback(mConfigurationListener);
++        mStatusBarWindowView.addOnLayoutChangeListener(mLayoutListener);
+         refreshStatusBarHeight();
+         mLpChanged.copyFrom(mLp);
+ 
+@@ -207,6 +217,7 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+             // it here will fail too, since it wasn't added in the first place.
+             Log.e(TAG, "Failed to remove View from WindowManager. View was not attached", e);
+         }
++        mStatusBarWindowView.removeOnLayoutChangeListener(mLayoutListener);
+         mStatusBarConfigurationController.removeCallback(mConfigurationListener);
+     }
+ 
