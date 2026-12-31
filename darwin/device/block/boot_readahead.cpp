@@ -96,7 +96,9 @@ public:
 			count(used_.system.addRange(offset, length, phase()));
 	}
 
-	/* Adds the pages of `code` that were run by now. */
+	/* Adds the pages of `code` that were run by now, as far as the system
+	 * says: macOS and the Simulator mark each page as it is first run, an
+	 * iPhone about one in eight. */
 	void code(const CodeFile &code)
 	{
 		std::vector<char> resident(
@@ -366,28 +368,25 @@ struct BootReadahead::State {
 		recorder().end();
 	}
 
-	/* The installation's list, and where it has nothing of this release the
-	 * release's own. */
+	/* The installation's list. Where it has none of this release's system
+	 * disk, the release's own stands in; the code is always both. */
 	[[nodiscard]] ReadaheadList list() const
 	{
 		auto list = readList(request.list).value_or(ReadaheadList{});
-		std::optional<ReadaheadList> released;
-		const auto choose = [&](std::string ReadaheadList::*key,
-					PageSet ReadaheadList::*pages,
-					const std::string &wanted) {
-			if (list.*key == wanted && !(list.*pages).empty())
-				return;
-			(list.*pages).clear();
-			if (!released)
-				released = readList(request.releaseList)
-						   .value_or(ReadaheadList{});
-			if (*released.*key == wanted)
-				list.*pages = std::move(*released.*pages);
-		};
-		choose(&ReadaheadList::systemKey, &ReadaheadList::system,
-		       request.systemKey);
-		choose(&ReadaheadList::codeKey, &ReadaheadList::code,
-		       request.code.key);
+		auto released = readList(request.releaseList)
+					.value_or(ReadaheadList{});
+		if (list.systemKey != request.systemKey || list.system.empty())
+			list.system = released.systemKey == request.systemKey
+				? std::move(released.system)
+				: PageSet{};
+		if (list.codeKey != request.code.key)
+			list.code.clear();
+		/* An iPhone marks only some of the code pages that ran
+		 * (Recorder::code), so a recording made there is short of most.
+		 * Starts of one release run nearly the same code. */
+		if (released.codeKey == request.code.key)
+			for (const auto &[page, phase] : released.code.pages())
+				list.code.add(page, phase);
 		return list;
 	}
 

@@ -347,9 +347,31 @@ void testCode()
 	require(list && list->codeKey == "program" &&
 			list->code.pages().contains(here),
 		"code that ran is not in the list");
-	const android::BootReadahead start{request};
-	require(waitFor(start, 0).bytes >= readaheadPage,
-		"the code is not read ahead");
+	{
+		const android::BootReadahead start{request};
+		require(waitFor(start, 0).bytes >= readaheadPage,
+			"the code is not read ahead");
+	}
+
+	/* The release's code is read ahead beside the recorded, once each. */
+	request.record = false;
+	request.releaseList = guest.root / "readahead.txt";
+	const auto asked = [&request] {
+		const android::BootReadahead start{request};
+		return waitFor(start, 0).bytes / readaheadPage;
+	};
+	const auto lists = [&](std::string_view own, std::string_view released) {
+		std::ofstream{request.list}
+			<< "uml-readahead 1\nsystem \ncode " << own << "\nend\n";
+		std::ofstream{request.releaseList}
+			<< "uml-readahead 1\nsystem \ncode " << released << "\nend\n";
+	};
+	lists("program\nc 0 0 1", "program\nc 0 0 2");
+	require(asked() == 2, "the release's code is not read ahead as well");
+	lists("older\nc 0 0 1", "program\nc 0 0 2");
+	require(asked() == 2, "a first start does not use the release's code");
+	lists("program\nc 0 0 1", "other\nc 0 0 2");
+	require(asked() == 1, "another release's code is read ahead");
 }
 
 } // namespace

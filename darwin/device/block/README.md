@@ -168,7 +168,8 @@ without each other. A start does both; `--android-readahead=off` and
   ahead-of-time code is mapped, not read; there a page counts when the system
   has checked its signature, which it does as the page is first run and not as
   it is read ahead. That mark lasts as long as the page stays in memory, so the
-  list can name code that only an earlier start ran.
+  list can name code that only an earlier start ran. An iPhone marks only about
+  one in eight of the pages that ran.
 - **Reading ahead** asks for the list's pages with `F_RDADVISE` as soon as the
   folders are known, before the kernel starts. The host reads into its file
   cache, without a copy; the whole list takes a quarter of a second on a Mac,
@@ -179,8 +180,10 @@ it ends there, which keeps what the start used first. A file of the data folder
 that a start uses more than 32 MB of is left out. Pages of the system disk and of
 the code count only for the release they were recorded with. Where the
 installation has none for the release it boots, on the first start and the first
-one after an update, the release's own list stands in: `readahead.txt` in the
-release root, which Andarium's staging puts there from
+one after an update, the release's own list stands in. Of the code, which starts
+of one release use nearly alike, the release's list is read ahead every time,
+beside what the last start recorded, since a recording made on an iPhone lacks
+most of it. That list is `readahead.txt` in the release root, which Andarium's staging puts there from
 `android/lineage-24/metadata/accepted-readahead.txt`
 (`android/lineage-24/tools/readahead-list.py` makes it from a recorded first
 boot, once for each accepted release).
