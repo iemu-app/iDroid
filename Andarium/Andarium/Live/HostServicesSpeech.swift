@@ -23,6 +23,11 @@ final class HostServicesSpeech {
         return synthesizer
     }()
     private var voices: [HostSpeechVoice]?
+    /// The list being made, and which one: a change of the voices makes a new one.
+    private var listing: Task<[HostSpeechVoice], Never>?
+    private var listings = 0
+    /// The utterance that waits for the list.
+    private var waiting: Int?
     private var changes: NSObjectProtocol?
     private var current: Utterance?
 
@@ -52,6 +57,7 @@ final class HostServicesSpeech {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.voices = nil
+                self?.listing = nil
                 changed()
             }
         }
@@ -65,13 +71,25 @@ final class HostServicesSpeech {
     }
 
     func answerVoices(_ request: Int) {
-        send(.speechVoicesReply(request: request, voices: deviceVoices()))
+        if let voices { return send(.speechVoicesReply(request: request, voices: voices)) }
+        Task { send(.speechVoicesReply(request: request, voices: await deviceVoices())) }
     }
 
     func speak(_ request: SpeechRequest) {
         cancel()
+        if let voices { return speak(request, with: voices) }
+        waiting = request.id
+        Task {
+            let voices = await deviceVoices()
+            guard waiting == request.id else { return }
+            waiting = nil
+            speak(request, with: voices)
+        }
+    }
+
+    private func speak(_ request: SpeechRequest, with voices: [HostSpeechVoice]) {
         let utterance = AVSpeechUtterance(string: request.text)
-        utterance.voice = GuestSpeech.voice(for: request, in: deviceVoices()).flatMap(AVSpeechSynthesisVoice.init(identifier:))
+        utterance.voice = GuestSpeech.voice(for: request, in: voices).flatMap(AVSpeechSynthesisVoice.init(identifier:))
             ?? request.language.flatMap { AVSpeechSynthesisVoice(language: $0) }
         utterance.rate = GuestSpeech.rate(android: request.rate)
         utterance.pitchMultiplier = GuestSpeech.pitch(android: request.pitch)
@@ -92,32 +110,46 @@ final class HostServicesSpeech {
     }
 
     func stop(_ id: Int) {
-        guard current?.id == id else { return }
+        guard current?.id == id || waiting == id else { return }
         cancel()
     }
 
     private func cancel() {
+        waiting = nil
         guard current != nil else { return }
         current = nil
         synthesizer.stopSpeaking(at: .immediate)
     }
 
-    /// The device's voices for the guest, kept until they change. Novelty
-    /// voices and the person's own (Personal Voice) are left out.
-    private func deviceVoices() -> [HostSpeechVoice] {
+    /// The device's voices for the guest, kept until they change. The system
+    /// takes a third of a second to list them, and the guest asks as soon as it
+    /// is connected, which is when the person first uses it: they are listed
+    /// away from the main thread.
+    private func deviceVoices() async -> [HostSpeechVoice] {
         if let voices { return voices }
+        if listing == nil {
+            listings += 1
+            listing = Task.detached(priority: .utility) { Self.systemVoices() }
+        }
+        guard let listing else { return [] }
+        let number = listings
+        let listed = await listing.value
+        if number == listings, self.listing != nil { voices = listed }
+        return listed
+    }
+
+    /// Novelty voices and the person's own (Personal Voice) are left out.
+    private nonisolated static func systemVoices() -> [HostSpeechVoice] {
         let all = AVSpeechSynthesisVoice.speechVoices()
         let excluded = Set(all.filter { $0.voiceTraits.contains(.isNoveltyVoice) || $0.voiceTraits.contains(.isPersonalVoice) }
             .map(\.identifier))
-        let listed = GuestSpeech.listed(
+        return GuestSpeech.listed(
             all.map {
                 HostSpeechVoice(identifier: $0.identifier, name: $0.name, language: $0.language,
                             quality: HostSpeechVoice.Quality(rawValue: $0.quality.rawValue) ?? .standard)
             },
             excluding: excluded
         ) { AVSpeechSynthesisVoice(language: $0)?.identifier }
-        voices = listed
-        return listed
     }
 
     private func received(_ output: SpeechConversion.Output, id: Int) {
