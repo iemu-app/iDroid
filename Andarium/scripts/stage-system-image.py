@@ -14,7 +14,9 @@ scripts/check-embedded-artifacts.py ties it to the packaged kernel. A release
 with seeds (docs/android-seeds.md) carries `seeds/`: `seeds/seeds.json` and
 `seeds/notices.json`, which its manifest binds by digest, and the files below
 `seeds/files` the first declares, each checked for its size and SHA-256, which
-the host places in the guest's /data. The runtime
+the host places in the guest's /data. Beside them comes `readahead.txt`, the
+tracked list of what a first start reads (android/lineage-24/tools/readahead-list.py),
+when it is of the disk being staged. The runtime
 boots from that directory and keeps the guest's /data and /metadata in folders
 of their own. The staged files are copies of
 an accepted release, which is checked against its own manifest and layout; this
@@ -53,6 +55,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ACCEPTANCE = ROOT / "android/lineage-24/metadata/accepted-release.env"
 DEFAULT_RELEASES = ROOT / ".build/android/releases"
+DEFAULT_READAHEAD = ROOT / "android/lineage-24/metadata/accepted-readahead.txt"
 DEFAULT_OUTPUT = ROOT / ".build/andarium-system"
 # The tracked metadata of this checkout that an unsigned proof's missing fields
 # come from: the image line's, and the accepted Android kernel's, whose runtime
@@ -82,6 +85,8 @@ COMMAND_LINE = "boot/kernel-command-line.txt"
 PARTITION_LAYOUT = "guest/partition-layout.json"
 SYSTEM_DISK = "guest/system.img"
 SYSTEM_DISK_ROLE = "system-disk"
+# The release's list of darwin/device/block/boot_readahead.hpp.
+READAHEAD = "readahead.txt"
 FILES = (MANIFEST, COMMAND_LINE, PARTITION_LAYOUT, SYSTEM_DISK)
 ROOT_DIRECTORY = "root"
 ROOT_RECORD = "root"
@@ -622,6 +627,20 @@ def proof_notes(manifest: dict, staged: dict) -> list[str]:
     return notes
 
 
+def readahead_list(tracked: Path, release: Path) -> str | None:
+    """The tracked readahead list, or None when it is not of the release's system
+    disk: a start without one reads what it needs as it goes."""
+    try:
+        text = tracked.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    disk = read_json(release / PARTITION_LAYOUT)["system_disk"]["sha256"]
+    lines = text.split("\n")
+    if lines[0] != "uml-readahead 1" or lines[-2:] != ["end", ""]:
+        raise StageError(f"{tracked} is not a readahead list")
+    return text if lines[1] == f"system {disk}" else None
+
+
 def copy(source: Path, destination: Path) -> None:
     # A clone costs nothing on APFS; elsewhere the bytes are copied.
     cloned = subprocess.run(
@@ -640,6 +659,7 @@ def stage(
     seeds_record: dict | None = None,
     check=None,
     seal=None,
+    readahead: str | None = None,
 ) -> None:
     """Stages the release's files, the `extra` ones (its root files, only at their
     two canonical paths) and its seeds (`seed_files`, below seeds/, which
@@ -647,7 +667,8 @@ def stage(
     copy is checked before it replaces the output: its root files and seeds
     verify, `seal`, given the staged directory, returns the manifest's final
     bytes (it verifies the staged files first, so what is verified is what is
-    published), and `check`, given the staged directory, does not raise."""
+    published), and `check`, given the staged directory, does not raise.
+    `readahead` is the text of the release's readahead list, if it has one."""
     for relative in extra:
         if not is_root_destination(relative):
             raise StageError(f"{relative} is not a root file destination")
@@ -674,6 +695,8 @@ def stage(
                 verify_seeds(scratch / seeds.DIRECTORY, seeds_record)
             except StageError as error:
                 raise StageError(f"the staged seeds do not verify: {error}") from error
+        if readahead is not None:
+            (scratch / READAHEAD).write_text(readahead, encoding="utf-8")
         if seal is not None:
             (scratch / MANIFEST).write_bytes(seal(scratch))
         if check is not None:
@@ -767,6 +790,7 @@ def main(argv: list[str] | None = None) -> int:
         "--acceptance", type=Path, default=DEFAULT_ACCEPTANCE, help=argparse.SUPPRESS
     )
     parser.add_argument("--releases", type=Path, default=DEFAULT_RELEASES, help=argparse.SUPPRESS)
+    parser.add_argument("--readahead", type=Path, default=DEFAULT_READAHEAD, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
 
     notes: list[str] = []
@@ -816,6 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         root_files = check_root(release, manifest)
         root_record = manifest.get(ROOT_RECORD)
         seed_files = check_seeds(release, manifest)
+        readahead = readahead_list(arguments.readahead, release)
         check = None
         if arguments.aot_artifact is not None:
 
@@ -831,6 +856,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest[SEEDS_RECORD] if seed_files else None,
             check=check,
             seal=seal,
+            readahead=readahead,
         )
         if seal is not None:
             notes = proof_notes(manifest, staged)
@@ -856,6 +882,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(
             f"staged {manifest['product_family']} {manifest['release_id']}{with_root}: {arguments.output}"
+        )
+    if readahead is None:
+        print(
+            f"no readahead list: {arguments.readahead.name} is not of this system disk",
+            file=sys.stderr,
         )
     return 0
 

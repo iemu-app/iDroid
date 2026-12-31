@@ -120,6 +120,16 @@ uml_add_tooling_test(
     TIMEOUT 60
 )
 
+# The list of what the accepted release's first start reads, which the host reads
+# ahead (darwin/device/block/boot_readahead.hpp).
+uml_add_tooling_test(
+    NAME lineage24-readahead-list
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_readahead_list.py
+    LABELS android;audit
+    TIMEOUT 60
+)
+
 # The seeds a release places in /data (docs/android-seeds.md): seeds.json's form
 # and versions, the package and file layouts, the labels of the image's
 # file_contexts, the odex checks, and the seed builder with stand-in tools.

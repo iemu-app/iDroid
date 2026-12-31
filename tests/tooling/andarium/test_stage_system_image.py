@@ -303,6 +303,34 @@ class StageSystemImageTests(unittest.TestCase):
             )
         self.assertIn(RELEASE_ID, result.stdout)
 
+    def test_a_readahead_list_is_staged_with_the_disk_it_is_of(self):
+        release = make_release(self.root / "releases")
+        disk = json.loads((release / "guest/partition-layout.json").read_text())["system_disk"]
+        tracked = self.root / "accepted-readahead.txt"
+        staged = self.output / "readahead.txt"
+
+        def stage(text: str) -> subprocess.CompletedProcess:
+            tracked.write_text(text)
+            return run(
+                "--release", str(release), "--output", str(self.output), "--readahead", str(tracked)
+            )
+
+        own = f"uml-readahead 1\nsystem {disk['sha256']}\ncode c\ns 0 0 1\nend\n"
+        result = stage(own)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(staged.read_text(), own)
+        self.assertNotIn("no readahead list", result.stderr)
+        # Another release's list is left out, and staging says so.
+        result = stage(own.replace(disk["sha256"], "0" * 64))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(staged.exists())
+        self.assertIn("no readahead list", result.stderr)
+        # What is no list is not staged as one.
+        for text in ("", own.removesuffix("end\n"), "x" + own):
+            result = stage(text)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("is not a readahead list", result.stderr)
+
     def test_the_accepted_release_is_found_through_the_acceptance_file(self):
         make_release(self.root / "releases")
         acceptance = make_acceptance(self.root / "accepted-release.env")
