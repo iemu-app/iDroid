@@ -127,6 +127,7 @@ final class LauncherHost {
             if launcher == nil, state.visible, holdsHome, let screen = screen() {
                 let made = NativeLauncher(send: send, screen: screen, dataFolder: dataFolder(), home: state,
                                           tasks: tasks, offersInfo: offersInfo, active: active)
+                print("Andarium: Android shows Home; the native launcher draws it")
                 launcher = made
                 NativeLauncher.current = made
                 made.offersCards = offersCards

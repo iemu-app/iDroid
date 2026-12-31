@@ -398,12 +398,20 @@ struct HostServicesTests {
     private final class Opener: GuestStreamOpener, @unchecked Sendable {
         let lock = NSLock()
         var descriptors: [Int32]
+        /// How many attempts are refused before the first descriptor is given.
+        var refusals: Int
         let entered = DispatchSemaphore(value: 0)
-        init(_ descriptors: [Int32]) { self.descriptors = descriptors }
+        init(_ descriptors: [Int32], refusals: Int = 0) {
+            self.descriptors = descriptors
+            self.refusals = refusals
+        }
         func openStream() throws -> Int32 {
             defer { entered.signal() }
             return try lock.withLock {
-                guard !descriptors.isEmpty else { throw POSIXError(.ECONNREFUSED) }
+                guard refusals == 0, !descriptors.isEmpty else {
+                    refusals -= min(refusals, 1)
+                    throw POSIXError(.ECONNREFUSED)
+                }
                 return descriptors.removeFirst()
             }
         }
@@ -513,6 +521,21 @@ struct HostServicesTests {
         guard case .disconnected? = events.next() else { Issue.record("no end"); return }
         var again = HostServicesDecoder()
         #expect(try receive(second[1], &again, count: 1).count == 1)
+    }
+
+    /// A guest that has just booted may refuse the first attempts; Home waits for the one it takes.
+    @Test func aGuestThatIsNotReadyIsAskedAgainSoon() throws {
+        let sockets = try pair()
+        defer { close(sockets[1]) }
+        let events = Events()
+        let stream = HostServicesStream(opener: Opener([sockets[0]], refusals: 2)) { events.record($0) }
+        let began = ContinuousClock.now
+        stream.start()
+        defer { stream.stop() }
+        var guest = HostServicesDecoder()
+        #expect(try receive(sockets[1], &guest, count: 1).count == 1)
+        // Two refusals cost the first two delays, 100 and 200 ms.
+        #expect(began.duration(to: .now) < .milliseconds(900))
     }
 
     @Test func aStopClosesTheConnection() throws {

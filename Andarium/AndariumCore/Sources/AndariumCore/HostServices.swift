@@ -1290,7 +1290,9 @@ public struct HostServicesDecoder: Sendable {
 /// does not take waits, up to `maximumPending` bytes, beyond which a message
 /// is dropped. A connection that fails or ends is opened again after a delay
 /// that doubles up to `maximumRetryMilliseconds` and starts over once the
-/// guest has answered. Events arrive on the stream's own queue, and a stop discards a
+/// guest has answered. The first delay is short: Home shows nothing until the
+/// guest answers, and a guest that has just booted may be too busy to answer
+/// the first attempt. Events arrive on the stream's own queue, and a stop discards a
 /// connection still being opened.
 public final class HostServicesStream: @unchecked Sendable {
     public static let port: UInt32 = 5567
@@ -1329,10 +1331,13 @@ public final class HostServicesStream: @unchecked Sendable {
     private var decoder = HostServicesDecoder()
     private var greeted = false
     private var retryMilliseconds: Int
+    /// The attempts since the start or the last answer, and when they began.
+    private var attempts = 0
+    private var attemptsBegan = ContinuousClock.now
 
     public init(
         opener: any GuestStreamOpener,
-        initialRetryMilliseconds: Int = 1000,
+        initialRetryMilliseconds: Int = 100,
         maximumRetryMilliseconds: Int = 30000,
         events: @escaping @Sendable (Event) -> Void
     ) {
@@ -1355,6 +1360,8 @@ public final class HostServicesStream: @unchecked Sendable {
             running = true
             generation &+= 1
             retryMilliseconds = initialRetryMilliseconds
+            attempts = 0
+            attemptsBegan = .now
             connect(epoch: generation)
         }
     }
@@ -1415,6 +1422,7 @@ public final class HostServicesStream: @unchecked Sendable {
 
     private func connect(epoch: UInt64) {
         guard running, generation == epoch, descriptor < 0 else { return }
+        attempts += 1
         guard let opened = try? opener.openStream() else { return retry(epoch: epoch) }
         guard running, generation == epoch else { Darwin.close(opened); return }
         var one: Int32 = 1
@@ -1469,7 +1477,11 @@ public final class HostServicesStream: @unchecked Sendable {
     /// The connection ended without a stop.
     private func lost(epoch: UInt64) {
         guard generation == epoch else { return }
-        if closeStream() { events(.disconnected) }
+        if closeStream() {
+            attempts = 0
+            attemptsBegan = .now
+            events(.disconnected)
+        }
         retry(epoch: epoch)
     }
 
@@ -1518,6 +1530,8 @@ public final class HostServicesStream: @unchecked Sendable {
                 guard !greeted else { continue }
                 greeted = true
                 retryMilliseconds = initialRetryMilliseconds
+                let waited = attemptsBegan.duration(to: .now) / .milliseconds(1)
+                print("Andarium: the guest's host services answered attempt \(attempts), after \(Int(waited)) ms")
                 events(.connected(capabilities: capabilities))
             } else {
                 events(.message(message))
