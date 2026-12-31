@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 04:27:44 +0800
+Subject: [PATCH] shell: let an application show as soon as it has drawn
+
+The splash screen left over 350 ms once the application's first frame was
+there: the icon faded, then a circle opened onto the application. An
+application with nothing to load draws within 200 ms, so most of an opening
+was that exit. The splash screen now fades within 100 ms, as a launch screen
+on iOS gives way.
+---
+ libs/WindowManager/Shell/res/values/config.xml | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/res/values/config.xml b/libs/WindowManager/Shell/res/values/config.xml
+index 1e67a8592f800b4df989505d3d41d9519f1d07ca..8e748add5f0f8e1e7bdbbf7416e178e6843463e9 100644
+--- a/libs/WindowManager/Shell/res/values/config.xml
++++ b/libs/WindowManager/Shell/res/values/config.xml
+@@ -65,18 +65,18 @@
+     <string translatable="false" name="pip_menu_bounds">"596 280 1324 690"</string>
+ 
+     <!-- Animation duration when exit starting window: fade out icon -->
+-    <integer name="starting_window_app_reveal_icon_fade_out_duration">133</integer>
++    <integer name="starting_window_app_reveal_icon_fade_out_duration">50</integer>
+ 
+     <!-- Animation duration when exit starting window: reveal app -->
+-    <integer name="starting_window_app_reveal_anim_delay">83</integer>
++    <integer name="starting_window_app_reveal_anim_delay">0</integer>
+ 
+     <!-- Animation duration when exit starting window: reveal app -->
+-    <integer name="starting_window_app_reveal_anim_duration">266</integer>
++    <integer name="starting_window_app_reveal_anim_duration">100</integer>
+ 
+     <!-- Default animation type when hiding the starting window. The possible values are:
+           - 0 for radial vanish + slide up
+           - 1 for fade out -->
+-    <integer name="starting_window_exit_animation_type">0</integer>
++    <integer name="starting_window_exit_animation_type">1</integer>
+ 
+     <!-- Default insets [LEFT/RIGHTxTOP/BOTTOM] from the screen edge for picture-in-picture windows.
+          These values are in DPs and will be converted to pixel sizes internally. -->
