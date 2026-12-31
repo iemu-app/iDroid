@@ -97,6 +97,8 @@ public struct LauncherHomeState: Equatable, Sendable {
     }
 
     public static let largestInset = 4096
+    /// The region iDroidLauncher's Home leaves (`NativeHome.REGION`).
+    public static let homeRegion = 0xC000
 
     public var visible: Bool
     public var region: Int

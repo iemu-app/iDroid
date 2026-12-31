@@ -1753,7 +1753,10 @@ final class LiveRuntime: RuntimeDriver {
             retainOutput: retainOutput)
     }
 
-    func bootScreenClosed() { console?.bootScreenClosed() }
+    func bootScreenClosed() {
+        console?.bootScreenClosed()
+        hostServices.bootScreenClosed()
+    }
 
     #if FEEDBACK_MAIL
     func startConsoleOutput() -> String? { console?.outputTail }

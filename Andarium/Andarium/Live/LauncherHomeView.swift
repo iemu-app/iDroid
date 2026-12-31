@@ -745,6 +745,13 @@ struct LauncherHomeView: View {
                     if shown, !model.dragging { proxy.scrollTo(model.page ?? .screen(0)) }
                 }
                 .onChange(of: size) { proxy.scrollTo(model.page ?? .screen(0)) }
+                // A guest whose offer brings the Today page in front of the
+                // screens, or takes it away, leaves Home on its page.
+                .onChange(of: model.showsToday) {
+                    let page = model.page == .today ? .screen(0) : model.page ?? .screen(0)
+                    model.page = page
+                    proxy.scrollTo(page)
+                }
         }
     }
 

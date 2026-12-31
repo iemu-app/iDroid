@@ -161,6 +161,9 @@ final class HostServices {
         screen.addSubview(input)
     }
 
+    /// The boot screen is on its way out.
+    func bootScreenClosed() { launcher.bootScreenClosed() }
+
     func update(running: Bool, active: Bool) {
         let becameActive = active && !self.active
         let resigned = !active && self.active

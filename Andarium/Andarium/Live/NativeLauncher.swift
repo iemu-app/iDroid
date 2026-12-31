@@ -20,6 +20,10 @@ final class LauncherHost {
     private var offersInfo = false
     private var offersCards = false
     private var homeOffers = LauncherHomeOffers()
+    /// The room of Android's navigation bar a Home that showed early was laid
+    /// out with, until the guest says one, and what it said meanwhile.
+    private var expectedInset: Int?
+    private var unsettledHome: LauncherHomeState?
     private var offersSplit = false
     private var offersSplitOpen = false
     private var offersBar = false
@@ -41,11 +45,20 @@ final class LauncherHost {
     /// The running guest's screen came to offer the choice of PC mode, or no longer does.
     var choiceChanged: (Bool) -> Void = { _ in }
 
+    /// The run's host, for a Home that shows before the guest says so.
+    fileprivate static weak var current: LauncherHost?
+    /// How Home was laid out when it last showed, and what the guest offered
+    /// for it, for the next start.
+    private static let offersKey = "NativeHomeOffers"
+    private static let navigationKey = "NativeHomeNavigation"
+    private static let gestureInsetKey = "NativeHomeGestureInset"
+
     init(send: @escaping (LauncherMessage) -> Void, screen: @escaping () -> GuestMetalView?,
          dataFolder: @escaping () -> URL?) {
         self.send = send
         self.screen = screen
         self.dataFolder = dataFolder
+        Self.current = self
         // PC mode is the person's choice on Home; it takes effect at once.
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
@@ -63,6 +76,10 @@ final class LauncherHost {
         offersInfo = capabilities.contains("launcher.info")
         offersCards = capabilities.contains("launcher.cards")
         homeOffers = LauncherHomeOffers(capabilities: capabilities)
+        let offered = capabilities.filter { $0.hasPrefix("launcher.") }.sorted()
+        if UserDefaults.standard.stringArray(forKey: Self.offersKey) != offered {
+            UserDefaults.standard.set(offered, forKey: Self.offersKey)
+        }
         offersSplit = capabilities.contains("launcher.split")
         offersSplitOpen = capabilities.contains(LauncherMessage.splitOpenCapability)
         offersBar = capabilities.contains("launcher.bar")
@@ -123,25 +140,15 @@ final class LauncherHost {
         case let .role(home):
             holdsHome = home
             if !home { release() }
-        case let .home(state):
+        case let .home(said):
+            let state = settled(said)
             if launcher == nil, state.visible, holdsHome, let screen = screen() {
-                let made = NativeLauncher(send: send, screen: screen, dataFolder: dataFolder(), home: state,
-                                          tasks: tasks, offersInfo: offersInfo, active: active)
-                print("Andarium: Android shows Home; the native launcher draws it")
-                launcher = made
-                NativeLauncher.current = made
-                made.offersCards = offersCards
-                made.homeOffers = homeOffers
-                made.offersSplit = offersSplit
-                made.offersSplitOpen = offersSplitOpen
-                made.offersMotion = offersMotion
-                made.bar = bar
-                made.bubbles = bubbles
-                made.start()
+                make(on: screen, home: state, connected: true).start()
                 sendMode()
             } else {
                 launcher?.home = state
             }
+            if state.visible { remember(state) }
         case let .files(changed, _):
             launcher?.reload(Set(changed))
         case let .tasks(list):
@@ -163,6 +170,83 @@ final class LauncherHost {
              .slideOver, .bubble:
             break
         }
+    }
+
+    private func make(on screen: GuestMetalView, home: LauncherHomeState, connected: Bool) -> NativeLauncher {
+        print("Andarium: the native launcher draws Home\(connected ? "" : ", before the guest's host services answered")")
+        let made = NativeLauncher(send: send, screen: screen, dataFolder: dataFolder(), home: home,
+                                  tasks: tasks, offersInfo: offersInfo, active: active, connected: connected)
+        launcher = made
+        NativeLauncher.current = made
+        made.offersCards = offersCards
+        made.homeOffers = homeOffers
+        made.offersSplit = offersSplit
+        made.offersSplitOpen = offersSplitOpen
+        made.offersMotion = offersMotion
+        made.bar = bar
+        made.bubbles = bubbles
+        return made
+    }
+
+    /// Home's region is on the guest's display and nothing draws it yet. At a
+    /// start it is there before the guest's host services have said so, which
+    /// takes a busy guest a second: the launcher draws Home from its files at
+    /// once, laid out as when it last showed, and hears the rest as it comes.
+    fileprivate func homeAppeared() {
+        guard launcher == nil, holdsHome, let screen = screen() else { return }
+        let defaults = UserDefaults.standard
+        let navigation = defaults.string(forKey: Self.navigationKey).flatMap(LauncherHomeState.Navigation.init) ?? .gestures
+        let inset = min(max(defaults.integer(forKey: Self.gestureInsetKey), 0), LauncherHomeState.largestInset)
+        homeOffers = LauncherHomeOffers(capabilities: Set(defaults.stringArray(forKey: Self.offersKey) ?? []))
+        expectedInset = inset > 0 ? inset : nil
+        let made = make(on: screen, home: LauncherHomeState(visible: true, region: LauncherHomeState.homeRegion,
+                                                            navigation: navigation, gestureInset: inset),
+                        connected: false)
+        made.readArrangement()
+        // The display is placing its views now; starting asks it to do so again.
+        Task { [weak self, weak made] in
+            guard let made, self?.launcher === made else { return }
+            made.start()
+        }
+    }
+
+    /// Android's navigation bar comes a second after Home, and until then the
+    /// guest says it takes no room: a Home that showed early keeps the room it
+    /// was laid out with, so that its dock stays where it is.
+    private func settled(_ state: LauncherHomeState) -> LauncherHomeState {
+        guard let expectedInset else { return state }
+        guard state.gestureInset == 0, state.navigation == .gestures else {
+            self.expectedInset = nil
+            return state
+        }
+        if unsettledHome == nil {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.expectedInset != nil, let said = self.unsettledHome else { return }
+                self.expectedInset = nil
+                self.launcher?.home = said
+                self.remember(said)
+            }
+        }
+        unsettledHome = state
+        var kept = state
+        kept.gestureInset = expectedInset
+        return kept
+    }
+
+    private func remember(_ state: LauncherHomeState) {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: Self.navigationKey) != state.navigation.rawValue {
+            defaults.set(state.navigation.rawValue, forKey: Self.navigationKey)
+        }
+        if defaults.integer(forKey: Self.gestureInsetKey) != state.gestureInset {
+            defaults.set(state.gestureInset, forKey: Self.gestureInsetKey)
+        }
+    }
+
+    /// The boot screen, which has its window dark, is on its way out.
+    func bootScreenClosed() {
+        launcher?.bootScreenClosed()
     }
 
     /// The mode of the guest's screen, from its smallest width. It is sent
@@ -215,6 +299,7 @@ final class NativeLauncher {
 
     /// The view for display-layer region `id`, if it is Home's.
     static func regionView(_ id: Int) -> UIView? {
+        if current == nil, id == LauncherHomeState.homeRegion { LauncherHost.current?.homeAppeared() }
         guard let current, current.home.region == id else { return nil }
         return current.homeContainer
     }
@@ -227,7 +312,9 @@ final class NativeLauncher {
     private lazy var overlay = LauncherOverlayView(launcher: self)
     /// Holds the overlay over the display, turned as Android's picture is.
     private lazy var overlayFrame = LauncherOverlayFrame(overlay: overlay)
-    private var connectedNow = true
+    private var connectedNow: Bool
+    /// The app tapped on a Home that shows before the guest answers.
+    private var openOnceConnected: LauncherApp?
     private var apps = LauncherApps(generation: 0, apps: [])
     private var layout = LauncherLayout()
     /// Where `layout` came from: nothing read yet, no file, or the file.
@@ -373,8 +460,9 @@ final class NativeLauncher {
     }
 
     init(send: @escaping (LauncherMessage) -> Void, screen: GuestMetalView, dataFolder: URL?, home: LauncherHomeState,
-         tasks: LauncherTaskList, offersInfo: Bool, active: Bool) {
+         tasks: LauncherTaskList, offersInfo: Bool, active: Bool, connected: Bool) {
         self.send = send
+        connectedNow = connected
         self.screen = screen
         self.dataFolder = dataFolder
         self.home = home
@@ -420,6 +508,10 @@ final class NativeLauncher {
             overlayFrame.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             screen.addSubview(overlayFrame)
             screen.reloadDisplayLayerViews()
+            // Under the boot screen, which has its window dark, Home looks as it will once that is gone.
+            if !connectedNow, let style = screen.window?.windowScene?.traitCollection.userInterfaceStyle {
+                homeContainer.overrideUserInterfaceStyle = style
+            }
         }
         updateInsets()
         sendAppearance()
@@ -457,11 +549,24 @@ final class NativeLauncher {
         sendAppearance()
         overlay.stateChanged()
         arrange()
+        if let app = openOnceConnected {
+            openOnceConnected = nil
+            openFromHome(app)
+        }
+    }
+
+    /// Home follows its window again once the boot screen has faded and given the window back.
+    func bootScreenClosed() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.homeContainer.overrideUserInterfaceStyle = .unspecified
+        }
     }
 
     func disconnected() {
         putDockAway()
         connectedNow = false
+        openOnceConnected = nil
         homeContainer.settleDock(shown: false)
         overlay.connectionLost()
         overlay.stateChanged()
@@ -487,6 +592,14 @@ final class NativeLauncher {
         }
     }
 
+    /// Reads the apps and their places now, before Home is on the display: it
+    /// opens on the page they are on. Their icons, which take longer, follow
+    /// with the read of `start`.
+    func readArrangement() {
+        guard let dataFolder else { return }
+        loaded(Self.read(dataFolder, apps: true, layout: true, icons: false), apps: appsReads, layout: layoutReads)
+    }
+
     private nonisolated struct Read: Sendable {
         var apps: LauncherApps?
         var layout: LauncherLayout?
@@ -502,14 +615,16 @@ final class NativeLauncher {
 
     /// The files' content; a file that is refused or malformed leaves what
     /// was read before (nil), and a missing layout is an empty one.
-    private nonisolated static func read(_ root: URL, apps readsApps: Bool, layout readsLayout: Bool) -> Read {
+    private nonisolated static func read(
+        _ root: URL, apps readsApps: Bool, layout readsLayout: Bool, icons readsIcons: Bool = true
+    ) -> Read {
         var read = Read()
         if readsApps {
             do {
                 let apps = try LauncherApps.decode(
                     try LauncherFiles.read([LauncherFiles.apps], in: root, limit: LauncherApps.maximumBytes))
                 read.apps = apps
-                read.icons = icons(for: apps, in: root)
+                if readsIcons { read.icons = icons(for: apps, in: root) }
             } catch {
                 print("Andarium: the launcher's apps were not read: \(error)")
             }
@@ -940,6 +1055,10 @@ final class NativeLauncher {
     /// out of its icon where Home shows it in front, else out of the
     /// screen's middle; in PC mode it opens as Android's desktop window does.
     private func openFromHome(_ app: LauncherApp) {
+        guard connectedNow else {
+            openOnceConnected = app
+            return
+        }
         putDockAway()
         var zoomed = false
         if active, connectedNow, !overviewShown, bar?.kind != .taskbar {
