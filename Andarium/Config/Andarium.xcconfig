@@ -66,9 +66,8 @@ DISTRIBUTION_PLIST_DEFINITION =
 DISTRIBUTION_EXCLUDED_SOURCE_FILE_NAMES =
 
 // The app icon every configuration compiles (the target's
-// ASSETCATALOG_COMPILER_APPICON_NAME), iDroidEmu (Shared/iDroidEmu.icon). Only
-// its assets go in, not every app icon asset of the target.
-APP_ICON_NAME = iDroidEmu
+// ASSETCATALOG_COMPILER_APPICON_NAME) is APP_ICON_NAME of Branding.xcconfig.
+// Only its assets go in, not every app icon asset of the target.
 ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO
 
 // Info.plist is preprocessed, and holds the address only where FEEDBACK_MAIL is defined.

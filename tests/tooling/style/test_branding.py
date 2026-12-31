@@ -89,6 +89,11 @@ class BrandingTests(unittest.TestCase):
             ]
             self.assertEqual(others, [], f"{key} ({names[key]!r}) is spelled outside branding.toml")
 
+    def test_the_configuration_takes_the_icon_of_the_written_file(self) -> None:
+        for path in sorted((ROOT / "Andarium/Config").glob("*.xcconfig")):
+            if path.name != "Branding.xcconfig":
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?m)^\s*APP_(?:ICON|DISPLAY)_NAME\b", path.name)
+
     def test_a_name_a_build_cannot_carry_is_refused(self) -> None:
         for key, value in (
             ("application.name", ""),

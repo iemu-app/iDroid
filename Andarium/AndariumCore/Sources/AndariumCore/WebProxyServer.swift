@@ -346,7 +346,7 @@ public final class WebProxyServer: NSObject, @unchecked Sendable {
             guard let user = credential.user(authorization: head.field("Proxy-Authorization")) else {
                 // WebKit asks without the credential first, then on the same connection with it.
                 stream.write(WebProxyHead.response(status: 407, fields: [
-                    .init("Proxy-Authenticate", "Basic realm=\"iDroid\""), .init("Content-Length", "0"),
+                    .init("Proxy-Authenticate", "Basic realm=\"\(Branding.brand)\""), .init("Content-Length", "0"),
                 ]).serialized)
                 continue
             }

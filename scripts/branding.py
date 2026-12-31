@@ -89,6 +89,8 @@ import Foundation
 public enum Branding {{
     /// The application's name where its bundle gives none.
     public static let applicationName = {json.dumps(name["application.name"], ensure_ascii=False)}
+    /// The word for the application where a name is one.
+    public static let brand = {json.dumps(name["android.brand"])}
     /// The project's page.
     public static let projectPage = URL(string: {json.dumps(name["application.page"])})!
 }}
