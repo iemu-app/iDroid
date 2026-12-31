@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:32:42 +0800
+Subject: [PATCH] drm_hwcomposer: name no host layers before the display goes
+ off
+
+The host took a scanout that goes off without a new list of layers for a
+display that goes off. The list is sent only when it changes, though: with the
+guest's last picture gone and the application's home screen as it was, the home
+screen went too, and the display stayed black until the next frame.
+
+The host now keeps showing the layers it was named last. Send it an empty list
+before the display is turned off.
+---
+ hwc/HwcDisplay.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index cd4ae41d3fb64036ca21b52ec9ac1da8e9d252ee..ed53c3812519907217c590b223a31b28185ba6a8 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -1036,6 +1036,11 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
+   a_args.power_mode = mode;
+   if (!enabled) {
+     a_args.teardown = true;
++    // The host goes on showing the layers it was named last, also when no
++    // plane is left: that is what a frame of nothing else looks like to it.
++    HostLayerChannel::Get().Send(*GetPipe().device->GetFd(),
++                                 GetPipe().crtc->Get()->GetIndexInResArray(),
++                                 {});
+   }
+ 
+   const bool commit_success = ExecuteAtomicCommit(a_args).has_value();

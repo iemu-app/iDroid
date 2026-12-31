@@ -745,16 +745,16 @@ void VirtioGpuDevice::clearScanout() noexcept
     std::vector<std::uint8_t>().swap(readbackStaging_);
     scanoutResource_ = protocol::invalidResourceId;
     scanoutRectangle_ = {};
-    displayLayersNew_ = false;
     layersAlone_ = false;
     UML_GPU_DISPLAY.setGuestScanoutActive(false);
     UML_GPU_DISPLAY.setCpuFrameLayers({});
     UML_GPU_DISPLAY.clear();
 }
 
-void VirtioGpuDevice::endScanout() noexcept
+void VirtioGpuDevice::endScanout(
+    const protocol::GpuRectangle& mode) noexcept
 {
-    if (!displayLayersNew_ || displayLayers_.empty()) {
+    if (displayLayers_.empty()) {
         clearScanout();
         return;
     }
@@ -762,6 +762,11 @@ void VirtioGpuDevice::endScanout() noexcept
     std::vector<std::uint8_t>().swap(readbackStaging_);
     scanoutResource_ = protocol::invalidResourceId;
     scanoutRectangle_ = {};
+    /* A display that comes on with its layers alone states its mode here and
+     * binds no resource. */
+    if (mode.width != 0 && mode.height != 0)
+        UML_GPU_DISPLAY.setGuestScanoutMode(mode.width, mode.height);
+    UML_GPU_DISPLAY.setGuestScanoutActive(true);
     presentLayersAlone();
 }
 
@@ -769,7 +774,6 @@ void VirtioGpuDevice::presentLayersAlone() noexcept
 {
     /* A cleared frame with layers is transparent where they are, and the
      * guest's display stays on, in the mode it has. */
-    displayLayersNew_ = false;
     layersAlone_ = true;
     UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
     UML_GPU_DISPLAY.clear();
@@ -782,7 +786,6 @@ PresentOutcome VirtioGpuDevice::presentMetal(MetalScanout scanout) noexcept
     scanout.layers.swap(displayLayers_);
     const auto outcome = UML_GPU_DISPLAY.presentMetal(scanout);
     scanout.layers.swap(displayLayers_);
-    displayLayersNew_ = false;
     return outcome;
 }
 
@@ -820,7 +823,6 @@ protocol::GpuResponse VirtioGpuDevice::presentReadback(
                 fallbackDamage.height) != 0) {
             return protocol::GpuResponse::errorUnspecified;
         }
-        displayLayersNew_ = false;
         UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
         UML_GPU_DISPLAY.update(
             std::span<const std::uint8_t>(readback),
@@ -1346,7 +1348,6 @@ void VirtioGpuDevice::reset() noexcept
     venusContexts_.clear();
     displayLayerContexts_.clear();
     displayLayers_.clear();
-    displayLayersNew_ = false;
     layersAlone_ = false;
     hostVideoLayers_.clear();
     if (videoPictures_)
@@ -1704,7 +1705,6 @@ std::vector<std::uint8_t> VirtioGpuDevice::submitDisplayLayers(
             : regionLayer(record);
     }
     displayLayers_.assign(layers.begin(), layers.begin() + regionCount);
-    displayLayersNew_ = true;
     /* A layer the list no longer names takes its last picture with it. */
     hostVideoLayers_.keepOnly(std::span(layers.data(), regionCount));
     /* No flush follows while the guest composes nothing of its own. */
@@ -3427,7 +3427,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
         if (scanout->resourceId == protocol::invalidResourceId) {
             auto success = response(
                 *header, protocol::GpuResponse::okNoData);
-            endScanout();
+            endScanout(scanout->rectangle);
             return success;
         }
         std::uint32_t width = 0;
@@ -3511,7 +3511,7 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
         if (scanout->resourceId == protocol::invalidResourceId) {
             auto success = response(
                 *header, protocol::GpuResponse::okNoData);
-            endScanout();
+            endScanout(scanout->rectangle);
             return success;
         }
         const auto blob = blobResources_.find(scanout->resourceId);
@@ -3638,7 +3638,6 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
             auto success = response(
                 *header, protocol::GpuResponse::okNoData);
             try {
-                displayLayersNew_ = false;
                 UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
                 UML_GPU_DISPLAY.update(
                     std::span<const std::uint8_t>(resource.pixels),
@@ -3829,7 +3828,6 @@ std::vector<std::uint8_t> VirtioGpuDevice::processInternal(
             try {
                 const auto* pixels = static_cast<const std::uint8_t*>(
                     scanoutMapping_);
-                displayLayersNew_ = false;
                 UML_GPU_DISPLAY.setCpuFrameLayers(displayLayers_);
                 UML_GPU_DISPLAY.update(
                     std::span<const std::uint8_t>(

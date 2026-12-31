@@ -557,7 +557,7 @@ private:
     void clearScanout() noexcept;
     /* The guest turned its scanout off itself (SET_SCANOUT without a
      * resource): the picture is black, or display layers alone. */
-    void endScanout() noexcept;
+    void endScanout(const protocol::GpuRectangle& mode) noexcept;
     void presentLayersAlone() noexcept;
     [[nodiscard]] protocol::GpuResponse presentReadback(
         std::uint32_t resourceId,
@@ -616,13 +616,11 @@ private:
      * ledger knows them, and contexts_ does not hold them. */
     std::unordered_set<std::uint32_t> displayLayerContexts_;
     /* The primary scanout's display layers: the list of the last valid
-     * display-layers submit, which every Metal presentation carries. */
+     * display-layers submit, which every Metal presentation carries. The guest
+     * sends it when it changes, and an empty one before its display goes off:
+     * a scanout it turns off while the list names a layer is a frame in which
+     * nothing but the layers is left. */
     std::vector<DisplayLayer> displayLayers_;
-    /* The list is newer than the last frame. The guest sends one with every
-     * frame it composes, so a scanout it turns off with a new list is a frame
-     * in which nothing but these layers is left, and one it turns off without
-     * is a display that goes off. */
-    bool displayLayersNew_ {};
     /* The display shows the layers alone, over no scanout. */
     bool layersAlone_ {};
     /* The video layers the host shows, with their last pictures. */

@@ -140,6 +140,10 @@ that shows it.
   view becomes non-opaque and shows the frame in the Core Animation
   transaction in which the application places its views; a frame without
   regions is drawn opaque as before.
+- The guest submits the list when it changes. A scanout it turns off while the
+  list names a layer is a frame with nothing of its own left: the regions stay,
+  over a transparent frame. A display that goes off submits an empty list
+  first.
 - The runtime tells the application each frame's regions before it is shown
   (`set_display_layers_callback`, runtime API 66), and answers the frame's
   opacity at a guest pixel (`display_alpha_at`).

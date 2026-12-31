@@ -1026,17 +1026,29 @@ void layersAloneAreShownWithoutAScanout()
     require(display.clears == cleared, "a list was shown before its frame");
     require(guest.flush() == expected(moved), "the frame lost its layers");
 
-    /* A display that goes off sends no list: nothing shows. */
+    /* The guest's last picture goes and its layers stay as they are: it has no
+     * new list to send. */
     guest.setScanout(protocol::invalidResourceId);
-    require(display.clears == cleared + 1U && display.clearedLayers.empty() &&
-            !display.scanoutActive,
-        "a display that is off shows layers");
+    require(display.clears == cleared + 1U &&
+            display.clearedLayers == expected(moved) && display.scanoutActive,
+        "layers that did not change went with the guest's last picture");
+
+    /* A display that goes off names no layer first: nothing shows. */
     guest.setScanout(virglResource);
+    require(guest.setLayers({}) == GpuResponse::okNoData,
+        "an empty list was refused");
+    guest.setScanout(protocol::invalidResourceId);
+    require(!display.scanoutActive && display.clearedLayers.empty(),
+        "a display that is off shows layers");
+
+    /* It comes on with its layers alone, and goes off from there. */
     require(guest.setLayers(home) == GpuResponse::okNoData,
         "a list was refused");
     guest.setScanout(protocol::invalidResourceId);
-    require(display.scanoutActive && !display.clearedLayers.empty(),
+    require(display.scanoutActive && display.clearedLayers == expected(home),
         "layers left alone were not shown again");
+    require(guest.setLayers({}) == GpuResponse::okNoData,
+        "an empty list was refused");
     guest.setScanout(protocol::invalidResourceId);
     require(!display.scanoutActive && display.clearedLayers.empty(),
         "a display that goes off from layers alone still shows them");
