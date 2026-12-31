@@ -184,6 +184,12 @@ struct RootView: View {
         }
     }
 
+    /// How long one phase's screen takes to give way to the next's. The boot
+    /// screen goes quickly: Android's Home, which can be used, is under it.
+    private var phaseFade: Double {
+        if case .running = model.phase { 0.15 } else { 0.4 }
+    }
+
     var body: some View {
         @Bindable var model = model
         ZStack {
@@ -225,7 +231,7 @@ struct RootView: View {
         }
         // Toggles take the indigo accent too, not the system green.
         .tint(Color.accentColor)
-        .animation(.easeInOut(duration: 0.4), value: model.phase)
+        .animation(.easeInOut(duration: phaseFade), value: model.phase)
         // A new screen replaces the old one under VoiceOver's cursor: it
         // starts again at the top, and hears what the run now is.
         .onChange(of: model.phase) { _, phase in
