@@ -11,7 +11,8 @@ release under test:
 
 - the late loop: `adb reboot` 16 s after each kernel start, which is after the launcher's 15 s
   window and before Android's `sys.boot_completed`, so only the unfinished boot makes the restart
-  early. Before each reboot the runner asks Android itself whether the property is still unset,
+  early. A boot can finish in less, so the runner stops the launcher's process once adbd answers and
+  lets it go on when the restart is due. Before each reboot the runner asks Android itself whether the property is still unset,
   independently of the console lines under test. The launcher boots the guest seven times again,
   then ends the launch with status 3 and says the guest restarted eight times in a row before it
   finished booting;
@@ -39,6 +40,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -69,7 +71,7 @@ WINDOW_SECONDS = 15
 LIMIT = 8
 GUARD_STATUS = 3
 # The late loop restarts the guest this long after each kernel start by default: past the window,
-# before the boot finishes (a warm boot of the release finishes after about 20 s).
+# before the boot finishes, which is held up until then.
 RESTART_AFTER_SECONDS = 16
 LOOP_SECONDS = 900
 BOOT_SECONDS = 900
@@ -227,12 +229,25 @@ def wait_until(
         time.sleep(POLL_SECONDS)
 
 
+def hold(guest: Launch, until: float) -> None:
+    """Stops the launcher's process, and the guest's boot with it, until `until`."""
+    seconds = until - time.monotonic()
+    if seconds <= 0 or guest.process.poll() is not None:
+        return
+    guest.process.send_signal(signal.SIGSTOP)
+    try:
+        time.sleep(seconds)
+    finally:
+        guest.process.send_signal(signal.SIGCONT)
+
+
 def late_loop(options: argparse.Namespace, adb: str, private: pathlib.Path) -> None:
     print("late loop: restart 16 s after each kernel start, before the boot finishes")
     guest = launch(options, adb, private, "late")
     try:
         seen = 0
         kernel_at: float | None = None
+        held = False
         restarted = 0
         unfinished_when_restarted = 0
         deadline = time.monotonic() + LOOP_SECONDS
@@ -248,6 +263,10 @@ def late_loop(options: argparse.Namespace, adb: str, private: pathlib.Path) -> N
             if starts > seen:
                 seen = starts
                 kernel_at = time.monotonic()
+                held = False
+            if kernel_at is not None and not held and guest.boot_property() is not None:
+                hold(guest, kernel_at + options.restart_after)
+                held = True
             if (
                 kernel_at is not None
                 and restarted < seen
@@ -259,8 +278,7 @@ def late_loop(options: argparse.Namespace, adb: str, private: pathlib.Path) -> N
                 if state == "1":
                     raise Failure(
                         f"boot {seen} finished (sys.boot_completed=1) before the runner restarted "
-                        f"it at {options.restart_after} s, so the run says nothing of the guard; "
-                        "lower --restart-after"
+                        f"it at {options.restart_after} s, so the run says nothing of the guard"
                     )
                 if state is not None and guest.reboot():
                     restarted += 1
