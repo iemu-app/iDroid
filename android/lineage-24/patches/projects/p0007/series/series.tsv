@@ -56,3 +56,4 @@ patch	permission-let-the-user-s-own-Play-Store-have-its-privileged-permiss.patch
 patch	pm-let-Google-s-Play-Store-take-the-place-of-microG-s-Companion.patch
 patch	zygote-wait-for-init-s-data-before-the-system-server-s-fork.patch
 patch	camera-let-an-application-wait-for-the-camera-service.patch
+patch	am-prepare-the-system-user-s-storage-while-the-system-starts.patch

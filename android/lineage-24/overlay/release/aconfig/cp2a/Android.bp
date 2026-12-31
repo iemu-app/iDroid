@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+aconfig_value_set {
+    name: "aconfig_value_set-andarium-cp2a",
+    srcs: [
+        "*/Android.bp",
+    ],
+}

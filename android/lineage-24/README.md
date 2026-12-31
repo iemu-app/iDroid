@@ -413,6 +413,15 @@ confirms the screen lock as none (`p0009`), and the
 lock; an app's `KeyguardManager` confirmation asks the fingerprint sensor,
 passes when the host has no biometrics, and fails when they are locked out.
 
+An application the user installed opens only once user 0 is unlocked. On every
+boot but a release's first, the automatic screen lock is therefore verified and
+the user's storage prepared while the system server starts (`p0007`,
+`UserController.prepareSystemUserEarly`), so that the unlock at the end of the
+boot waits for neither. SystemUI starts on its scene without a lock screen
+(`start_on_gone_scene_if_no_lockscreen`, `overlay/release/`): otherwise it
+reports one when it comes up, a second after Home, and WindowManager stops the
+application in front until SystemUI finds that there is none.
+
 
 ### Keyboard and mouse
 

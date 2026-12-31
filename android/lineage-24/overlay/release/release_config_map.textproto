@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Android's build reads this map by its place (build/make/core/release_config.mk).
+default_containers: "product"
+default_containers: "system"
+default_containers: "system_ext"
+default_containers: "vendor"

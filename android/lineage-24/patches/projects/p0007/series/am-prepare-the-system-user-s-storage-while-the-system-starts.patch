@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 17:55:36 +0800
+Subject: [PATCH] am: prepare the system user's storage while the system starts
+
+The system user is unlocked after the boot completes, and only then did its
+automatic screen lock get verified, vold prepare its directories and the
+package manager look at every package's data. No application the user
+installed opens until that is done, a good third of a second after the home
+screen shows.
+
+A system user with an automatic screen lock gets all of that while the rest
+of the system server starts, on the lock settings service's thread. The
+unlock itself, the user's states and their broadcasts stay where they were;
+the unlock waits for the preparation when it is not done. A first boot and
+an update take the old path.
+---
+ .../server/am/ActivityManagerService.java     |  1 +
+ .../com/android/server/am/UserController.java | 62 ++++++++++++++++++-
+ 2 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index e63c7c7b97b53207414bfcb9726de2aedd530d53..20f0412deade2b3cc02eef64083dfb91b71ddab0 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -2407,6 +2407,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+                 if (mService.mAppLockLocalService != null) {
+                     mService.mAppLockLocalService.systemServicesReady();
+                 }
++                mService.mUserController.prepareSystemUserEarly();
+             } else if (phase == PHASE_ACTIVITY_MANAGER_READY) {
+                 mService.mBroadcastController.startBroadcastObservers();
+             } else if (phase == PHASE_THIRD_PARTY_APPS_CAN_START) {
+diff --git a/services/core/java/com/android/server/am/UserController.java b/services/core/java/com/android/server/am/UserController.java
+index 058367b9a323ca40d39bc5c5921f18fda0381660..80edaeaa0b07892af7841908972c110ad13d2570 100644
+--- a/services/core/java/com/android/server/am/UserController.java
++++ b/services/core/java/com/android/server/am/UserController.java
+@@ -164,6 +164,8 @@ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Objects;
+ import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.ExecutionException;
++import java.util.concurrent.FutureTask;
+ import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.concurrent.atomic.AtomicInteger;
+@@ -448,6 +450,16 @@ class UserController implements Handler.Callback {
+      */
+     private volatile boolean mAllowUserUnlocking;
+ 
++    /**
++     * Whether the system user's storage is still to be prepared before the boot completes
++     * ({@link #prepareSystemUserEarly}).
++     */
++    private volatile boolean mPreparesSystemUserEarly;
++
++    /** That preparation once it has begun, until the user's unlock takes it. */
++    @Nullable
++    private volatile FutureTask<Void> mEarlyPreparation;
++
+     /**
+      * Keep track of last active users for delayUserDataLocking.
+      * The most recently stopped user with delayed locking is placed in front, while the least
+@@ -923,7 +935,9 @@ class UserController implements Handler.Callback {
+ 
+             final TimingsTraceAndSlog t = new TimingsTraceAndSlog();
+             t.traceBegin("UM.onBeforeUnlockUser-" + userId);
+-            mInjector.getUserManager().onBeforeUnlockUser(userId);
++            if (!wasPreparedEarly(userId)) {
++                mInjector.getUserManager().onBeforeUnlockUser(userId);
++            }
+             t.traceEnd();
+             synchronized (mLock) {
+                 // Do not proceed if unexpected state
+@@ -2463,6 +2477,19 @@ class UserController implements Handler.Callback {
+         // Any unlocks that get delayed by this will be done by onBootComplete() instead.
+         if (!mAllowUserUnlocking) {
+             Slogf.i(TAG, "Not unlocking user %d yet because boot hasn't completed", userId);
++            if (userId == UserHandle.USER_SYSTEM && mPreparesSystemUserEarly
++                    && mInjector.isCeStorageUnlocked(userId)) {
++                mPreparesSystemUserEarly = false;
++                final FutureTask<Void> preparation = new FutureTask<>(() -> {
++                    final TimingsTraceAndSlog t = new TimingsTraceAndSlog();
++                    t.traceBegin("UM.onBeforeUnlockUser-early-" + userId);
++                    mInjector.getUserManager().onBeforeUnlockUser(userId);
++                    t.traceEnd();
++                    return null;
++                });
++                mEarlyPreparation = preparation;
++                preparation.run();
++            }
+             notifyFinished(userId, listener);
+             return false;
+         }
+@@ -3518,6 +3545,39 @@ class UserController implements Handler.Callback {
+         }
+     }
+ 
++    /**
++     * Unlocks the storage of a system user whose screen lock is automatic, and prepares it, while
++     * the rest of the system starts. The user stays locked until the boot completes, as
++     * {@link #maybeUnlockUser} explains, and then unlocks without that wait: until it is unlocked
++     * no application the user installed opens. The storage manager's reset at that point leaves
++     * storage that is already unlocked as it is, which it also finds after a runtime restart.
++     */
++    void prepareSystemUserEarly() {
++        if (!mInjector.getContext().getResources().getBoolean(R.bool.config_automaticScreenLock)
++                || mInjector.isHeadlessSystemUserMode() || mInjector.isFirstBootOrUpgrade()) {
++            return;
++        }
++        mPreparesSystemUserEarly = true;
++        // On a thread of the lock settings service, which reports back through unlockUser().
++        mLockPatternUtils.unlockUserKeyIfUnsecured(UserHandle.USER_SYSTEM);
++    }
++
++    /** Waits for the early preparation, if the user's storage has one. */
++    private boolean wasPreparedEarly(@UserIdInt int userId) {
++        final FutureTask<Void> preparation = mEarlyPreparation;
++        if (userId != UserHandle.USER_SYSTEM || preparation == null) {
++            return false;
++        }
++        mEarlyPreparation = null;
++        try {
++            preparation.get();
++            return true;
++        } catch (InterruptedException | ExecutionException e) {
++            Slogf.w(TAG, e, "Preparing user %d again", userId);
++            return false;
++        }
++    }
++
+     void onBootComplete(IIntentReceiver resultTo) {
+         // Now that PHASE_BOOT_COMPLETED has been reached, user unlocking is allowed.
+         setAllowUserUnlocking(true);

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SystemUI starts after the home screen shows. Without this it first reports a
+# lock screen, which the guest does not have, and WindowManager stops the home
+# activity for the second until SystemUI finds that out.
+flag_value {
+  package: "com.android.systemui"
+  name: "start_on_gone_scene_if_no_lockscreen"
+  state: ENABLED
+  permission: READ_ONLY
+}
