@@ -27,6 +27,8 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     private var ticker: CADisplayLink?
     /// The app's card as a swipe, an opening or Home moves it.
     private var motion: LauncherMotionView?
+    /// Whether an app opens, closes or follows a swipe.
+    var inMotion: Bool { motion != nil }
     /// What the display showed as the finger went down, for a swipe's card.
     private var shown: UIView?
     /// The device's keyboard while a swipe that began on it goes, and until

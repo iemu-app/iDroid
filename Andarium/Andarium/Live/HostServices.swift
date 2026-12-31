@@ -170,6 +170,20 @@ final class HostServices {
     /// The boot screen is on its way out.
     func bootScreenClosed() { launcher.bootScreenClosed() }
 
+    /// The guest starts its screen: its native Home is made ready for it.
+    func prepareHome() {
+        launcher.prepare()
+        // The process's first look at the clipboard takes the main thread a
+        // while, and the guest's connection looks at it.
+        _ = UIPasteboard.general.changeCount
+    }
+
+    /// The run is over, or its guest restarts, whether or not its services
+    /// were ever there.
+    func guestGone() {
+        launcher.end()
+    }
+
     func update(running: Bool, active: Bool) {
         let becameActive = active && !self.active
         let resigned = !active && self.active

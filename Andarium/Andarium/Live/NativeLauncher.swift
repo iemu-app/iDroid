@@ -14,6 +14,11 @@ final class LauncherHost {
     private let screen: () -> GuestMetalView?
     private let dataFolder: () -> URL?
     private var launcher: NativeLauncher?
+    /// Whether Home's region was on the display in this run, Home has its
+    /// icons, and both were told of.
+    private var regionSeen = false
+    private var iconsDrawn = false
+    private var toldDrawn = false
     /// Home showed before the guest's host services answered, which are there by then.
     var homeShown: (() -> Void)?
     /// Home is drawn, icons and all, for the first time in this run.
@@ -197,14 +202,51 @@ final class LauncherHost {
         return made
     }
 
-    /// Home's region is on the guest's display and nothing draws it yet. At a
-    /// start it is mostly there before the guest's host services have said so,
-    /// which takes a busy guest a second: the launcher draws Home from its files
-    /// at once, laid out as when it last showed, and hears the rest as it comes.
-    /// Where they answered first, nothing tells the launcher so again.
+    /// The guest starts its screen, a second or more before Home is on it: Home
+    /// is made and laid out now, out of sight, from its files, which are on the
+    /// device. It shows whole, icons and all, the moment its region does. Only a
+    /// Home that showed at an earlier start is known well enough.
+    func prepare() {
+        guard launcher == nil, holdsHome, !answered, let screen = screen(), screen.window != nil,
+              UserDefaults.standard.string(forKey: Self.navigationKey) != nil else { return }
+        let made = makeEarly(on: screen)
+        made.start()
+        made.layOutAhead()
+        StartTimes.note("home prepared")
+    }
+
+    /// Home's region is on the guest's display. At a start it is mostly there
+    /// before the guest's host services have said so, which takes a busy guest a
+    /// second: the launcher draws Home from its files at once, as it was
+    /// prepared, or laid out as when it last showed, and hears the rest as it
+    /// comes. Where they answered first, nothing tells the launcher so again.
     fileprivate func homeAppeared() {
-        guard launcher == nil, holdsHome, let screen = screen() else { return }
-        StartTimes.note("home region")
+        guard !regionSeen, holdsHome else { return }
+        if launcher == nil {
+            guard let screen = screen() else { return }
+            regionSeen = true
+            StartTimes.note("home region")
+            let made = makeEarly(on: screen)
+            // The display is placing its views now; starting asks it to do so again.
+            Task { [weak self, weak made] in
+                guard let self, let made, launcher === made else { return }
+                made.start()
+                if answered {
+                    StartTimes.note("home connected")
+                    sendMode()
+                }
+                StartTimes.note("home placed")
+            }
+        } else {
+            regionSeen = true
+            StartTimes.note("home region")
+        }
+        homeShown?()
+        tellDrawn()
+    }
+
+    /// A launcher for a Home the guest has said nothing of yet.
+    private func makeEarly(on screen: GuestMetalView) -> NativeLauncher {
         let defaults = UserDefaults.standard
         let navigation = defaults.string(forKey: Self.navigationKey).flatMap(LauncherHomeState.Navigation.init) ?? .gestures
         let inset = min(max(defaults.integer(forKey: Self.gestureInsetKey), 0), LauncherHomeState.largestInset)
@@ -216,18 +258,18 @@ final class LauncherHost {
                                                             navigation: navigation, gestureInset: inset),
                         connected: answered)
         made.readArrangement()
-        made.drawn = { [weak self] in self?.homeDrawn?() }
-        // The display is placing its views now; starting asks it to do so again.
-        Task { [weak self, weak made] in
-            guard let self, let made, launcher === made else { return }
-            made.start()
-            if answered {
-                StartTimes.note("home connected")
-                sendMode()
-            }
-            StartTimes.note("home placed")
+        made.drawn = { [weak self] in
+            self?.iconsDrawn = true
+            self?.tellDrawn()
         }
-        homeShown?()
+        return made
+    }
+
+    /// Home counts as drawn once it has its icons and its region.
+    private func tellDrawn() {
+        guard regionSeen, iconsDrawn, !toldDrawn else { return }
+        toldDrawn = true
+        homeDrawn?()
     }
 
     /// Android's navigation bar comes a second after Home, and until then the
@@ -297,6 +339,9 @@ final class LauncherHost {
     private func release() {
         sentMode = nil
         sentSlideOver = nil
+        regionSeen = false
+        iconsDrawn = false
+        toldDrawn = false
         guard let launcher else { return }
         self.launcher = nil
         if NativeLauncher.current === launcher { NativeLauncher.current = nil }
@@ -319,13 +364,15 @@ final class NativeLauncher {
 
     /// The view for display-layer region `id`, if it is Home's.
     static func regionView(_ id: Int) -> UIView? {
-        if current == nil, id == LauncherHomeState.homeRegion { LauncherHost.current?.homeAppeared() }
+        if id == LauncherHomeState.homeRegion { LauncherHost.current?.homeAppeared() }
         guard let current, current.home.region == id else { return nil }
         return current.homeContainer
     }
 
     private let send: (LauncherMessage) -> Void
     private weak var screen: GuestMetalView?
+    /// Holds Home until its region is on the display (`layOutAhead`).
+    private var aheadView: UIView?
     private let dataFolder: URL?
     private let homeModel = LauncherHomeModel()
     private lazy var homeContainer = LauncherHomeContainer(model: homeModel) { [weak self] in self?.homeLaidOut() }
@@ -338,6 +385,8 @@ final class NativeLauncher {
     /// The app tapped on a Home that shows before the guest answers, and
     /// whether it is shown opening already.
     private var openOnceConnected: (app: LauncherApp, zoomed: Bool)?
+    /// The app Home opened last.
+    private var opening: LauncherAppKey?
     private var apps = LauncherApps(generation: 0, apps: [])
     private var layout = LauncherLayout()
     /// Where `layout` came from: nothing read yet, no file, or the file.
@@ -542,6 +591,22 @@ final class NativeLauncher {
         updateCapture()
     }
 
+    /// Home is laid out at the size it will have, where nobody sees it, until
+    /// its region takes it.
+    func layOutAhead() {
+        guard let screen, homeContainer.superview == nil else { return }
+        let ahead = UIView(frame: screen.guestScreenRect ?? screen.bounds)
+        ahead.alpha = 0
+        ahead.isUserInteractionEnabled = false
+        ahead.accessibilityElementsHidden = true
+        homeContainer.frame = ahead.bounds
+        ahead.addSubview(homeContainer)
+        screen.insertSubview(ahead, at: 0)
+        homeContainer.layoutIfNeeded()
+        homeContainer.drawNow()
+        aheadView = ahead
+    }
+
     /// Moves the overlay to the display's new view.
     func attach(_ screen: GuestMetalView) {
         guard screen !== self.screen else { return }
@@ -562,6 +627,8 @@ final class NativeLauncher {
         overlayFrame.removeFromSuperview()
         screen?.reservedTouchRects = []
         homeContainer.removeFromSuperview()
+        aheadView?.removeFromSuperview()
+        aheadView = nil
         screen?.reloadDisplayLayerViews()
         thumbnails.removeAll()
     }
@@ -583,6 +650,10 @@ final class NativeLauncher {
 
     /// Home follows its window again once the boot screen has faded and given the window back.
     func bootScreenClosed() {
+        if homeContainer.superview !== aheadView {
+            aheadView?.removeFromSuperview()
+            aheadView = nil
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard let self else { return }
@@ -1093,7 +1164,9 @@ final class NativeLauncher {
     /// Before the guest is connected the app opens the same way, and Android
     /// hears of it as soon as it is.
     private func openFromHome(_ app: LauncherApp) {
-        guard openOnceConnected == nil else { return }
+        // A second tap while it opens is the first one's again.
+        guard openOnceConnected == nil, !(overlay.inMotion && opening == app.key) else { return }
+        opening = app.key
         StartTimes.note(connectedNow ? "open" : "open waits")
         putDockAway()
         var zoomed = false

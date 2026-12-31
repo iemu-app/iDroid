@@ -1883,6 +1883,7 @@ final class LiveRuntime: RuntimeDriver {
             StartTimes.note("\(milestone)")
             // Android's init runs, and every vCPU with it.
             if milestone == .androidStarting { media.effects?.setStartBoost(true) }
+            if milestone == .screenStarting, normalRun { hostServices.prepareHome() }
             if milestone == .ready { endStartBoostSoon() }
         }
     }
@@ -1900,6 +1901,7 @@ final class LiveRuntime: RuntimeDriver {
         // reaching sys.boot_completed itself, and its console is read afresh.
         reachedBootCompleted = false
         reachedHome = false
+        hostServices.guestGone()
         endStartBoost()
         applyScreen()
         androidIsGoingDown = false
@@ -1943,6 +1945,7 @@ final class LiveRuntime: RuntimeDriver {
         partialSweep?.runEnded()
         partialSweep = nil
         endAudioHardening()
+        hostServices.guestGone()
         normalRun = false
         runActive = false
         inputRunReady = false
