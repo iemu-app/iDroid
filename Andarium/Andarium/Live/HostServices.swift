@@ -575,7 +575,7 @@ final class HostServices {
     private static func deviceConfig() -> HostServicesConfig {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let traits = scene?.traitCollection ?? UITraitCollection.current
-        let night: Bool? = switch traits.userInterfaceStyle {
+        let night: Bool? = switch deviceAppearance(of: scene) {
         case .dark: true
         case .light: false
         default: nil

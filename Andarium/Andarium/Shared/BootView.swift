@@ -648,6 +648,14 @@ struct PulsingDot: View {
     DarkWindow.looked(window) ?? window.traitCollection.userInterfaceStyle
 }
 
+/// The device's own appearance. On a Mac the scene of a window the boot screen
+/// has dark says dark too, and Android, told so, would change its whole display
+/// once more as the boot screen goes.
+@MainActor func deviceAppearance(of scene: UIWindowScene?) -> UIUserInterfaceStyle {
+    scene?.windows.lazy.compactMap { DarkWindow.looked($0) }.first
+        ?? (scene?.traitCollection ?? UITraitCollection.current).userInterfaceStyle
+}
+
 /// Puts a dark appearance on the window the boot screen is in, for as long as
 /// it is there. Windows are counted, so a screen that replaces another in the
 /// window leaves the appearance it was given back and not the dark one.
