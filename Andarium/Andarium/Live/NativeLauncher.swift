@@ -942,8 +942,9 @@ final class NativeLauncher {
     func showOverviewFromGesture() {
         guard !overviewShown else { return }
         returnTask = home.visible ? nil : tasks.foregroundTask?.id
-        // The motion covers the screen: the cards show at once under it.
-        overlay.showOverview(animated: false)
+        // The motion covers the screen: the cards show at once under it. With
+        // no card, Home only dims for a moment (`LauncherOverviewView`).
+        overlay.showOverview(animated: tasks.cards.isEmpty)
         updateHeldBack(cards: true)
     }
 

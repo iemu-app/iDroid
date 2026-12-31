@@ -583,7 +583,7 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
         guard let launcher else { return }
         launcher.showOverviewFromGesture()
         guard let motion else { return }
-        guard let card = overview?.focusedCardFrame() else { return motionEnded(motion) }
+        guard let card = overview?.focusedCardFrame() else { return settleBack(velocity: velocity) }
         let target = convert(card, from: overview)
         motion.clearBehind()
         bringSubviewToFront(motion)

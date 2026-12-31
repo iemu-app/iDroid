@@ -8,8 +8,10 @@ import UIKit
 /// app's icon when there is none (after a reboot, say); the two tasks of a
 /// split screen share one. A tap brings the task to the front, a swipe up
 /// removes it, Clear All removes them all, and a tap beside the cards goes to
-/// Android's Home (`NativeLauncher.overviewTappedBeside`). The menu of a card's icon splits the screen: the
-/// next card tapped is shown beside it.
+/// Android's Home (`NativeLauncher.overviewTappedBeside`). With no card, or
+/// none left, Home is back by itself, as iOS's app switcher leaves nothing to
+/// look at. The menu of a card's icon splits the screen: the next card tapped
+/// is shown beside it.
 final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     static let cardCorner: CGFloat = 18
     private static let spacing: CGFloat = 22
@@ -19,7 +21,6 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     private let close: (LauncherOverviewView) -> Void
     private let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterialDark))
     private let scroll = UIScrollView()
-    private let empty = UILabel()
     private let clearAll = UIButton(configuration: .gray())
     /// What the cards ask while a split screen waits for its second task.
     private let prompt = UILabel()
@@ -31,6 +32,8 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
     private var splitPosition = LauncherSplitPosition.first
     private var shownForeground: Int?
     private var placedOnce = false
+    /// The way back to Home that no card begins.
+    private var leaving: Task<Void, Never>?
     /// The guest's screen in this view's superview's points: the cards take its shape.
     var guestScreen = CGRect.zero { didSet { setNeedsLayout() } }
     /// The gesture inset the cards keep clear of.
@@ -54,12 +57,6 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
             edge.isHidden = true
         }
         addSubview(scroll)
-        empty.text = String(localized: "No Recent Items")
-        empty.textColor = .secondaryLabel
-        empty.font = .preferredFont(forTextStyle: .title3)
-        empty.adjustsFontForContentSizeCategory = true
-        empty.textAlignment = .center
-        addSubview(empty)
         clearAll.configuration?.title = String(localized: "Clear All")
         clearAll.configuration?.cornerStyle = .capsule
         clearAll.addAction(UIAction { [weak self] _ in self?.removeAll() }, for: .primaryActionTriggered)
@@ -95,8 +92,28 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         } else {
             alpha = 1
         }
-        let focus: UIView = cards.first { $0.holds(focusID) } ?? empty
-        UIAccessibility.post(notification: .screenChanged, argument: focus)
+        UIAccessibility.post(notification: .screenChanged, argument: cards.first { $0.holds(focusID) })
+    }
+
+    /// Closes the cards while there are none: a moment after they opened so,
+    /// or at once after the last one went, when Android's Home shows under them.
+    private func leaveIfEmpty() {
+        guard cards.isEmpty else {
+            leaving?.cancel()
+            leaving = nil
+            return
+        }
+        guard leaving == nil else { return }
+        let opening = !placedOnce
+        leaving = Task { [weak self] in
+            if opening { try? await Task.sleep(for: .milliseconds(250)) }
+            // The last app's Home may be on its way still; it is not waited for long.
+            for _ in 0..<20 where self?.launcher?.homeRegionShown == false {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard !Task.isCancelled else { return }
+            self?.dismiss()
+        }
     }
 
     /// The cards of the tasks as they are now; a task that came to the front
@@ -129,7 +146,7 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         }
         for (_, card) in kept { card.removeFromSuperview() }
         if let first = splitFirst, !cards.contains(where: { $0.tasks.map(\.id) == [first.id] }) { splitFirst = nil }
-        empty.isHidden = !cards.isEmpty
+        leaveIfEmpty()
         updateSplitChoice()
         if placedOnce {
             UIView.animate(withDuration: 0.25) { self.layoutCards() }
@@ -200,7 +217,6 @@ final class LauncherOverviewView: UIView, UIScrollViewDelegate {
         }
         let maximum = max(0, scroll.contentSize.width - scroll.bounds.width)
         if scroll.contentOffset.x > maximum { scroll.contentOffset.x = maximum }
-        empty.frame = bounds.inset(by: UIEdgeInsets(top: 0, left: 20, bottom: bottomInset, right: 20))
         let button = clearAll.intrinsicContentSize
         clearAll.frame = CGRect(x: (bounds.width - button.width) / 2, y: scroll.frame.maxY + 24,
                                 width: button.width, height: button.height)
