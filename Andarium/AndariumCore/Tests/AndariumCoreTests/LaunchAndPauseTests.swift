@@ -868,10 +868,26 @@ struct PauseMarkerTests {
             .appendingPathComponent("andarium-marker-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let marker = PauseMarker(url: directory.appendingPathComponent("nested/pause.json"))
-        #expect(!marker.consume())
+        #expect(marker.consume() == nil)
         #expect(marker.arm())
-        #expect(marker.consume())
-        #expect(!marker.consume())
+        #expect(marker.consume() == .paused)
+        #expect(marker.consume() == nil)
+    }
+
+    @Test func anApplicationThatIsClosedSaysSo() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("andarium-marker-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marker = PauseMarker(url: directory.appendingPathComponent("pause.json"))
+        #expect(marker.recordClosing())
+        #expect(marker.consume() == .closed)
+        #expect(marker.consume() == nil)
+        // Closed after its guest was paused, it is closed.
+        #expect(marker.arm() && marker.recordClosing())
+        #expect(marker.consume() == .closed)
+        // The marker of an earlier version says when, and nothing else.
+        try Data(#"{"pausedAt":1}"#.utf8).write(to: marker.url)
+        #expect(marker.consume() == .paused)
     }
 
     @Test func unreadableFileStillCounts() throws {
@@ -881,6 +897,6 @@ struct PauseMarkerTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("pause.json")
         try Data("not json".utf8).write(to: url)
-        #expect(PauseMarker(url: url).consume())
+        #expect(PauseMarker(url: url).consume() == .paused)
     }
 }

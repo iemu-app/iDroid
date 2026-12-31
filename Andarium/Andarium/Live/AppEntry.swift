@@ -401,14 +401,14 @@ struct AppEntry {
             instance: launch.instance, machine: target.machineID, guestFolder: locations.directory)
         let installDirectory = launch.instance == nil ? Self.supportDirectory() : locations.directory
         let marker = PauseMarker(url: recordsDirectory.appendingPathComponent("pause.json"))
-        let closedInBackground = marker.consume()
-        if closedInBackground, guest != nil {
+        let ending = marker.consume()
+        if ending == .paused, guest != nil {
             model.notice = .closedInBackground
             print("Andarium: the previous process ended out of the foreground; the guest starts again from boot")
         }
         let sessionRecord = recordsDirectory.appendingPathComponent(BugReportAttachments.sessionRecord)
         model.adoptDiagnostics(
-            in: recordsDirectory, containers: Self.containerPaths(), endedOutOfForeground: closedInBackground,
+            in: recordsDirectory, containers: Self.containerPaths(), endedOutOfForeground: ending != nil,
             metricKit: installDirectory)
         ExitReports.shared.start(keepingIn: installDirectory)
         if carried != nil {

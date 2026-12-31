@@ -98,6 +98,8 @@ final class LiveRuntime: RuntimeDriver {
 
     weak var model: AppModel?
     private let storage: TwoDiskStorage
+    /// What a run leaves for the next launch about how it ended.
+    private let marker: PauseMarker
     /// Android reached `sys.boot_completed` in the boot under way, which a
     /// clean end records.
     var reachedBootCompleted = false
@@ -430,6 +432,7 @@ final class LiveRuntime: RuntimeDriver {
         stylus?.isActive = false
         self.preferences = PreferenceKeeper(model: model)
         self.storage = storage
+        self.marker = marker
         partials = PartialSweepLedger(directory: storage.locations.directory)
         self.keyStore = keyStore
         self.sessionRecord = sessionRecord
@@ -2816,7 +2819,12 @@ final class LiveRuntime: RuntimeDriver {
                 $0.releaseStartClock()
                 $0.updateSpaceWatch()
             }),
-            (UIApplication.willTerminateNotification, { $0.pause.willTerminate() }),
+            (UIApplication.willTerminateNotification, {
+                $0.pause.willTerminate()
+                // The next launch starts Android, with nothing to say of a
+                // machine that the person closed.
+                if $0.runActive { $0.marker.recordClosing() }
+            }),
             // A guest kept running behind its screen is what iOS ends first
             // when memory runs short: what it wrote is on disk before.
             (UIApplication.didReceiveMemoryWarningNotification, {

@@ -290,7 +290,8 @@ public struct SessionRecord: Equatable, Sendable {
 
     /// What Home says at the next launch, or nil for an orderly end. A record
     /// still running whose process ended out of the foreground is iOS
-    /// closing a paused guest, which the pause marker reports instead.
+    /// closing a paused guest, which the pause marker reports instead, or an
+    /// application that was closed while it ran, of which there is nothing to say.
     public func notice(endedOutOfForeground: Bool) -> SessionEndNotice? {
         if orderly || (running && endedOutOfForeground) { return nil }
         switch end {

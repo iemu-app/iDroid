@@ -12,10 +12,22 @@ import GuestHostCore
 /// observe: written as the guest pauses, removed once the application is back
 /// in the foreground and the guest runs again, or when it will terminate on
 /// its own account. A marker found at launch therefore means the previous
-/// process ended while paused.
+/// process ended while paused, unless it says that the application was closed:
+/// iOS tells an application that still runs before it ends it, as when the
+/// person swipes it out of the app switcher, and that is no unexpected end.
 public struct PauseMarker: Sendable {
     struct Record: Codable, Equatable {
         var pausedAt: Date
+        /// iOS said that it ends the application; absent in an earlier record.
+        var closed: Bool?
+    }
+
+    /// How the previous process ended, as its marker says.
+    public enum Ending: Equatable, Sendable {
+        /// Behind the screen, with its guest paused.
+        case paused
+        /// Closed while it ran, by the person or by the device.
+        case closed
     }
 
     public let url: URL
@@ -28,13 +40,23 @@ public struct PauseMarker: Sendable {
     /// reached storage.
     @discardableResult
     public func arm(at date: Date = Date()) -> Bool {
+        write(Record(pausedAt: date, closed: nil))
+    }
+
+    /// Records that iOS ends the application while its guest runs.
+    @discardableResult
+    public func recordClosing(at date: Date = Date()) -> Bool {
+        write(Record(pausedAt: date, closed: true))
+    }
+
+    private func write(_ record: Record) -> Bool {
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true
             )
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .secondsSince1970
-            try encoder.encode(Record(pausedAt: date)).write(to: url, options: .atomic)
+            try encoder.encode(record).write(to: url, options: .atomic)
             return true
         } catch {
             return false
@@ -45,12 +67,16 @@ public struct PauseMarker: Sendable {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Whether a previous process left the marker, removed so that it is
-    /// reported once. A file that cannot be read still counts.
-    public func consume() -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+    /// What a previous process's marker says of its end, nil for none; it is
+    /// removed so that it is reported once. A file that cannot be read still
+    /// counts, as a guest that was paused.
+    public func consume() -> Ending? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        let record = (try? Data(contentsOf: url)).flatMap { try? decoder.decode(Record.self, from: $0) }
         disarm()
-        return true
+        return record?.closed == true ? .closed : .paused
     }
 }
 
