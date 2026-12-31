@@ -63,3 +63,5 @@ patch	pm-prepare-the-core-apps-data-beside-the-boot.patch
 patch	SystemUI-hide-the-scene-container-s-window-until-it-has-something-to.patch
 patch	SystemUI-share-the-strip-of-the-device-s-own-gestures-with-the-gestu.patch
 patch	desktopmode-keep-the-handle-and-its-menu-clear-of-an-island.patch
+patch	net-answer-who-listens-for-the-Wi-Fi-state.patch
+patch	SystemUI-line-the-status-bar-up-with-the-device-s-own-beside-an-isla.patch

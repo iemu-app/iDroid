@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 00:22:36 +0800
+Subject: [PATCH] SystemUI: line the status bar up with the device's own beside
+ an island
+
+On a device with an island the clock stood at the screen's corner and the
+icons a little further out than the device's own status bar has its, both
+above the island's middle.
+
+Put the clock in the middle of the room on its side of the island, end the
+icons where the device's end, and have both level with the island. The clock
+is a little bigger, close to the device's.
+---
+ .../SystemUI/res/values-sw600dp/dimens.xml    |  3 ++
+ packages/SystemUI/res/values/dimens.xml       |  2 +-
+ .../statusbar/phone/PhoneStatusBarView.java   | 54 +++++++++++++++++++
+ 3 files changed, 58 insertions(+), 1 deletion(-)
+
+diff --git a/packages/SystemUI/res/values-sw600dp/dimens.xml b/packages/SystemUI/res/values-sw600dp/dimens.xml
+index 4aeec3a53cd08087ef41e45e9aa077d0183732ca..932f24e694ae1c258af4becb5d774554b9b13ed3 100644
+--- a/packages/SystemUI/res/values-sw600dp/dimens.xml
++++ b/packages/SystemUI/res/values-sw600dp/dimens.xml
+@@ -16,6 +16,9 @@
+ */
+ -->
+ <resources xmlns:android="http://schemas.android.com/apk/res/android">
++    <!-- No island is beside the clock of a large screen, which stays as big as AOSP's. -->
++    <dimen name="status_bar_clock_size">14sp</dimen>
++
+     <!-- Height of the status bar header bar when on Keyguard.
+          On large screens should be the same as the regular status bar. -->
+     <dimen name="status_bar_header_height_keyguard">@dimen/status_bar_height</dimen>
+diff --git a/packages/SystemUI/res/values/dimens.xml b/packages/SystemUI/res/values/dimens.xml
+index 937b1a03c4d01e2ad8dc95cb924a1543bec2cf85..0f0da5c5d402739acb07718cd921c1b9054b7acc 100644
+--- a/packages/SystemUI/res/values/dimens.xml
++++ b/packages/SystemUI/res/values/dimens.xml
+@@ -176,7 +176,7 @@
+     <dimen name="status_bar_battery_extra_vertical_spacing">1sp</dimen>
+ 
+     <!-- The font size for the clock in the status bar. -->
+-    <dimen name="status_bar_clock_size">14sp</dimen>
++    <dimen name="status_bar_clock_size">16sp</dimen>
+ 
+     <!-- The starting padding for the clock in the status bar. -->
+     <dimen name="status_bar_clock_starting_padding">4dp</dimen>
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+index 311d0bfe6dd3b944b75885f80c439d36105a3ed9..703ffe8f1acfad46b561aed908961a54d941f5df 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+@@ -23,6 +23,7 @@ import android.content.Context;
+ import android.content.res.Configuration;
+ import android.graphics.Insets;
+ import android.graphics.Rect;
++import android.graphics.RectF;
+ import android.graphics.Region;
+ import android.util.AttributeSet;
+ import android.util.Log;
+@@ -37,6 +38,7 @@ import android.view.accessibility.AccessibilityEvent;
+ import android.view.flags.Flags;
+ import android.widget.FrameLayout;
+ import android.widget.LinearLayout;
++import android.widget.TextView;
+ 
+ import androidx.annotation.NonNull;
+ 
+@@ -53,6 +55,11 @@ import java.util.Objects;
+ import java.util.function.BooleanSupplier;
+ 
+ public class PhoneStatusBarView extends FrameLayout {
++    /** How far beyond the middle of the room beside an island the device's bar has its own. */
++    private static final float ISLAND_MIDDLE_DP = 5.4f;
++    /** Half the room the device's icons take there. */
++    private static final float ISLAND_ICONS_HALF_DP = 39.5f;
++
+     private static final String TAG = "PhoneStatusBarView";
+ 
+     private int mRotationOrientation = -1;
+@@ -122,6 +129,11 @@ public class PhoneStatusBarView extends FrameLayout {
+     @Override
+     public void onFinishInflate() {
+         super.onFinishInflate();
++        findViewById(R.id.clock).addOnLayoutChangeListener(
++                (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
++                    // Another time is wider or narrower.
++                    if (right - left != oldRight - oldLeft) post(this::alignBesideIsland);
++                });
+         mCutoutSpace = findViewById(R.id.cutout_space_view);
+ 
+         updateResources();
+@@ -291,6 +303,7 @@ public class PhoneStatusBarView extends FrameLayout {
+                 R.dimen.display_cutout_margin_consumption);
+ 
+         updateStatusBarHeight();
++        alignBesideIsland();
+     }
+ 
+     private void updateStatusBarHeight() {
+@@ -315,6 +328,46 @@ public class PhoneStatusBarView extends FrameLayout {
+         }
+     }
+ 
++    /**
++     * Beside an island the bar's content stands where the device's own status bar has it: the
++     * clock in the middle of the room on its side, the icons ending as far from the edge as the
++     * device's do on theirs, both level with the island.
++     */
++    private void alignBesideIsland() {
++        final RectF island = getIsland();
++        if (island == null) {
++            return;
++        }
++        final float density = getResources().getDisplayMetrics().density;
++        final float middle = island.left / 2 + ISLAND_MIDDLE_DP * density;
++        final TextView clock = findViewById(R.id.clock);
++        final float clockWidth = clock.getPaint().measureText(clock.getText().toString());
++        final int start = Math.round(middle - clockWidth / 2) - getPaddingStart()
++                - clock.getPaddingStart();
++        final int end = Math.round(middle - ISLAND_ICONS_HALF_DP * density) - getPaddingEnd();
++        findViewById(R.id.status_bar_contents).setPaddingRelative(
++                Math.max(start, 0),
++                Math.max(Math.round(2 * island.centerY()) - mStatusBarHeight, 0),
++                Math.max(end, 0),
++                0);
++        findViewById(R.id.system_icons).setPaddingRelative(0, 0, 0, 0);
++    }
++
++    /** The sensor housing where it is an island in the middle of the bar, else null. */
++    @Nullable
++    private RectF getIsland() {
++        if (mDisplayCutout == null || mDisplayCutout.getCutoutPath() == null) {
++            return null;
++        }
++        final RectF housing = new RectF();
++        mDisplayCutout.getCutoutPath().computeBounds(housing, true /* exact */);
++        final int width = getResources().getConfiguration().windowConfiguration.getMaxBounds()
++                .width();
++        return !housing.isEmpty() && housing.top > 0 && housing.left > 0
++                && housing.bottom < mStatusBarHeight
++                && Math.abs(housing.centerX() - width / 2f) < width / 20f ? housing : null;
++    }
++
+     private void updatePaddings() {
+         int statusBarPaddingStart = getResources().getDimensionPixelSize(
+                 R.dimen.status_bar_padding_start);
+@@ -340,6 +393,7 @@ public class PhoneStatusBarView extends FrameLayout {
+         updateStatusBarHeight();
+         updateCutoutLocation();
+         updateSafeInsets();
++        alignBesideIsland();
+     }
+ 
+     private void updateCutoutLocation() {
