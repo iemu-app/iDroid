@@ -61,3 +61,5 @@ patch	SystemUI-start-without-a-lock-screen-where-there-is-none.patch
 patch	SystemUI-keep-the-shade-s-window-hidden-at-a-start-without-a-lock-sc.patch
 patch	pm-prepare-the-core-apps-data-beside-the-boot.patch
 patch	SystemUI-hide-the-scene-container-s-window-until-it-has-something-to.patch
+patch	SystemUI-share-the-strip-of-the-device-s-own-gestures-with-the-gestu.patch
+patch	desktopmode-keep-the-handle-and-its-menu-clear-of-an-island.patch

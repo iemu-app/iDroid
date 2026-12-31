@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 23:43:38 +0800
+Subject: [PATCH] desktopmode: keep the handle and its menu clear of an island
+
+The handle of a fullscreen or split window stands in the middle of the status
+bar, where the sensor housing of a device with an island hides it, and its
+menu opens behind the housing as well.
+
+Where the housing is over the handle, put its bar between the housing's foot
+and the status bar's, and open the menu under the status bar.
+---
+ .../wm/shell/windowdecor/HandleMenu.kt        | 14 +++++++
+ .../viewholder/AppHandleViewHolder.kt         | 40 +++++++++++++++++++
+ 2 files changed, 54 insertions(+)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/HandleMenu.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/HandleMenu.kt
+index 64319fd163d67e564d36805cc3a367f58d2c305e..cbb8a87c02e9e91b93b20f5d1cf3905fce18b4b5 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/HandleMenu.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/HandleMenu.kt
+@@ -30,6 +30,7 @@ import android.graphics.PixelFormat
+ import android.graphics.Point
+ import android.graphics.PointF
+ import android.graphics.Rect
++import android.graphics.RectF
+ import android.view.Display
+ import android.view.LayoutInflater
+ import android.view.MotionEvent
+@@ -50,6 +51,7 @@ import androidx.annotation.StringRes
+ import androidx.annotation.VisibleForTesting
+ import androidx.compose.ui.graphics.toArgb
+ import androidx.core.view.isGone
++import com.android.internal.policy.SystemBarUtils
+ import com.android.window.flags.Flags
+ import com.android.wm.shell.R
+ import com.android.wm.shell.desktopmode.DesktopModeUiEventLogger
+@@ -372,6 +374,18 @@ private constructor(
+                 context.isRtl(),
+             )
+         )
++        // A sensor housing in the middle of the status bar (an island) would hide the menu's top.
++        val housing = RectF()
++        context.display?.cutout?.cutoutPath?.computeBounds(housing, /* exact= */ true)
++        if (
++            !housing.isEmpty &&
++                housing.left < globalMenuPosition.x + menuWidth &&
++                housing.right > globalMenuPosition.x &&
++                globalMenuPosition.y < housing.bottom
++        ) {
++            globalMenuPosition.y =
++                SystemBarUtils.getStatusBarHeight(context.resources, context.display?.cutout)
++        }
+         if (layoutResId == R.layout.desktop_mode_app_header) {
+             // Align the handle menu to the start of the header.
+             menuX =
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
+index 8ffdee3b76054999a78f735bf822ee8137f3045a..14098346a746b0c44809b7e4def525fc7278d9d4 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/viewholder/AppHandleViewHolder.kt
+@@ -21,6 +21,7 @@ import android.app.ActivityManager.RunningTaskInfo
+ import android.content.Context
+ import android.content.res.ColorStateList
+ import android.graphics.Point
++import android.graphics.RectF
+ import android.hardware.input.InputManager
+ import android.os.Bundle
+ import android.os.Handler
+@@ -106,6 +107,11 @@ class AppHandleViewHolder(
+     private val animator: AppHandleAnimator = AppHandleAnimator(rootView, captionHandle)
+     private var statusBarInputLayerExists = false
+ 
++    /** The handle's own height and the room over and under its bar, where nothing hides it. */
++    private val ownHeight = captionHandle.layoutParams.height
++    private val ownPaddingTop = captionHandle.paddingTop
++    private val ownPaddingBottom = captionHandle.paddingBottom
++
+     // An invisible View that takes up the same coordinates as captionHandle but is layered
+     // above the status bar. The purpose of this View is to receive input intended for
+     // captionHandle.
+@@ -170,6 +176,7 @@ class AppHandleViewHolder(
+         showInputLayer: Boolean,
+         isCaptionVisible: Boolean,
+     ) {
++        placeBar(position, width, height)
+         setVisibility(isCaptionVisible)
+         if (DesktopExperienceFlags.ENABLE_REENABLE_APP_HANDLE_COLOR_ANIMATIONS.isTrue) {
+             animator.animateColorChange(getCaptionHandleBarColor(taskInfo))
+@@ -197,6 +204,39 @@ class AppHandleViewHolder(
+         }
+     }
+ 
++    /**
++     * Puts the handle's bar under a sensor housing that hides the middle of the status bar (an
++     * island): between the housing's foot and the status bar's. The handle is as high as the
++     * caption then, which is where the events it gets are measured from.
++     */
++    private fun placeBar(position: Point, width: Int, height: Int) {
++        val bar = context.resources.getDimensionPixelSize(R.dimen.app_handle_height)
++        val housing = RectF()
++        context.display?.cutout?.cutoutPath?.computeBounds(housing, /* exact= */ true)
++        val foot = (housing.bottom - position.y).toInt()
++        val hidden =
++            !housing.isEmpty &&
++                housing.left < position.x + width &&
++                housing.right > position.x &&
++                foot > 0 &&
++                height - foot >= bar
++        val top = if (hidden) foot + (height - foot - bar) / 2 else ownPaddingTop
++        val bottom = if (hidden) height - top - bar else ownPaddingBottom
++        val handleHeight = if (hidden) height else ownHeight
++        if (captionHandle.paddingTop != top || captionHandle.paddingBottom != bottom) {
++            captionHandle.setPadding(
++                captionHandle.paddingLeft,
++                top,
++                captionHandle.paddingRight,
++                bottom,
++            )
++        }
++        if (captionHandle.layoutParams.height != handleHeight) {
++            captionHandle.layoutParams =
++                captionHandle.layoutParams.apply { this.height = handleHeight }
++        }
++    }
++
+     override fun onHandleMenuOpened() {
+         animator.animateCaptionHandleAlpha(startValue = 1f, endValue = 0f)
+     }
