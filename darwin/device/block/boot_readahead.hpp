@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -86,6 +87,9 @@ struct ReadaheadRequest {
 	 * application that is ended early. */
 	std::chrono::milliseconds firstSave{std::chrono::seconds{20}};
 	std::chrono::milliseconds lastSave{std::chrono::seconds{60}};
+	/* Whether the guest is still on its way up, when the caller can tell. Such
+	 * a start is not written: half of one would replace a whole one. */
+	std::function<bool()> unfinished;
 
 	/* An eighth of the device's memory. What is read ahead is clean file
 	 * pages, the first ones the system gives up. */
@@ -104,7 +108,7 @@ public:
 	/* Begins both at once, on a thread of its own. */
 	explicit BootReadahead(ReadaheadRequest request);
 	/* Ends the recording, and writes it if the start got as far as the first
-	 * save. */
+	 * save and the guest is up. */
 	~BootReadahead();
 	BootReadahead(const BootReadahead &) = delete;
 	BootReadahead &operator=(const BootReadahead &) = delete;

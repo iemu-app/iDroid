@@ -468,7 +468,8 @@ struct BootReadahead::State {
 
 	void save()
 	{
-		if (Clock::now() - start < request.firstSave)
+		if (Clock::now() - start < request.firstSave ||
+		    (request.unfinished && request.unfinished()))
 			return;
 		recorder().code(request.code);
 		if (!writeList(request.list, recorder().used().text()))

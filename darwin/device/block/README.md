@@ -161,7 +161,7 @@ without each other. A start does both; `--android-readahead=off` and
 
 - **Recording** notes the pages the start uses and replaces the list
   `identity.json.readahead` beside the identity file with them, 20 s and 60 s
-  into the start. So an application a person opens at once is in it, and what
+  into the start, once the guest is up. So an application a person opens at once is in it, and what
   the start did not use is not: an application that was replaced or removed is
   gone after one start. The kernel's block device and the shared directories
   report each read, whether or not the host had the page in memory. The

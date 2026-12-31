@@ -236,6 +236,18 @@ void testStarts()
 	}
 	require(readFile(request.list) == kept, "a brief start changed the list");
 
+	/* Nor does one whose guest never came up, however long it takes. */
+	{
+		auto stuck = request;
+		stuck.unfinished = [] { return true; };
+		const android::BootReadahead start{stuck};
+		guestReads(guest.disk, 5 * readaheadPage, 10, true);
+		std::this_thread::sleep_for(500ms);
+		require(start.progress().saves == 0, "an unfinished start was saved");
+	}
+	require(readFile(request.list) == kept,
+		"an unfinished start changed the list");
+
 	/* Each half without the other. */
 	{
 		auto ahead = request;

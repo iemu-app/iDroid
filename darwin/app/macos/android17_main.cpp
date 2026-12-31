@@ -6,6 +6,7 @@
 #include "block/boot_readahead.hpp"
 #include "camera/camera_layout.hpp"
 #include "options.hpp"
+#include "runtime/session_record.hpp"
 
 #include <algorithm>
 #include <array>
@@ -740,6 +741,10 @@ int main(int argc, char *argv[], char *envp[])
 					storage, options.identity_file);
 				request.prefetch = options.readahead;
 				request.record = options.readahead_record;
+				request.unfinished = [] {
+					return uml::runtime::console_init_observed() &&
+						!uml::runtime::console_boot_completed();
+				};
 				readahead.emplace(std::move(request));
 			}
 			take_bootloader_request(storage, options.rescue_erase);

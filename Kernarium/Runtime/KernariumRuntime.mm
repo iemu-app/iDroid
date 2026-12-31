@@ -3316,6 +3316,10 @@ int runtimeRun(
                 uml::android::identityFile(folders.data));
             ahead.prefetch = switchedOn("KERNARIUM_READAHEAD");
             ahead.record = switchedOn("KERNARIUM_READAHEAD_RECORD");
+            ahead.unfinished = [] {
+                return uml::runtime::console_init_observed() &&
+                    !uml::runtime::console_boot_completed();
+            };
             if (ahead.prefetch || ahead.record)
                 readahead.emplace(std::move(ahead));
             request.camera.coverFollowed =
