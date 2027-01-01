@@ -14224,6 +14224,41 @@
         }
       }
     },
+    "KernelSU modules can break this update. Take a snapshot first so you can go back." : {
+      "comment" : "Text of the Root is on card: a snapshot before an update of a virtual machine that starts with root.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد تتسبب وحدات KernelSU في فشل هذا التحديث. يُنصح بالتقاط لقطة أولًا للتمكن من الرجوع."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los módulos de KernelSU pueden impedir que se complete la actualización. Crea antes una instantánea para poder volver al estado anterior."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSUモジュールがこのアップデートを妨げることがあります。元に戻せるように、先にスナップショットを作成してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU模块可能会破坏此次更新。请先创建快照，以便恢复。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KernelSU模組可能會破壞此次更新。請先建立快照，以便回復。"
+          }
+        }
+      }
+    },
     "Lets a computer on the same network, or an app on this device, connect to the virtual machine with adb." : {
       "localizations" : {
         "es" : {
@@ -21322,6 +21357,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "جارٍ إعداد ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "Setting up the virtual machine needs %@ of free space. This %@ has %@. Free up space in Settings › General › %@ Storage." : {
+      "comment" : "Text of the notice on Home when the device has too little room for a new virtual machine. The arguments are the space needed, the device’s name, its free space and the name again.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتطلب الإعداد ⁨%@⁩ من المساحة المتوفرة، والمتوفر على هذا الـ ⁨%@⁩ هو ⁨%@⁩. يمكن تحرير مساحة من الإعدادات › عام › مساحة تخزين ⁨%@⁩."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para configurar la máquina virtual se necesitan %@ libres. Este %@ tiene %@ disponibles. Libera espacio en Ajustes › General › Almacenamiento del %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仮想マシンの設定には%1$@の空き容量が必要ですが、この%2$@には%3$@しかありません。“設定”＞“一般”＞“%4$@ストレージ”で容量を空けてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置虚拟机需要%1$@可用空间，此%2$@只有%3$@。请在“设置”>“通用”>“%4$@储存空间”中释放空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定虛擬機器需要%1$@可用空間，此%2$@只有%3$@。請在「設定」>「一般」>「%4$@儲存空間」中釋出空間。"
           }
         }
       }
