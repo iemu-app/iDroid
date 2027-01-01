@@ -133,7 +133,7 @@ final class LauncherHomeDrag: NSObject {
     /// What the finger lifted last.
     private var lift: Lift?
     /// The picture over the menu that is open or about to.
-    private weak var held: UIView?
+    private weak var held: UIImageView?
     private var menuOpen = false
     /// How much larger an icon is in the finger.
     private static let raised: CGFloat = 1.1
@@ -188,9 +188,13 @@ final class LauncherHomeDrag: NSObject {
     }
 
     /// An item's picture by itself, as large as it is on Home.
-    private func picture(of mark: LauncherItemMark) -> UIView {
+    private func picture(of mark: LauncherItemMark) -> UIImageView {
         let size = mark.bounds.size
+        // Under its menu it cannot be seen: the menu has its picture.
+        let away = mark.handle.map { model.lifted == $0.item } ?? false
         let image: UIImage? = switch mark.handle?.picture {
+        case .seen where away && held?.image != nil:
+            held?.image
         case let .drawn(icon):
             {
                 let renderer = ImageRenderer(content: icon())
@@ -325,8 +329,8 @@ extension LauncherHomeDrag: UIContextMenuInteractionDelegate {
     /// picture, as Home's own is gone while the menu is open.
     private final class Held: NSObject, NSCopying {
         let item: LauncherLifted
-        let picture: UIView
-        init(_ item: LauncherLifted, picture: UIView) {
+        let picture: UIImageView
+        init(_ item: LauncherLifted, picture: UIImageView) {
             self.item = item
             self.picture = picture
         }
