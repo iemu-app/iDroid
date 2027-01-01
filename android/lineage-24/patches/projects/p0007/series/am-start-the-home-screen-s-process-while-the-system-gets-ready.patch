@@ -13,8 +13,8 @@ home screen the user installed, a first boot and an update keep the old order.
  .../server/am/ActivityManagerService.java     | 59 ++++++++++++++++++-
  .../wm/ActivityTaskManagerInternal.java       |  4 ++
  .../server/wm/ActivityTaskManagerService.java |  8 +++
- .../java/com/android/server/SystemServer.java | 10 ++++
- 4 files changed, 78 insertions(+), 3 deletions(-)
+ .../java/com/android/server/SystemServer.java | 11 ++++
+ 4 files changed, 79 insertions(+), 3 deletions(-)
 
 diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
 index 34d46e8c368323887065b6b3063e6a02a5307189..2777f5e593af9e6e32a3720ec80491154b36cf4b 100644
@@ -156,14 +156,15 @@ index 978c1530926cb5abc1d0e3eec9d7138163a1d2fd..dede044f9eb8a51470b630245c580f00
          public void finishBootingBeforeHome() {
              synchronized (mGlobalLock) {
 diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
-index b72c273eba121c535c92b41edd3ee41c23457a4e..cb66751e60b422a655ed53514be54d6f486c0ff3 100644
+index b72c273eba121c535c92b41edd3ee41c23457a4e..9de4e90db3c8cd19b8a6556740732a81c347b629 100644
 --- a/services/java/com/android/server/SystemServer.java
 +++ b/services/java/com/android/server/SystemServer.java
-@@ -3240,6 +3240,16 @@ public final class SystemServer implements Dumpable {
-             t.traceEnd();
-         }
+@@ -3244,6 +3244,17 @@ public final class SystemServer implements Dumpable {
+         mSystemServiceManager.startBootPhase(t, SystemService.PHASE_SYSTEM_SERVICES_READY);
+         t.traceEnd();
  
-+        // The services are there for the home screen to call. Its process gets ready beside the
++        // The services are there for the home screen to call, and those that starting a process
++        // asks (the storage manager) have found each other. Its process gets ready beside the
 +        // rest of the boot.
 +        t.traceBegin("PrepareHome");
 +        try {
@@ -173,6 +174,6 @@ index b72c273eba121c535c92b41edd3ee41c23457a4e..cb66751e60b422a655ed53514be54d6f
 +        }
 +        t.traceEnd();
 +
-         t.traceBegin("StartBootPhaseSystemServicesReady");
-         mSystemServiceManager.startBootPhase(t, SystemService.PHASE_SYSTEM_SERVICES_READY);
-         t.traceEnd();
+         t.traceBegin("MakeWindowManagerServiceReady");
+         try {
+             wm.systemReady();

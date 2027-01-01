@@ -8,24 +8,22 @@ loaded by then. It says so in the environment, and the zygote waits before it
 makes the runtime, which reads the persistent properties, the class path's
 packages and the directories in /data.
 ---
- cmds/app_process/app_main.cpp | 20 ++++++++++++++++++++
- 1 file changed, 20 insertions(+)
+ cmds/app_process/app_main.cpp | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
 
 diff --git a/cmds/app_process/app_main.cpp b/cmds/app_process/app_main.cpp
-index 4e41f2c1ac35aeb7fca364daf496d4f675011a2d..b1b0e44b42991beec8c40dfd0c58e1ea179eb4b7 100644
+index 4e41f2c1ac35aeb7fca364daf496d4f675011a2d..d89009c30af94f5045a63023eaa3c5b732d58faa 100644
 --- a/cmds/app_process/app_main.cpp
 +++ b/cmds/app_process/app_main.cpp
-@@ -14,6 +14,9 @@
+@@ -11,6 +11,7 @@
+ #include <stdlib.h>
+ #include <sys/prctl.h>
+ #include <sys/stat.h>
++#include <sys/system_properties.h>
  #include <unistd.h>
  
  #include <android-base/macros.h>
-+#include <stdlib.h>
-+#include <sys/system_properties.h>
-+
- #include <binder/IPCThreadState.h>
- #include <hwbinder/IPCThreadState.h>
- #include <utils/Log.h>
-@@ -170,8 +173,25 @@ static const char ABI_LIST_PROPERTY[] = "ro.product.cpu.abilist32";
+@@ -170,8 +171,25 @@ static const char ABI_LIST_PROPERTY[] = "ro.product.cpu.abilist32";
  static const char ZYGOTE_NICE_NAME[] = "zygote";
  #endif
  
