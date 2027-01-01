@@ -6,6 +6,7 @@
 #include "address_layout.hpp"
 #include "memory/guest_ram_commitment.hpp"
 #include "platform/host_wait.hpp"
+#include "platform/read_observer.hpp"
 #if UML_MEMORY_HAS_NATIVE_VM
 #include "bridge_call.hpp"
 #include "native_address_space.hpp"
@@ -480,4 +481,10 @@ extern "C" int darwin_uml_physmem_commit(unsigned long long offset,
 {
 	const uml::platform::ScopedHostWait wait{uml::platform::HostWait::memory};
 	return uml::memory::commit_guest_ram(offset, length);
+}
+
+extern "C" void darwin_uml_image_used(int fd, unsigned long long offset,
+	unsigned long long length)
+{
+	uml::platform::observe_disk_read(fd, offset, static_cast<long>(length));
 }
