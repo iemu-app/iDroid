@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:32:10 +0800
+Subject: [PATCH] om: keep what idmap2 answered for the immutable overlays
+
+At each start the zygote ran idmap2 once for each policy of the immutable
+overlays, before it could fork the system server, to find that the idmaps of
+the last start still hold. They depend on the build and the packages alone, so
+the zygote now keeps the answer with what it was given for, and asks again only
+when a package, the build or an idmap differs.
+---
+ ...roid_internal_content_om_OverlayConfig.cpp | 90 ++++++++++++++++---
+ 1 file changed, 80 insertions(+), 10 deletions(-)
+
+diff --git a/core/jni/com_android_internal_content_om_OverlayConfig.cpp b/core/jni/com_android_internal_content_om_OverlayConfig.cpp
+index 52a933ab90037ea4bd7acccd17d46c9748ead2d3..eec6de58f3caa5d7e1e41db9637ae88a17f53def 100644
+--- a/core/jni/com_android_internal_content_om_OverlayConfig.cpp
++++ b/core/jni/com_android_internal_content_om_OverlayConfig.cpp
+@@ -14,6 +14,11 @@
+  * limitations under the License.
+  */
+ 
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <cinttypes>
++#include <functional>
+ #include <sstream>
+ #include <string>
+ #include <vector>
+@@ -22,13 +27,68 @@
+ #include "jni.h"
+ #include "core_jni_helpers.h"
+ 
++#include "android-base/file.h"
+ #include "android-base/logging.h"
++#include "android-base/properties.h"
++#include "android-base/stringprintf.h"
++#include "android-base/strings.h"
+ #include "androidfw/PosixUtils.h"
+ 
+ using ::android::util::ExecuteBinary;
+ 
+ static jclass g_stringClass = nullptr;
+ 
++// What the last run of idmap2 for a set of arguments answered. The overlays it is asked for are
++// the immutable ones of read-only partitions, so that its answer depends on the arguments, the
++// packages they name and the build, and an answer given for the same ones stands as long as the
++// idmaps it names do. Whoever may write here may write the idmaps.
++static std::string ReadAnswer(const std::string& file, const std::string& key) {
++  std::string kept;
++  if (!android::base::ReadFileToString(file, &kept) || kept.size() <= key.size() ||
++      kept.compare(0, key.size(), key) != 0) {
++    return {};
++  }
++  kept.erase(0, key.size());
++  std::istringstream lines(kept);
++  std::string idmap;
++  while (std::getline(lines, idmap)) {
++    struct stat status;
++    if (stat(idmap.c_str(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_size == 0) {
++      return {};
++    }
++  }
++  return kept;
++}
++
++static void KeepAnswer(const std::string& file, const std::string& key, const std::string& answer) {
++  const std::string unfinished = file + ".new";
++  if (!android::base::WriteStringToFile(key + answer, unfinished, 0600, getuid(), getgid()) ||
++      rename(unfinished.c_str(), file.c_str()) != 0) {
++    unlink(unfinished.c_str());
++  }
++}
++
++// The arguments with what identifies each package they name, and the build; empty when a package
++// cannot be read.
++static std::string AnswerKey(const std::vector<std::string>& argv) {
++  std::string key = android::base::GetProperty("ro.build.fingerprint", "") + " " +
++      android::base::GetProperty("ro.build.version.incremental", "") + "\n";
++  for (const std::string& argument : argv) {
++    key += argument;
++    if (argument.size() > 4 && argument.compare(argument.size() - 4, 4, ".apk") == 0) {
++      struct stat status;
++      if (stat(argument.c_str(), &status) != 0) {
++        return {};
++      }
++      key += android::base::StringPrintf(" %" PRIu64 " %" PRId64 " %" PRId64,
++          static_cast<uint64_t>(status.st_ino), static_cast<int64_t>(status.st_size),
++          static_cast<int64_t>(status.st_mtime));
++    }
++    key += "\n";
++  }
++  return key + "\n";
++}
++
+ static jobjectArray createIdmap(JNIEnv* env, jclass /*clazz*/, jstring targetPath,
+                            jobjectArray overlayPath, jobjectArray policies,
+                            jboolean enforceOverlayable) {
+@@ -66,20 +126,30 @@ static jobjectArray createIdmap(JNIEnv* env, jclass /*clazz*/, jstring targetPat
+     argv.emplace_back("--ignore-overlayable");
+   }
+ 
+-  auto result = ExecuteBinary(argv);
+-  if (!result) {
+-      LOG(ERROR) << "failed to execute idmap2";
+-      return nullptr;
+-  }
+-
+-  if (result.status != 0) {
+-      LOG(ERROR) << "idmap2: " << result.stderr_str;
+-      return nullptr;
++  const std::string key = AnswerKey(argv);
++  const std::string answer_file = android::base::StringPrintf("/data/resource-cache/answer@%016zx",
++      std::hash<std::string>{}(android::base::Join(argv, '\n')));
++  std::string answer = key.empty() ? std::string{} : ReadAnswer(answer_file, key);
++  if (answer.empty()) {
++    auto result = ExecuteBinary(argv);
++    if (!result) {
++        LOG(ERROR) << "failed to execute idmap2";
++        return nullptr;
++    }
++
++    if (result.status != 0) {
++        LOG(ERROR) << "idmap2: " << result.stderr_str;
++        return nullptr;
++    }
++    answer = std::move(result.stdout_str);
++    if (!key.empty() && !answer.empty()) {
++      KeepAnswer(answer_file, key, answer);
++    }
+   }
+ 
+   // Return the paths of the idmaps created or updated during the idmap invocation.
+   std::vector<std::string> idmap_paths;
+-  std::istringstream input(std::move(result.stdout_str));
++  std::istringstream input(answer);
+   std::string path;
+   while (std::getline(input, path)) {
+       idmap_paths.push_back(std::move(path));

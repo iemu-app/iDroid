@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:35:02 +0800
+Subject: [PATCH] init: keep the linker configuration of the active APEXes
+
+linkerconfig read every APEX at each start to write the same files again, and
+init waited for it before anything that is not in the bootstrap namespace could
+run. The configuration is now kept in the metadata partition with the build and
+the APEX list it was made for, and written from there while both are the same.
+---
+ init/builtins.cpp | 108 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 108 insertions(+)
+
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index 2e4a3b4dc77c57b9edbc9ed5350aa4f546af409b..a19642f8c2b8fa984f202e5a51b115e6e7e5d6b5 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -44,8 +44,12 @@
+ #include <sys/wait.h>
+ #include <unistd.h>
+ 
++#include <algorithm>
++#include <functional>
+ #include <map>
+ #include <memory>
++#include <string>
++#include <string_view>
+ 
+ #include <android-base/chrono_utils.h>
+ #include <android-base/file.h>
+@@ -91,6 +95,8 @@
+ using namespace std::literals::string_literals;
+ 
+ using android::base::Basename;
++using android::base::GetProperty;
++using android::base::ParseUint;
+ using android::base::ResultError;
+ using android::base::SetProperty;
+ using android::base::Split;
+@@ -1196,7 +1202,108 @@ static Result<void> do_mark_post_data(const BuiltinArguments& args) {
+     return {};
+ }
+ 
++// The linker configuration depends on the build and on the APEXes that are active, so that one made
++// for both of them stands. It is kept in one file, which begins with what it was made for and is
++// whole when it ends with kKeptEnd: a start that finds it writes the files it names instead of
++// running linkerconfig, which reads every APEX.
++constexpr const char* kKeptLinkerConfig = "/metadata/linkerconfig.kept";
++constexpr const char* kLinkerConfigTarget = "/linkerconfig";
++constexpr std::string_view kKeptEnd = "end of the kept linker configuration\n";
++
++// What the configuration depends on, or nothing when it cannot be told.
++static std::string LinkerConfigurationKey() {
++    // Each active APEX is mounted at its name and its version.
++    std::vector<std::string> apexes;
++    std::unique_ptr<DIR, decltype(&closedir)> mounts(opendir("/apex"), closedir);
++    if (!mounts) return {};
++    while (const dirent* entry = readdir(mounts.get())) {
++        if (strchr(entry->d_name, '@') != nullptr) apexes.emplace_back(entry->d_name);
++    }
++    if (apexes.empty()) return {};
++    std::sort(apexes.begin(), apexes.end());
++    std::string key;
++    for (const char* part : {"", "system_ext.", "product.", "vendor.", "odm."}) {
++        key += GetProperty("ro."s + part + "build.fingerprint", "") + " " +
++               GetProperty("ro."s + part + "build.version.incremental", "") + "\n";
++    }
++    return key + GetProperty("ro.vndk.version", "") + "\n" + android::base::Join(apexes, ' ') + "\n";
++}
++
++// Calls `take` with each file below `directory`, by its path from there, and its contents.
++static bool ForEachFile(const std::string& directory, const std::string& below,
++                        const std::function<void(const std::string&, const std::string&)>& take) {
++    const std::string path = directory + below;
++    std::unique_ptr<DIR, decltype(&closedir)> entries(opendir(path.c_str()), closedir);
++    if (!entries) return false;
++    while (const dirent* entry = readdir(entries.get())) {
++        const std::string name = entry->d_name;
++        if (name == "." || name == "..") continue;
++        if (entry->d_type == DT_DIR) {
++            if (!ForEachFile(directory, below + "/" + name, take)) return false;
++        } else {
++            std::string contents;
++            if (!android::base::ReadFileToString(path + "/" + name, &contents)) return false;
++            take(below + "/" + name, contents);
++        }
++    }
++    return true;
++}
++
++static void KeepLinkerConfiguration(const std::string& key) {
++    std::string kept = key;
++    if (key.empty() || !ForEachFile(kLinkerConfigTarget, "", [&](const auto& path,
++                                                                const auto& contents) {
++            kept += StringPrintf("%s %zu\n", path.c_str(), contents.size()) + contents;
++        })) {
++        return;
++    }
++    kept += kKeptEnd;
++    unlink(kKeptLinkerConfig);
++    if (!android::base::WriteStringToFile(kept, kKeptLinkerConfig, 0600, AID_ROOT, AID_ROOT)) {
++        PLOG(WARNING) << "the linker configuration is not kept";
++        unlink(kKeptLinkerConfig);
++    }
++}
++
++static bool RestoreLinkerConfiguration(const std::string& key) {
++    std::string kept;
++    if (key.empty() || !android::base::ReadFileToString(kKeptLinkerConfig, &kept) ||
++        !StartsWith(kept, key) || !android::base::EndsWith(kept, kKeptEnd)) {
++        return false;
++    }
++    std::string_view rest = std::string_view(kept).substr(key.size());
++    rest.remove_suffix(kKeptEnd.size());
++    while (!rest.empty()) {
++        const size_t line = rest.find('\n');
++        if (line == std::string_view::npos) return false;
++        const size_t space = rest.substr(0, line).rfind(' ');
++        size_t size;
++        if (space == std::string_view::npos || rest[0] != '/' ||
++            !ParseUint(std::string(rest.substr(space + 1, line - space - 1)), &size) ||
++            size > rest.size() - line - 1) {
++            return false;
++        }
++        const std::string path = kLinkerConfigTarget + std::string(rest.substr(0, space));
++        for (size_t at = strlen(kLinkerConfigTarget) + 1;
++             (at = path.find('/', at)) != std::string::npos; ++at) {
++            const std::string directory = path.substr(0, at);
++            if (mkdir(directory.c_str(), 0755) != 0 && errno != EEXIST) return false;
++        }
++        if (!android::base::WriteStringToFile(std::string(rest.substr(line + 1, size)), path, 0644,
++                                              AID_ROOT, AID_ROOT)) {
++            return false;
++        }
++        rest.remove_prefix(line + 1 + size);
++    }
++    return true;
++}
++
+ static Result<void> GenerateLinkerConfiguration() {
++    const std::string key = LinkerConfigurationKey();
++    if (RestoreLinkerConfiguration(key)) {
++        LOG(INFO) << "the linker configuration of these APEXes was kept";
++        return {};
++    }
+ #if defined(RELEASE_DEPRECATE_RUNTIME_APEX)
+     const char* linkerconfig_binary = "/system/bin/linkerconfig";
+ #else
+@@ -1212,6 +1319,7 @@ static Result<void> GenerateLinkerConfiguration() {
+ 
+     LOG(INFO) << "linkerconfig generated " << linkerconfig_target
+               << " with mounted APEX modules info";
++    KeepLinkerConfiguration(key);
+ 
+     return {};
+ }

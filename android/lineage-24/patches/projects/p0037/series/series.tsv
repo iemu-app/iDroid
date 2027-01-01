@@ -7,3 +7,5 @@ patch	init-leave-out-steps-a-guest-never-needs.patch
 patch	init-keep-one-mount-namespace-on-a-device-with-only-preinstalled-APE.patch
 patch	init-label-the-host-s-metadata-folder-first.patch
 patch	init-start-the-zygote-while-data-is-prepared.patch
+patch	init-keep-the-linker-configuration-of-the-active-APEXes.patch
+patch	init-make-the-zygote-s-class-path-beside-the-steps-before-it.patch

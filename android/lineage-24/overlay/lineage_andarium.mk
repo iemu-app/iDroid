@@ -1095,8 +1095,13 @@ PRODUCT_VENDOR_PROPERTIES += \
 # ART runs without its JIT: the code a JIT makes at run time could only run on
 # the gadget engine, while the image's compiled code and ART's interpreter run
 # as the release's AOT artifact. This replaces the inherited system value.
+# Nothing is compiled by a profile either (the compiler filters are verify and
+# speed), and a runtime that saved profiles would still make the JIT's code
+# cache and thread in every process, on which the zygote verifies 200 classes of
+# the boot class path again at each start, before its first fork.
 PRODUCT_VENDOR_PROPERTIES += \
-    dalvik.vm.usejit=false
+    dalvik.vm.usejit=false \
+    dalvik.vm.usejitprofiles=false
 
 # The zygote maps the boot image at the address dex2oat built it for rather than
 # at a random one, which would make it rewrite every reference in the image at
