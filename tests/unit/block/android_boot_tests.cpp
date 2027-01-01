@@ -524,6 +524,14 @@ void testStorageBoot(const Fixture &fixture, const fs::path &directory)
 		"initrd_size=" + std::to_string(normalRamdiskSize),
 		"root=/dev/ram0",
 		"rootfstype=ramfs"}));
+	/* The data folder's files get a window, or the caller's own. */
+	std::vector<std::string> windows{"a"};
+	android::addFilesWindow(windows);
+	android::addFilesWindow(windows);
+	require((windows == std::vector<std::string>{"a", "files_window=512M"}));
+	windows = {"files_window=0", "a"};
+	android::addFilesWindow(windows);
+	require(windows.size() == 2);
 	/* A shared storage folder adds its share and the property vold reads. */
 	const auto media = directory / "media";
 	fs::create_directory(media);

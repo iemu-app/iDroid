@@ -366,7 +366,10 @@ are `darwin_uml_hfs_*` (`kernel/common/abi/darwin_uml_files.h`), and
   memory, run on a vCPU. `write()` gives the host its bytes before it
   returns, and mapped pages are written back.
 - A share mounts in one of two modes; the page cache serves both, so mapped
-  files and executables work in either.
+  files and executables work in either. On a guest-owned share, a file of 256 KiB
+  or more that is mapped only to be read is used in place instead, for as long as
+  nobody has it open for writing
+  ([`device/block`](device/block/README.md#files-of-the-data-folder-used-in-place)).
   - **Guest-owned** (no `coherent`), such as Android's /data: the share is
     the guest's alone while it is mounted, and the host must not change it
     then. The guest trusts every name it has looked up and every attribute

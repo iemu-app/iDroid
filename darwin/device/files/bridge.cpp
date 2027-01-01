@@ -182,6 +182,40 @@ extern "C" int darwin_uml_hfs_allocate(int file, unsigned int mode, uint64_t off
 	});
 }
 
+extern "C" int darwin_uml_hfs_map(int file, void *address, unsigned long length,
+				  uint64_t offset, unsigned int flags)
+{
+	if (address == nullptr)
+		return -linux_efault;
+	return with_directories([&](auto &d) {
+		return d.map(file, address, length, offset, flags);
+	});
+}
+
+extern "C" int darwin_uml_hfs_resident(int file, const void *address,
+				       unsigned long length, uint64_t offset)
+{
+	return with_directories([&](auto &d) {
+		return d.resident(file, address, length, offset);
+	});
+}
+
+extern "C" long darwin_uml_hfs_load(int file, unsigned long length,
+				    uint64_t offset)
+{
+	return with_directories([&](auto &d) {
+		return d.load(file, length, offset);
+	});
+}
+
+extern "C" int darwin_uml_hfs_advise(int file, unsigned long length,
+				     uint64_t offset)
+{
+	return with_directories([&](auto &d) {
+		return d.advise(file, length, offset);
+	});
+}
+
 extern "C" int darwin_uml_hfs_fgetattr(int file,
 				       struct darwin_uml_hfs_attributes *attributes)
 {

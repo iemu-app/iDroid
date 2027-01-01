@@ -448,7 +448,7 @@ std::size_t configured_image_window_bytes(
 	const std::vector<std::string> &arguments)
 {
 	std::size_t bytes = 0;
-	for (const std::string_view prefix : {"image_window=", "unpacked_window="}) {
+	for (const std::string_view prefix : {"image_window=", "unpacked_window=", "files_window="}) {
 		std::size_t window = 0;
 		for (const auto &argument : arguments)
 			if (argument.starts_with(prefix)) {

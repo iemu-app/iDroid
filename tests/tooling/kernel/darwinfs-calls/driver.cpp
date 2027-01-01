@@ -199,6 +199,43 @@ int darwin_uml_hfs_allocate(int handle, unsigned int mode, uint64_t offset,
 	return 0;
 }
 
+int darwin_uml_hfs_map(int handle, void *address, unsigned long length,
+		       uint64_t offset, unsigned int flags)
+{
+	saw("map", handle);
+	seen.buffer = address;
+	seen.length = length;
+	seen.offset = offset;
+	seen.flags = flags;
+	return 0;
+}
+
+int darwin_uml_hfs_resident(int handle, const void *address, unsigned long length,
+			    uint64_t offset)
+{
+	saw("resident", handle);
+	seen.buffer = address;
+	seen.length = length;
+	seen.offset = offset;
+	return 1;
+}
+
+long darwin_uml_hfs_load(int handle, unsigned long length, uint64_t offset)
+{
+	saw("load", handle);
+	seen.length = length;
+	seen.offset = offset;
+	return static_cast<long>(length);
+}
+
+int darwin_uml_hfs_advise(int handle, unsigned long length, uint64_t offset)
+{
+	saw("advise", handle);
+	seen.length = length;
+	seen.offset = offset;
+	return 0;
+}
+
 int darwin_uml_hfs_fgetattr(int handle,
 			    struct darwin_uml_hfs_attributes *attributes)
 {
@@ -346,6 +383,20 @@ void dispatch()
 		    .flags = DARWIN_UML_HFS_ALLOCATE_KEEP_SIZE}) == 0);
 	CHECK(seen.entry == "allocate" && seen.offset == 8192 &&
 	      seen.length == 4096 && seen.flags == DARWIN_UML_HFS_ALLOCATE_KEEP_SIZE);
+	CHECK(make({.op = OS_DARWINFS_LOAD, .handle = 11, .length = 65536,
+		    .offset = 131072}) == 65536);
+	CHECK(seen.entry == "load" && seen.handle == 11 && seen.offset == 131072);
+	CHECK(make({.op = OS_DARWINFS_ADVISE, .handle = 11, .length = 65536,
+		    .offset = 1ULL << 33}) == 0);
+	CHECK(seen.entry == "advise" && seen.offset == 1ULL << 33 &&
+	      seen.length == 65536);
+	CHECK(os_darwinfs_map(11, buffer, 16384, 1 << 20, false) == 0);
+	CHECK(seen.entry == "map" && seen.handle == 11 && seen.buffer == buffer &&
+	      seen.length == 16384 && seen.offset == 1 << 20 && seen.flags == 0);
+	CHECK(os_darwinfs_map(-1, buffer, 16384, 0, true) == 0);
+	CHECK(seen.handle == -1 && seen.flags == DARWIN_UML_HFS_MAP_KEEP);
+	CHECK(os_darwinfs_resident(11, buffer, 65536, 1 << 16) == 1);
+	CHECK(seen.entry == "resident" && seen.length == 65536);
 	CHECK(make({.op = OS_DARWINFS_OPENDIR, .handle = 3, .path = ""}) == kResult);
 	CHECK(seen.entry == "opendir" && seen.path.empty());
 	CHECK(make({.op = OS_DARWINFS_GETXATTR, .handle = 3, .path = "f",

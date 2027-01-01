@@ -40,6 +40,10 @@ constexpr std::array<std::string_view, 14> storagePrefixes {
 	"--host-directory=media=", "--host-directory-read-only=hostdata=",
 	"--host-directory-read-only=hostmeta=",
 	"--host-directory-read-only=media=", "androidboot.kernarium.host_media="};
+constexpr std::string_view filesWindowPrefix{"files_window="};
+/* A large application uses some 60 MiB of this at a time, and each MiB costs the
+ * guest 16 KiB of its memory. */
+constexpr unsigned filesWindowMiB = 512;
 constexpr std::string_view bootDevicesPrefix{"androidboot.boot_devices="};
 
 void validateSystemDisk(const Layout &layout, const std::filesystem::path &path)
@@ -243,6 +247,15 @@ BootSelection Storage::selectBoot(RootMode root) const
 	const auto image = release_ / releaseRootBootImage;
 	validateUbdPath(image, "Android root boot image");
 	return BootSelection{rootBootRamdisk(*rootImage), image};
+}
+
+void addFilesWindow(std::vector<std::string> &arguments)
+{
+	for (const auto &argument : arguments)
+		if (argument.starts_with(filesWindowPrefix))
+			return;
+	arguments.push_back(std::string{filesWindowPrefix} +
+			    std::to_string(filesWindowMiB) + "M");
 }
 
 std::vector<std::string> Storage::launchArguments(const BootSelection &boot) const

@@ -81,6 +81,12 @@ public:
 	int sync(int file) noexcept;
 	int allocate(int file, unsigned int mode, std::uint64_t offset,
 		     std::uint64_t length) noexcept;
+	int map(int file, void *address, std::size_t length, std::uint64_t offset,
+		unsigned int flags) noexcept;
+	int resident(int file, const void *address, std::size_t length,
+		     std::uint64_t offset) noexcept;
+	long load(int file, std::size_t length, std::uint64_t offset) noexcept;
+	int advise(int file, std::size_t length, std::uint64_t offset) noexcept;
 	int fgetattr(int file, darwin_uml_hfs_attributes &attributes) noexcept;
 
 	int opendir(int share, std::string_view path) noexcept;

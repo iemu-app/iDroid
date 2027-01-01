@@ -275,6 +275,23 @@ decides which files are uncompressed (`config/erofs_compress_hints.txt`).
 There is no read for the host to see where a file is used in place, so the
 kernel names the parts it uses, 64 KiB at a time, for the recording below.
 
+## Files of the data folder used in place
+
+`files_window=512M` sets addresses aside behind the guest's memory in which the
+kernel shows files of the data folder, an installed application's code above all
+(`arch/um/drivers/darwin_fs_window.c`). A mapping that cannot write to a file takes
+1 MiB there for each part of the file it touches, and the host puts the file's own
+pages in it (`darwin_uml_hfs_map()`). What the guest reads that way is no copy of its
+own: the host's file cache holds it, for all guests, and can take it back.
+
+Only the guest changes its data folder, so it knows when a file stops being one that
+is only read: a writer's open and a truncation take the pages out of every process
+first, and the file goes through the guest's page cache until the writer has closed
+it. A share that the host's applications also change is never used in place.
+
+A caller's own `files_window=` takes the place of this one, and `files_window=0` turns
+it off.
+
 ## Files kept unpacked
 
 Of the compressed files each person uses a part: an application, a service only

@@ -29,7 +29,7 @@ BLOCKS = (
      "long os_host_file_call_run(struct os_host_call *call);"),
     ("/* DARWINFS CALL DECLARATIONS */",
      " * A call of darwinfs (drivers/darwin_fs_kern.c) to the bridge's host",
-     "long os_darwinfs_call_run(struct os_host_call *call);"),
+     "\t\t\t unsigned long long offset);"),
 )
 
 

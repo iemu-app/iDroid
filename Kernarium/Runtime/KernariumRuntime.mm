@@ -873,6 +873,18 @@ void reportMemory(const char* label)
         figures.aotResident / mebibyte);
 }
 
+#if KERNARIUM_RUNTIME_ANDROID_GUEST
+/* What a harness launch turns off with "0" for a measurement: KERNARIUM_READAHEAD
+ * and KERNARIUM_READAHEAD_RECORD (block/boot_readahead.hpp),
+ * KERNARIUM_UNPACKED_FILES (block/unpacked_files.hpp) and KERNARIUM_FILES_WINDOW
+ * (block/android_boot.hpp). */
+[[nodiscard]] bool switchedOn(const char* name) noexcept
+{
+    const char* const value = std::getenv(name);
+    return value == nullptr || std::string_view {value} != "0";
+}
+#endif
+
 /* KERNARIUM_FOOTPRINT_LOG_MS reports the process footprint, the figure iOS
  * holds the application to, while the guest runs: one line per interval and
  * the peak when the guest stops. Each line also gives the headroom the kernel
@@ -2627,6 +2639,8 @@ private:
         for (auto& argument :
              request_.androidStorage->launchArguments(androidBoot_))
             arguments.push_back(std::move(argument));
+        if (switchedOn("KERNARIUM_FILES_WINDOW"))
+            uml::android::addFilesWindow(arguments);
         arguments.insert(arguments.end(), request_.unpackedArguments.begin(),
                          request_.unpackedArguments.end());
         /* The release the guest boots, as its files state it: the
@@ -2887,15 +2901,6 @@ int runtimePlanGpuBudget(
 }
 
 #if KERNARIUM_RUNTIME_ANDROID_GUEST
-/* Every start reads ahead what the last one used of the storage and is recorded
- * for the next (block/boot_readahead.hpp), but for a harness launch that turns
- * one of the two off: KERNARIUM_READAHEAD=0, KERNARIUM_READAHEAD_RECORD=0. */
-[[nodiscard]] bool switchedOn(const char* name) noexcept
-{
-    const char* const value = std::getenv(name);
-    return value == nullptr || std::string_view {value} != "0";
-}
-
 /* Where all instances keep what their guests decompress of the system disk
  * (block/unpacked_files.hpp): the caches folder, which iOS may empty while the
  * application does not run and leaves out of backups. */

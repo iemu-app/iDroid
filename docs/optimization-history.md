@@ -1255,6 +1255,18 @@ file cache. Decompressing on the host instead would have needed a Zstandard libr
 and an image parser there, for the same result; letting the guest write the store
 without digests would have let one instance change what another one runs.
 
+## Application files used in place
+
+What an application maps of its APK and its compiled code took the guest's memory
+twice: in the guest's page cache and in the host's file cache. Files of the data
+folder that the guest only reads are now used in place (`files_window=`). Accepted,
+for memory. With DuckDuckGo open on a Mac, medians of six interleaved first launches
+with the application's files out of the host's cache: the guest's file cache holds 45
+MB instead of 190, and the emulator's footprint is 1554 MB instead of 1645. The launch
+takes 1.87 s instead of 1.96 and the start of the guest 1.51 s instead of 1.56, both
+within the spread. A first version dropped what ART asks to be read ahead and launched
+0.4 s slower, so that request now reaches the host.
+
 ## Start of the kernel
 
 On an iPad the kernel took 0.25 s from its entry to Android's init, of 2.1 s to

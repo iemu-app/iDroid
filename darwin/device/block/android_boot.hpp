@@ -67,6 +67,10 @@ inline constexpr std::string_view mediaShareTag{"media"};
 inline constexpr std::string_view hostMediaArgument{
 	"androidboot.kernarium.host_media=1"};
 
+/* Adds the addresses in which the kernel uses read-only files of the data folder
+ * in place (files_window=), unless the arguments already say how many. */
+void addFilesWindow(std::vector<std::string> &arguments);
+
 /* The storage of an Android guest: the release's system disk, its only block
  * device, as `ubd0r`, whose platform device the release's command line names to
  * first-stage init, and the instance's data and metadata folders

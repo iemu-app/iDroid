@@ -13,9 +13,10 @@ namespace uml::emulator {
 [[nodiscard]] std::size_t configured_guest_memory_bytes(
 	const std::vector<std::string> &arguments);
 
-/* What image_window= and unpacked_window= add to the guest's addresses, behind
- * its memory: the system disk's file and the host's unpacked pieces of it, mapped
- * there. It is no guest memory and in no budget. */
+/* What image_window=, unpacked_window= and files_window= add to the guest's
+ * addresses, behind its memory: the system disk's file, the host's unpacked pieces
+ * of it and files of shared folders, mapped there. It is no guest memory and in no
+ * budget. */
 [[nodiscard]] std::size_t configured_image_window_bytes(
 	const std::vector<std::string> &arguments);
 

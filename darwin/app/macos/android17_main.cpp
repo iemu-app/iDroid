@@ -489,6 +489,7 @@ std::vector<std::string> boot_command_line(
 	bool safe_mode, unsigned boot_index)
 {
 	auto forwarded = host_arguments;
+	uml::android::addFilesWindow(forwarded);
 	for (auto &argument : storage.launchArguments(boot))
 		forwarded.push_back(std::move(argument));
 	/* The release the guest boots, as its files state it: the ahead-of-time

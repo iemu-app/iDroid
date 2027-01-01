@@ -12,7 +12,9 @@
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
+#include <mach/mach.h>
 #include <poll.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
@@ -717,6 +719,60 @@ void openFilesReportTheirAttributes()
 	require(directories.close(file) == 0, "close");
 }
 
+/* A file's pages in the place of guest RAM: the file as it is, whoever writes
+ * it, or a copy that stays; and no access once the file is gone from there. */
+void filesShowTheirPagesInGuestMemory()
+{
+	Scratch scratch;
+	HostDirectories directories;
+	std::string reason;
+	require(directories.add_share("data", scratch.path, false, reason) == 0,
+		"share");
+	const int share = mountShare(directories, "data", false);
+	const auto page = static_cast<std::size_t>(getpagesize());
+	const std::string text(page + 100, 'a');
+	darwin_uml_hfs_attributes attributes{};
+	require(create(directories, share, "code", attributes), "create");
+	const int file = directories.open(share, "code");
+	require(file >= 0 && directories.write(file, text.data(), text.size(), 0) ==
+			static_cast<long>(text.size()), "write");
+
+	const std::size_t length = 2 * page;
+	auto *const ram = static_cast<char *>(mmap(nullptr, length,
+		PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+	require(ram != MAP_FAILED, "mmap");
+	std::memset(ram, 'r', length);
+	require(directories.map(file, ram + 1, page, 0, 0) == -22 &&
+			directories.map(file, ram, page - 1, 0, 0) == -22 &&
+			directories.map(file, ram, page, 1, 0) == -22 &&
+			directories.map(file + 1, ram, page, 0, 0) == -9 && ram[0] == 'r',
+		"a mapping that cannot be was made");
+	require(directories.map(file, ram, length, 0, 0) == 0 && ram[0] == 'a' &&
+			ram[page + 99] == 'a' && ram[page + 100] == 0 &&
+			ram[length - 1] == 0, "the pages are not the file's");
+	require(directories.load(file, length, 0) == static_cast<long>(text.size()) &&
+			directories.resident(file, ram, length, 0) == 1,
+		"the host does not have what it read");
+	require(directories.advise(file, length, 0) == 0 &&
+			directories.advise(file + 1, length, 0) == -9, "advice");
+	require(directories.write(file, "b", 1, 5) == 1 && ram[5] == 'b',
+		"a write is not in the pages");
+
+	require(directories.map(file, ram, length, 0, DARWIN_UML_HFS_MAP_KEEP) == 0 &&
+			ram[5] == 'b' && ram[page + 99] == 'a', "the copy differs");
+	require(directories.write(file, "c", 1, 5) == 1 &&
+			directories.truncate(file, 3) == 0 && ram[5] == 'b' &&
+			ram[page + 99] == 'a', "the copy follows the file");
+
+	require(directories.map(-1, ram, length, 0, 0) == 0, "the end of a mapping");
+	char seen = 0;
+	vm_size_t copied = 0;
+	require(vm_read_overwrite(mach_task_self(), reinterpret_cast<vm_address_t>(ram),
+			1, reinterpret_cast<vm_address_t>(&seen), &copied) !=
+			KERN_SUCCESS, "something is left there");
+	munmap(ram, length);
+}
+
 void coherentMountsHearTheHostsChanges()
 {
 	Scratch scratch;
@@ -839,6 +895,7 @@ int main()
 	readOnlySharesRefuseChanges();
 	mountingRaisesTheDescriptorCeiling();
 	openFilesReportTheirAttributes();
+	filesShowTheirPagesInGuestMemory();
 	coherentMountsHearTheHostsChanges();
 	coherentMountsWatchTheDirectory();
 	return 0;

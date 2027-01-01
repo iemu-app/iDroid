@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/attr.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
@@ -19,6 +20,7 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <limits>
 
 namespace uml::files {
 namespace {
@@ -741,6 +743,90 @@ int HostDirectories::allocate(int identifier, unsigned int mode,
 			return failure();
 	}
 	return 0;
+}
+
+int HostDirectories::map(int identifier, void *address, std::size_t length,
+			 std::uint64_t offset, unsigned int flags) noexcept
+{
+	const auto page = static_cast<std::uintptr_t>(getpagesize());
+	const auto start = reinterpret_cast<std::uintptr_t>(address);
+	if (length == 0 || (start | length | offset) % page != 0)
+		return -l::einval;
+	if (identifier < 0)
+		return ::mmap(address, length, PROT_NONE,
+			       MAP_FIXED | MAP_PRIVATE | MAP_ANON | MAP_NORESERVE,
+			       -1, 0) == MAP_FAILED ?
+			failure() : 0;
+	const auto found = file(identifier);
+	if (!found)
+		return -l::ebadf;
+	const bool keep = (flags & DARWIN_UML_HFS_MAP_KEEP) != 0;
+	if (::mmap(address, length, keep ? PROT_READ | PROT_WRITE : PROT_READ,
+		    MAP_FIXED | (keep ? MAP_PRIVATE : MAP_SHARED),
+		    found->descriptor.get(), static_cast<off_t>(offset)) ==
+	    MAP_FAILED)
+		return failure();
+	if (keep)
+		/* A write makes the page this process's own. Nothing else writes
+		 * to it, so readers see the same bytes throughout. */
+		for (std::size_t at = 0; at < length; at += page) {
+			auto *const byte = static_cast<volatile char *>(address) + at;
+			*byte = *byte;
+		}
+	return 0;
+}
+
+int HostDirectories::resident(int identifier, const void *address,
+			      std::size_t length, std::uint64_t offset) noexcept
+{
+	constexpr std::size_t most = 64;
+	const auto page = static_cast<std::size_t>(getpagesize());
+	std::array<char, most> pages{};
+	const std::size_t count = (length + page - 1) / page;
+	if (count == 0 || count > most ||
+	    ::mincore(address, length, pages.data()) != 0)
+		return 0;
+	for (std::size_t index = 0; index < count; ++index)
+		if ((pages[index] & MINCORE_INCORE) == 0)
+			return 0;
+	if (platform::read_observer.load(std::memory_order_relaxed) != nullptr)
+		if (const auto found = file(identifier))
+			platform::observe_file_read(found->descriptor.get(), offset,
+				static_cast<long>(length));
+	return 1;
+}
+
+long HostDirectories::load(int identifier, std::size_t length,
+			   std::uint64_t offset) noexcept
+{
+	static thread_local std::array<char, zero_chunk> buffer;
+	long done = 0;
+	while (static_cast<std::size_t>(done) < length) {
+		const auto part = std::min(buffer.size(),
+			length - static_cast<std::size_t>(done));
+		const long count = read(identifier, buffer.data(), part,
+			offset + static_cast<std::uint64_t>(done));
+		if (count < 0)
+			return count;
+		done += count;
+		if (static_cast<std::size_t>(count) < part)
+			break;
+	}
+	return done;
+}
+
+int HostDirectories::advise(int identifier, std::size_t length,
+			    std::uint64_t offset) noexcept
+{
+	const ScopedHostWait wait{HostWait::disk_read};
+	const auto found = file(identifier);
+	if (!found)
+		return -l::ebadf;
+	radvisory range{static_cast<off_t>(offset),
+		static_cast<int>(std::min<std::size_t>(length,
+			std::numeric_limits<int>::max()))};
+	return ::fcntl(found->descriptor.get(), F_RDADVISE, &range) == -1 ?
+		failure() : 0;
 }
 
 int HostDirectories::fgetattr(int identifier,
