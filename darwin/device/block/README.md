@@ -171,9 +171,15 @@ without each other. A start does both; `--android-readahead=off` and
   list can name code that only an earlier start ran. An iPhone marks only about
   one in eight of the pages that ran.
 - **Reading ahead** asks for the list's pages with `F_RDADVISE` as soon as the
-  folders are known, before the kernel starts. The host reads into its file
-  cache, without a copy; the whole list takes a quarter of a second on a Mac,
-  and a few milliseconds when everything is cached.
+  folders are known, before the kernel starts, and then reads a byte of each
+  page. The host reads into its file cache, without a copy. The byte marks the
+  page as used: a page that was only asked for is the first the host gives up,
+  and on a device whose memory other applications fill it does so before the
+  guest gets there, which then reads the same page again by itself. About 10 MiB
+  are asked for at a time, so that the guest's own reads do not wait for all of
+  the list. The byte is read, not touched in a mapping: a file of the data folder
+  can get shorter meanwhile, and the code's own mapping would mark the page as
+  run.
 
 A list names at most an eighth of the device's memory; a recording that reaches
 it ends there, which keeps what the start used first. A file of the data folder

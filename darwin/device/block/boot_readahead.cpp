@@ -350,6 +350,72 @@ ReadaheadRequest readaheadRequest(const Storage &storage,
 		.code = aheadOfTimeCode()};
 }
 
+namespace {
+
+/* How many requests are out before the first of them is used: about 10 MiB, so
+ * that what the guest itself reads meanwhile does not queue behind them all. */
+constexpr std::size_t askedAhead = 32;
+
+/* Where the spans are. Consecutive ones of a file open it once. */
+class SpanFiles final {
+public:
+	struct Place {
+		int descriptor{-1};
+		off_t offset{};
+	};
+
+	explicit SpanFiles(const ReadaheadRequest &request)
+		: code_offset_(request.code.offset),
+		  system_(opened(AT_FDCWD, request.systemDisk, 0)),
+		  code_(request.code.file.empty()
+				? -1
+				: opened(AT_FDCWD, request.code.file, 0)),
+		  folder_(opened(AT_FDCWD, request.dataFolder, O_DIRECTORY))
+	{
+	}
+
+	[[nodiscard]] Place find(const ReadaheadSpan &span)
+	{
+		using Source = ReadaheadSpan::Source;
+		const auto offset = static_cast<off_t>(span.offset);
+		switch (span.source) {
+		case Source::system:
+			return {system_.get(), offset};
+		case Source::code:
+			return {code_.get(),
+				offset + static_cast<off_t>(code_offset_)};
+		case Source::file:
+			if (path_ != span.path) {
+				path_ = span.path;
+				file_ = UniqueDescriptor{opened(
+					folder_.get(), *path_, O_NOFOLLOW | O_NONBLOCK)};
+			}
+			return {file_.get(), offset};
+		}
+		return {};
+	}
+
+private:
+	/* What is read is the list's, and nothing the host adds to it. */
+	static int opened(int folder, const std::filesystem::path &path, int flags)
+	{
+		const int descriptor =
+			openat(folder, path.c_str(), O_RDONLY | O_CLOEXEC | flags);
+		if (descriptor >= 0)
+			(void)fcntl(descriptor, F_RDAHEAD, 0);
+		return descriptor;
+	}
+
+	std::uint64_t code_offset_;
+	UniqueDescriptor system_;
+	UniqueDescriptor code_;
+	UniqueDescriptor folder_;
+	UniqueDescriptor file_;
+	const std::string *path_{};
+};
+
+} // namespace
+
 struct BootReadahead::State {
 	explicit State(ReadaheadRequest value) : request(std::move(value)) {}
 
@@ -390,60 +456,39 @@ struct BootReadahead::State {
 		return list;
 	}
 
+	/* Asks for the list, and uses each page as soon as the host has it. A
+	 * page that was read and not used is the first the host gives up, and on
+	 * a device whose memory other applications fill it does so before the
+	 * guest gets there. */
 	void readAhead()
 	{
 		const auto pages = list();
 		const auto plan = readaheadPlan(pages, request.totalLimit);
-		const UniqueDescriptor system{
-			open(request.systemDisk.c_str(), O_RDONLY | O_CLOEXEC)};
-		const UniqueDescriptor code{
-			request.code.file.empty()
-				? -1
-				: open(request.code.file.c_str(),
-				       O_RDONLY | O_CLOEXEC)};
-		const UniqueDescriptor folder{open(request.dataFolder.c_str(),
-			O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
-		UniqueDescriptor file;
-		const std::string *path = nullptr;
+		SpanFiles asked_files{request};
+		SpanFiles used_files{request};
 		Progress asked;
-		for (const auto &span : plan) {
+		std::size_t next = 0;
+		for (std::size_t index = 0; index < plan.size(); ++index) {
 			{
 				const std::lock_guard lock{mutex};
 				if (ending)
 					return;
 			}
-			auto offset = span.offset;
-			int descriptor = -1;
-			switch (span.source) {
-			case ReadaheadSpan::Source::system:
-				descriptor = system.get();
-				break;
-			case ReadaheadSpan::Source::code:
-				descriptor = code.get();
-				offset += request.code.offset;
-				break;
-			case ReadaheadSpan::Source::file:
-				if (path != span.path) {
-					path = span.path;
-					file = UniqueDescriptor{openat(
-						folder.get(), path->c_str(),
-						O_RDONLY | O_NOFOLLOW |
-							O_NONBLOCK | O_CLOEXEC)};
-				}
-				descriptor = file.get();
-				break;
+			for (; next < std::min(index + askedAhead, plan.size()); ++next) {
+				const auto place = asked_files.find(plan[next]);
+				/* The host reads it into its file cache, with no copy
+				 * and without waiting for all of it. A file that is
+				 * gone was the last start's. */
+				radvisory advisory{
+					.ra_offset = place.offset,
+					.ra_count = static_cast<int>(plan[next].length)};
+				if (place.descriptor < 0 ||
+				    fcntl(place.descriptor, F_RDADVISE, &advisory) != 0)
+					continue;
+				asked.bytes += plan[next].length;
+				++asked.requests;
 			}
-			/* The host reads it into its file cache, with no copy and
-			 * without waiting for all of it. A file that is gone was
-			 * the last start's. */
-			radvisory advisory{
-				.ra_offset = static_cast<off_t>(offset),
-				.ra_count = static_cast<int>(span.length)};
-			if (descriptor < 0 ||
-			    fcntl(descriptor, F_RDADVISE, &advisory) != 0)
-				continue;
-			asked.bytes += span.length;
-			++asked.requests;
+			use(used_files.find(plan[index]), plan[index].length);
 		}
 		std::printf("Android: read ahead %.0f MiB in %zu requests by "
 			    "%.2f s\n",
@@ -455,6 +500,18 @@ struct BootReadahead::State {
 		made.bytes = asked.bytes;
 		made.requests = asked.requests;
 		made.finished = true;
+	}
+
+	/* A byte of each page will do. It is read and not touched in a mapping: a
+	 * file of the data folder may get shorter at any time, and the code's own
+	 * mapping would mark the page as run (Recorder::code). */
+	static void use(const SpanFiles::Place &place, std::uint32_t length)
+	{
+		std::byte byte{};
+		for (std::uint32_t at = 0; at < length; at += readaheadPage)
+			if (place.descriptor < 0 ||
+			    pread(place.descriptor, &byte, 1, place.offset + at) != 1)
+				return;
 	}
 
 	/* False when the start ended before `time`. */

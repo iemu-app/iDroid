@@ -33,7 +33,8 @@
  *   it checked, which it does as the page is first run, says that it was used
  *   since it came into memory.
  * - Reading ahead asks the host for everything the list names, as the start
- *   begins.
+ *   begins, and uses each page once it is there. Otherwise a host short of
+ *   memory gives it up again before the guest wants it.
  *
  * A release may bring a list of its own, which stands in where the
  * installation has none for that release: the first start, and the first one
@@ -92,7 +93,7 @@ struct ReadaheadRequest {
 	std::function<bool()> unfinished;
 
 	/* An eighth of the device's memory. What is read ahead is clean file
-	 * pages, the first ones the system gives up. */
+	 * pages, which the system takes back without writing them. */
 	[[nodiscard]] static std::uint64_t readaheadTotalLimit() noexcept;
 };
 

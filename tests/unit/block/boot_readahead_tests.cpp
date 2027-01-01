@@ -4,7 +4,7 @@
  * list's text, which refuses anything the host did not write, the order and the
  * bounds of a plan, and starts over a disk, a data folder and code made here:
  * what is recorded and what is left out, each half without the other, the
- * limits, and when a release's list stands in. */
+ * limits, when a release's list stands in, and that what was read ahead stays. */
 
 #include "boot_readahead.hpp"
 #include "platform/read_observer.hpp"
@@ -15,6 +15,8 @@
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
+#include <mach/mach.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -374,6 +376,61 @@ void testCode()
 	require(asked() == 1, "another release's code is read ahead");
 }
 
+/* How many of a file's pages the host has, and how many of those it only read
+ * ahead: nothing used them, and it gives them up first. */
+struct Held {
+	std::size_t pages{};
+	std::size_t unused{};
+};
+
+Held held(const fs::path &path, bool drop)
+{
+	const auto size = fs::file_size(path);
+	const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+	void *const at = mmap(nullptr, size, PROT_READ, MAP_SHARED, descriptor, 0);
+	close(descriptor);
+	require(at != MAP_FAILED, "a test file cannot be mapped");
+	require(!drop || msync(at, size, MS_SYNC | MS_INVALIDATE) == 0,
+		"a test file cannot be dropped from memory");
+	Held result;
+	for (std::size_t offset = 0; offset < size; offset += readaheadPage) {
+		integer_t disposition = 0;
+		integer_t references = 0;
+		require(vm_map_page_query(mach_task_self(),
+					  reinterpret_cast<vm_address_t>(at) + offset,
+					  &disposition, &references) == KERN_SUCCESS,
+			"a page cannot be asked about");
+		if ((disposition & VM_PAGE_QUERY_PAGE_PRESENT) != 0)
+			++result.pages;
+		if ((disposition & VM_PAGE_QUERY_PAGE_SPECULATIVE) != 0)
+			++result.unused;
+	}
+	munmap(at, size);
+	return result;
+}
+
+void testStays()
+{
+	Guest guest;
+	auto &request = guest.request;
+	request.record = false;
+	writeFile(guest.disk, 200 * readaheadPage);
+	std::ofstream{request.list}
+		<< head << "s 0 0 180\nf 0 0 3 app/base.apk\nend\n";
+	(void)held(guest.data / "app/base.apk", true);
+	require(held(guest.disk, true).pages == 0, "a dropped file is in memory");
+	{
+		const android::BootReadahead start{request};
+		(void)waitFor(start, 0);
+	}
+	const auto disk = held(guest.disk, false);
+	require(disk.pages >= 180 && disk.unused <= disk.pages - 180,
+		"what was read ahead of the disk is not there, or not used");
+	const auto file = held(guest.data / "app/base.apk", false);
+	require(file.pages == 3 && file.unused == 0,
+		"what was read ahead of a file is not there, or not used");
+}
+
 } // namespace
 
 int main()
@@ -385,6 +442,7 @@ int main()
 		testLimits();
 		testReleaseList();
 		testCode();
+		testStays();
 	} catch (const std::exception &error) {
 		std::fprintf(stderr, "%s\n", error.what());
 		return 1;
