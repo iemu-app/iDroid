@@ -116,6 +116,8 @@ struct EmulatorOptions final {
 	bool aot_as_built_stated{};
 	std::array<std::uint8_t, 32> aot_as_built_manifest_sha256{};
 	std::size_t guest_memory_bytes{};
+	/* The addresses image_window= adds behind the guest's memory. */
+	std::size_t image_window_bytes{};
 	unsigned guest_cpus{1};
 	/* Whether the engines ignore the top byte of a data address. On for every
 	 * guest; --guest-no-top-byte-ignore turns it off, and the accepted

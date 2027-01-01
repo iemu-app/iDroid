@@ -510,8 +510,13 @@ void testStorageBoot(const Fixture &fixture, const fs::path &directory)
 	 * share the two folders under the tags the release's fstab mounts. */
 	const auto system = (fixture.release / android::releaseSystemDisk).string();
 	const auto arguments = storage.launchArguments(boot);
+	/* and maps it once more behind the guest's memory, in whole 4 MiB. */
+	const auto window = "image_window=" +
+		std::to_string((fs::file_size(system) + (4U << 20U) - 1U) /
+			       (4U << 20U) * (4U << 20U)) + "," + system;
 	require((arguments == std::vector<std::string>{
 		"ubd0r=" + system,
+		window,
 		"--host-directory=hostmeta=" + folders.metadata.string(),
 		"--host-directory=hostdata=" + folders.data.string(),
 		"initrd=" + system,
@@ -841,6 +846,9 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	require(taken.ramdisk.size == normalRamdiskSize);
 	require((storage.launchArguments(taken) == std::vector<std::string>{
 		"ubd0r=" + system,
+		"image_window=" +
+			std::to_string((fs::file_size(system) + (4U << 20U) - 1U) /
+				       (4U << 20U) * (4U << 20U)) + "," + system,
 		"--host-directory=hostmeta=" + folders.metadata.string(),
 		"--host-directory=hostdata=" + folders.data.string(),
 		"initrd=" + image.string(),
@@ -853,7 +861,7 @@ void testRootBootImage(const Fixture &fixture, const fs::path &directory)
 	require(stock.kind() == android::RamdiskKind::stock);
 	require(stock.ramdiskFile.empty());
 	require(stock.ramdisk.offset == initBoot.offset + pageSize);
-	require(storage.launchArguments(stock)[3] == "initrd=" + system);
+	require(storage.launchArguments(stock)[4] == "initrd=" + system);
 
 	const auto refuse = [&] {
 		requireThrows([&] { (void)storage.selectBoot(android::RootMode::on); });

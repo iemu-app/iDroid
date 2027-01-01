@@ -444,6 +444,20 @@ std::size_t configured_guest_memory_bytes(
 	return bytes;
 }
 
+std::size_t configured_image_window_bytes(
+	const std::vector<std::string> &arguments)
+{
+	constexpr std::string_view prefix{"image_window="};
+	std::size_t bytes = 0;
+	for (const auto &argument : arguments)
+		if (argument.starts_with(prefix)) {
+			const auto value = std::string_view{argument}.substr(prefix.size());
+			bytes = parse_guest_memory_quantity(
+				value.substr(0, value.find(',')));
+		}
+	return bytes;
+}
+
 int maximum_appended_arguments() noexcept
 {
 	/* ubd0c, root, rootfstype, two consoles, mem, umid, uml_dir and, on the
@@ -784,6 +798,8 @@ EmulatorOptions prepare_emulator_options(
 	prepared.guest_cpus = guest_cpu_count(prepared.arguments);
 	prepared.guest_memory_bytes =
 		configured_guest_memory_bytes(prepared.arguments);
+	prepared.image_window_bytes =
+		configured_image_window_bytes(prepared.arguments);
 	if (prepared.jit_cache_budget == 0) {
 		/* Under a process limit (--memory-limit=, the variable or the
 		 * host's own) the JIT's cache is the gadget cache's budget, the

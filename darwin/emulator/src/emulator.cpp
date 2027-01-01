@@ -834,8 +834,9 @@ public:
 		 * this point the kernel answers a refused mapping by ending the
 		 * process. */
 		::uml::runtime::capture_process_entitlements();
-		auto native_layout = run_native_kernel_layout(
-			prepared.guest_memory_bytes);
+		const std::size_t physical_bytes =
+			prepared.guest_memory_bytes + prepared.image_window_bytes;
+		auto native_layout = run_native_kernel_layout(physical_bytes);
 		if (!native_layout.valid)
 			return native_layout.reservation_failed ?
 				refused_for_memory() :
@@ -857,7 +858,7 @@ public:
 		if (!prepared.informational &&
 		    !::uml::runtime::native_guest_memory_mappable(
 			    guest_ram_trial_layout(native_layout),
-			    prepared.guest_memory_bytes))
+			    physical_bytes))
 			return refused_for_memory();
 #if UML_EMULATOR_TESTING
 		if (const auto end = test_native_window_publish_end.load(
