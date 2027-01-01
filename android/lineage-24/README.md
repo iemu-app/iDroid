@@ -639,6 +639,10 @@ The product uses software KeyMint/gatekeeper, enforcing SELinux, no
   compaction is not proactive (`sysctl.vm.compaction_proactiveness=0`; the
   kernel has no huge pages), and vmstat folds per-CPU counters every 10 s
   (`sysctl.vm.stat_interval=10`).
+- The kernel draws no text console on the GPU's display before Android's first
+  frame (`drm_client_lib.active=`, without a value), and makes one RAM disk, the
+  nominal `/dev/ram0` of `root=`, in place of sixteen (`brd.rd_nr=1`). Each
+  start spent some 40 ms on them.
 - The guest has a compressed swap of half its RAM (one zram entry in
   `fstab.uml`), enabled at `sys.boot_completed`. PinnerService does not lock the
   home app's files, and `kernarium_reclaim_boot_apps.sh` kills only the cached

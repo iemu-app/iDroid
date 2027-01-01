@@ -20370,6 +20370,11 @@ def verify_hal_selections(android_root: Path) -> None:
     ):
         if command_line.count(token) != 1:
             fail(f"boot command line does not carry {token} once")
+    # A start does not wait for the kernel's text console on the display, which
+    # nobody sees, nor for fifteen RAM disks nothing opens.
+    for token in ("drm_client_lib.active=", "brd.rd_nr=1"):
+        if command_line.count(token) != 1:
+            fail(f"boot command line does not carry {token} once")
     # The deep-buffer output's ALSA ring is four periods of one 2048-frame HAL buffer, 8192
     # frames or about 170 ms, above the driver's default limit of 160 ms on a substream's
     # buffer. The limit bounds the substreams; the HAL asks for its sizes, so the primary output
