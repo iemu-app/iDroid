@@ -110,6 +110,11 @@ int wire_host_range(void *address, std::size_t length) noexcept
 
 namespace {
 
+/* What a boot of the accepted guest uses until its home screen shows, about
+ * 1.3 GiB, less what it asks for in the meantime. A guest with less than four
+ * times as much gets a quarter of its memory ahead. */
+constexpr std::size_t guest_ram_ahead_bytes = std::size_t{1} << 30;
+
 struct AnonymousSharedBacking final {
 	std::mutex mutex;
 	dev_t device{};
@@ -388,6 +393,8 @@ struct AnonymousTail final {
 		managed_begin,
 		wire_guest_ram ? static_cast<std::size_t>(offset) : backing_size,
 		wire_guest_ram, vm_page_size));
+	guest_ram_commitment()->commit_ahead(
+		std::min(guest_ram_ahead_bytes, backing_size / 4));
 	anonymous_backing.root = reinterpret_cast<void *>(physical_root);
 	anonymous_backing.size = backing_size;
 	return root;
@@ -581,6 +588,8 @@ int hand_back_anonymous_guest_ram(void *window, std::size_t length) noexcept
 		errno = EBUSY;
 		return -1;
 	}
+	if (GuestRamCommitment *const commitment = guest_ram_commitment())
+		commitment->stop_ahead();
 	/* The window is replaced whole, around the ranges the host keeps. A
 	 * failure leaves the guest registered, so it can still be handed back
 	 * later. */

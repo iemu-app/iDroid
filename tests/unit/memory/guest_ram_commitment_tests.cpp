@@ -11,6 +11,7 @@
 #include "scratch_directory.hpp"
 #include "wait_until.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <iterator>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/thread_act.h>
@@ -172,7 +174,7 @@ void ranges_outside_the_managed_window_are_ignored_or_refused()
 void a_wired_host_wires_on_commit_and_unwires_on_release()
 {
 	const std::size_t page = host_page();
-	const std::size_t size = 64 * page;
+	const std::size_t size = 128 * page;
 	Mapping ram{size};
 	GuestRamCommitment commitment{ram.data(), size, 0, 0, true, page};
 	require(commitment.released_bytes() == size,
@@ -181,12 +183,98 @@ void a_wired_host_wires_on_commit_and_unwires_on_release()
 
 	require(commitment.commit(0, 8 * page) == 0, "commit failed");
 	require(wired_count(ram.data()) > 0, "a committed range must be wired");
-	require(wired_count(ram.data() + 16 * page) == 0,
-		"an uncommitted range must stay unwired");
+	require(wired_count(ram.data() + 64 * page) == 0,
+		"an uncommitted block must stay unwired");
 	require(commitment.release(0, 8 * page) == 0, "release failed");
 	require(wired_count(ram.data()) == 0,
 		"a released range must be unwired");
 	require(commitment.wire_failures() == 0, "wiring must not have failed");
+}
+
+/* The guest's first commit in a block takes the block, its later ones take
+ * what they name, and a block the guest owns only a part of is never taken
+ * whole. */
+void the_first_commit_in_a_block_takes_the_block()
+{
+	const std::size_t page = host_page();
+	const std::size_t size = 200 * page;
+	Mapping ram{size};
+	GuestRamCommitment commitment{ram.data(), size, 10 * page, 10 * page,
+		true, page};
+	require(commitment.commit(20 * page, 2 * page) == 0, "commit failed");
+	require(commitment.held_word(0) == std::uint64_t{3} << 20,
+		"a block that begins below the guest's memory is not taken whole");
+	require(commitment.commit(70 * page, 2 * page) == 0, "commit failed");
+	require(commitment.held_word(1) == ~std::uint64_t{0} &&
+			commitment.held_word(2) == 0,
+		"the first commit in a block takes the block and no other");
+	require(wired_count(ram.data() + 127 * page) > 0,
+		"all of the block must be wired");
+	require(commitment.release(64 * page, 64 * page) == 0, "release failed");
+	require(commitment.commit(70 * page, 2 * page) == 0, "commit failed");
+	require(commitment.held_word(1) == std::uint64_t{3} << 6 &&
+			wired_count(ram.data() + 127 * page) == 0,
+		"a block that was released comes back page by page");
+	require(commitment.commit(192 * page, 2 * page) == 0, "commit failed");
+	require(commitment.held_word(3) == 3,
+		"a block the memory ends in is not taken whole");
+	require(commitment.released_bytes() == (190 - 2 - 2 - 2) * page,
+		"the count must follow the pages");
+}
+
+/* Memory committed ahead: the lowest blocks nobody touched, as much as was
+ * asked for, with what the guest writes meanwhile intact. */
+void blocks_are_committed_ahead_of_their_use(bool wire)
+{
+	const std::size_t page = host_page();
+	constexpr std::size_t blocks = 16;
+	const std::size_t size = blocks * 64 * page;
+	Mapping ram{size};
+	GuestRamCommitment commitment{ram.data(), size, 0, wire ? 0 : size, wire,
+		page};
+	if (wire)
+		require(commitment.commit(64 * page, page) == 0, "commit failed");
+	commitment.commit_ahead(8 * 64 * page);
+	for (std::size_t at = 0; at < size / 2; at += page) {
+		require(commitment.commit(at, page) == 0, "commit failed");
+		auto *const word = reinterpret_cast<std::atomic<std::uint64_t> *>(
+			ram.data() + at);
+		word->fetch_add(at + 1);
+	}
+	const auto resident = [&](std::size_t block) {
+		char state[64];
+		requireSyscall(mincore(ram.data() + block * 64 * page, 64 * page,
+				       state) == 0, "mincore failed");
+		return std::count_if(std::begin(state), std::end(state),
+			[](char value) { return (value & MINCORE_INCORE) != 0; });
+	};
+	for (int turn = 0; turn < 5000 && resident(7) != 64; ++turn)
+		usleep(1000);
+	commitment.stop_ahead();
+	for (std::size_t block = 0; block < 8; ++block)
+		require(resident(block) == 64, "a block ahead must be there");
+	require(resident(blocks - 1) == 0, "nothing more is taken ahead");
+	for (std::size_t at = 0; at < size / 2; at += page)
+		require(*reinterpret_cast<std::uint64_t *>(ram.data() + at) ==
+				at + 1, "what the guest wrote must stand");
+	if (wire)
+		require(commitment.held_word(0) == ~std::uint64_t{0} &&
+				commitment.held_word(blocks - 1) == 0 &&
+				commitment.wire_failures() == 0,
+			"a block ahead is held and wired");
+	else
+		require(commitment.released_bytes() == 0,
+			"the guest holds all of an unwired host's memory");
+}
+
+void blocks_are_wired_ahead_of_their_use()
+{
+	blocks_are_committed_ahead_of_their_use(true);
+}
+
+void blocks_are_made_resident_ahead_of_their_use()
+{
+	blocks_are_committed_ahead_of_their_use(false);
 }
 
 /* How many host pages of [address, address + pages) Darwin lists as
@@ -590,6 +678,13 @@ int main()
 		{"a wired host wires on commit and unwires on release",
 			a_wired_host_wires_on_commit_and_unwires_on_release,
 			wiring_unsupported},
+		{"the first commit in a block takes the block",
+			the_first_commit_in_a_block_takes_the_block,
+			wiring_unsupported},
+		{"blocks are wired ahead of their use",
+			blocks_are_wired_ahead_of_their_use, wiring_unsupported},
+		{"blocks are made resident ahead of their use",
+			blocks_are_made_resident_ahead_of_their_use},
 		{"a commit after a failed release holds the range again",
 			a_commit_after_a_failed_release_holds_the_range_again},
 		{"a commit after a failed release wires the range again",

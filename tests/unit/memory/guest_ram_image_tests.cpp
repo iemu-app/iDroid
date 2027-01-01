@@ -243,14 +243,18 @@ public:
 	}
 
 private:
+	/* As a guest that has used all of its memory and given back what it does
+	 * not hold: a first commit takes the whole block it is in. */
 	void commit_all()
 	{
+		require(commitment_->commit(0, size_) == 0, "commit failed");
 		for (std::size_t chunk = 0; chunk < chunks; ++chunk)
 			for (std::size_t bit = 0; bit < chunk_pages; ++bit)
-				if ((held_bits(chunk) >> bit) & 1U)
-					require(commitment_->commit(
+				if (((held_bits(chunk) >> bit) & 1U) == 0 &&
+				    page_index(chunk, bit) < pages_)
+					require(commitment_->release(
 						page_index(chunk, bit) * page_, page_) == 0,
-						"commit failed");
+						"release failed");
 	}
 
 	std::size_t page_;

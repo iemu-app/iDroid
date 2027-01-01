@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "guest_ram_commitment.hpp"
 
+#include "platform/guest_timer_mask.hpp"
 #include "shared_backing.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cerrno>
+#include <cstdio>
+#include <pthread.h>
 #include <sys/mman.h>
+#include <system_error>
 
 namespace uml::memory {
 namespace {
@@ -29,7 +33,9 @@ GuestRamCommitment::GuestRamCommitment(std::byte *physical_root,
 	: root_(physical_root), size_(size), managed_begin_(managed_begin),
 	  page_size_(page_size), page_count_(size / page_size), wire_(wire),
 	  released_(std::make_unique<std::atomic<std::uint64_t>[]>(
-		  (size / page_size + bits_per_word - 1) / bits_per_word))
+		  (size / page_size + bits_per_word - 1) / bits_per_word)),
+	  untouched_(std::make_unique<std::atomic<std::uint64_t>[]>(
+		  (size / page_size) / bits_per_word / bits_per_word + 1))
 {
 	const std::size_t words =
 		(page_count_ + bits_per_word - 1) / bits_per_word;
@@ -43,6 +49,78 @@ GuestRamCommitment::GuestRamCommitment(std::byte *physical_root,
 			std::uint64_t{1} << (page % bits_per_word),
 			std::memory_order_relaxed);
 	released_pages_.store(page_count_ - first, std::memory_order_relaxed);
+	/* A host that starts with everything committed has committed nothing
+	 * itself: its blocks are untouched all the same. */
+	const std::size_t own = (managed_begin + page_size - 1) / page_size;
+	for (std::size_t block = (own + bits_per_word - 1) / bits_per_word;
+	     (block + 1) * bits_per_word <= page_count_; ++block)
+		untouched_[block / bits_per_word].fetch_or(
+			std::uint64_t{1} << (block % bits_per_word),
+			std::memory_order_relaxed);
+}
+
+GuestRamCommitment::~GuestRamCommitment()
+{
+	stop_ahead();
+}
+
+bool GuestRamCommitment::untouched(std::size_t block) const noexcept
+{
+	return ((untouched_[block / bits_per_word].load(
+		std::memory_order_relaxed) >> (block % bits_per_word)) & 1U) != 0;
+}
+
+/* Whether this call is the first to touch the block. */
+bool GuestRamCommitment::touch(std::size_t block) noexcept
+{
+	const std::uint64_t bit = std::uint64_t{1} << (block % bits_per_word);
+	return untouched(block) && (untouched_[block / bits_per_word].fetch_and(
+		~bit, std::memory_order_relaxed) & bit) != 0;
+}
+
+void GuestRamCommitment::commit_ahead(std::size_t bytes)
+{
+	const platform::ScopedGuestTimerBlock timer_block{"guest-ram-ahead"};
+	const auto run = [this, bytes] {
+		(void)pthread_setname_np("guest-ram-ahead");
+		const std::size_t block_bytes = bits_per_word * page_size_;
+		std::size_t done = 0;
+		for (std::size_t block = 0;
+		     (block + 1) * bits_per_word <= page_count_ && done < bytes &&
+		     !ahead_ends_.load(std::memory_order_relaxed); ++block) {
+			if (!untouched(block))
+				continue;
+			std::byte *const address = root_ + block * block_bytes;
+			if (wire_) {
+				/* A host short of memory gives the guest what it asks
+				 * for, and nothing ahead. */
+				if (commit(block * block_bytes, block_bytes) != 0)
+					break;
+			} else {
+				if (released_[block].load(std::memory_order_acquire) != 0 ||
+				    !touch(block))
+					continue;
+				/* The guest may be writing the page. */
+				for (std::size_t at = 0; at < block_bytes; at += page_size_)
+					(void)reinterpret_cast<std::atomic<std::uint64_t> *>(
+						address + at)->fetch_or(
+							0, std::memory_order_relaxed);
+			}
+			done += block_bytes;
+		}
+	};
+	try {
+		ahead_ = std::thread{run};
+	} catch (const std::system_error &) {
+		/* The guest commits what it uses, as it does past the end. */
+	}
+}
+
+void GuestRamCommitment::stop_ahead() noexcept
+{
+	ahead_ends_.store(true, std::memory_order_relaxed);
+	if (ahead_.joinable())
+		ahead_.join();
 }
 
 int GuestRamCommitment::release(std::uint64_t offset,
@@ -200,12 +278,20 @@ int GuestRamCommitment::change(Change kind, std::uint64_t offset,
 			std::min(bits_per_word - bit, last - page);
 		const std::uint64_t mask = word_mask(bit, count);
 		std::uint64_t changed;
-		if (kind == Change::release)
+		if (kind == Change::release) {
 			changed = mask & ~released_[word].fetch_or(
 				mask, std::memory_order_acq_rel);
-		else
+		} else {
 			changed = mask & released_[word].fetch_and(
 				~mask, std::memory_order_acq_rel);
+			/* Whoever finds a page of the block held from here on may
+			 * use it before the host's call below returns: none of them
+			 * was ever released, so its first use is a fault like any
+			 * other, and the wire takes the page as it then is. */
+			if (changed != 0 && wire_ && touch(word))
+				changed |= released_[word].exchange(
+					0, std::memory_order_acq_rel);
+		}
 		const auto flipped = static_cast<std::size_t>(
 			std::popcount(changed));
 		if (kind == Change::release)

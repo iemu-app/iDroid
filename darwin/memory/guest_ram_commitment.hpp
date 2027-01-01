@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <thread>
 
 namespace uml::memory {
 
@@ -20,6 +21,14 @@ namespace uml::memory {
  * Offsets index the physical-memory backing, the guest's physical addresses.
  * One bit per host page records the state and only a page whose state changes
  * reaches the host, so repeated, overlapping and concurrent calls are safe.
+ *
+ * The first commit in a block of 64 host pages (1 MiB) commits the block: the
+ * guest asks for 32 KiB at a time, and a boot, which uses most of what it
+ * touches, would pay the host's calls for each. What it leaves unused of a
+ * block is free memory as any other, which the guest reports and the host
+ * takes back (arch/um/kernel/physmem.c: uml_report_free_pages). From then on
+ * the block's pages come and go one by one.
+ *
  * Offsets below `managed_begin` name memory this object does not own, the
  * signed kernel image, and are accepted and ignored. */
 class GuestRamCommitment final {
@@ -29,6 +38,7 @@ public:
 	GuestRamCommitment(std::byte *physical_root, std::size_t size,
 		std::size_t managed_begin, std::size_t uncommitted_begin,
 		bool wire, std::size_t page_size);
+	~GuestRamCommitment();
 	GuestRamCommitment(const GuestRamCommitment &) = delete;
 	GuestRamCommitment &operator=(const GuestRamCommitment &) = delete;
 
@@ -40,6 +50,15 @@ public:
 		std::uint64_t length) noexcept;
 	[[nodiscard]] int commit(std::uint64_t offset,
 		std::uint64_t length) noexcept;
+
+	/* Commits blocks the guest has not touched yet, lowest first as its page
+	 * allocator hands them out, on a thread of its own until `bytes` are
+	 * committed: the guest's first use of them then asks the host for
+	 * nothing. On a host that does not wire guest RAM it makes the pages
+	 * resident, which the first use would wait for. Called once at most. */
+	void commit_ahead(std::size_t bytes);
+	/* Returns with the thread gone, for whoever takes the window away. */
+	void stop_ahead() noexcept;
 
 	/* Offsets below this belong to the signed kernel image; they are never
 	 * released, so whoever maps them keeps them wired. */
@@ -101,6 +120,8 @@ private:
 		std::uint64_t length) noexcept;
 	[[nodiscard]] int apply(Change kind, std::size_t first_page,
 		std::size_t pages) noexcept;
+	[[nodiscard]] bool untouched(std::size_t block) const noexcept;
+	[[nodiscard]] bool touch(std::size_t block) noexcept;
 
 	std::byte *root_;
 	std::size_t size_;
@@ -110,6 +131,9 @@ private:
 	bool wire_;
 	/* Bit set: the page is released (or was never committed). */
 	std::unique_ptr<std::atomic<std::uint64_t>[]> released_;
+	/* Bit set: no page of the block (a word of released_) has been committed
+	 * yet, and every one is a page of the guest's. */
+	std::unique_ptr<std::atomic<std::uint64_t>[]> untouched_;
 	std::atomic<std::size_t> released_pages_{0};
 	std::atomic<std::uint64_t> wire_failures_{0};
 	/* Set while a snapshot of the held pages is out; see hold_changes. */
@@ -117,6 +141,8 @@ private:
 	/* Commits and releases that have passed the wait on changes_held_ and not
 	 * yet returned. */
 	std::atomic<std::size_t> in_flight_{0};
+	std::atomic<bool> ahead_ends_{false};
+	std::thread ahead_;
 };
 
 /* The process's guest RAM, published once the kernel's physical window exists.
