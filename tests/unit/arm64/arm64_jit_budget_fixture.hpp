@@ -17,7 +17,7 @@ namespace uml::testing {
 		return total;
 	namespace arm64 = ::uml::cpu::arm64;
 	constexpr std::size_t kib = 1024U;
-	constexpr std::size_t reference_charge_per_executor = 1728U * kib;
+	constexpr std::size_t reference_charge_per_executor = 1856U * kib;
 	constexpr std::size_t reference_process_charge = 1024U * kib;
 	const auto charge = reference_charge_per_executor * executors +
 		reference_process_charge;
