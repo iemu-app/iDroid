@@ -3,6 +3,7 @@
 
 #include "../domain_heap.hpp"
 #include "page_index.hpp"
+#include "page_runs.hpp"
 
 #include <array>
 #include <atomic>
@@ -311,8 +312,20 @@ private:
 		backing_index_{DomainAllocator<char>{&heap_}};
 	PageAddressMap<int> slot_protections_{DomainAllocator<char>{&heap_}};
 	PageAddressSet materialized_slots_{DomainAllocator<char>{&heap_}};
+	/* A slot mapped directly has a record here and in direct_slots_, or lies in
+	 * a run: a large range that map_direct() mapped at once. A run's value is
+	 * its first slot's mapping as if the run began at address 0. */
 	PageAddressMap<DirectMapping> direct_mappings_{
 		DomainAllocator<char>{&heap_}};
+	PageRuns<DirectMapping> direct_runs_;
+	[[nodiscard]] bool maps_directly_locked(std::uintptr_t slot) const noexcept
+	{
+		return direct_slots_.contains(slot) ||
+			direct_runs_.find(slot) != nullptr;
+	}
+	/* Before any slot of [first, end) changes, or its mapping is looked up in
+	 * direct_mappings_. */
+	void unfold_direct_runs_locked(std::uintptr_t first, std::uintptr_t end);
 	bool backing_index_ready_{};
 
 	/* Every software mapping of a guest page publishes its backing first, and

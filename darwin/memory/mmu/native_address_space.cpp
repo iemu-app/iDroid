@@ -325,6 +325,7 @@ public:
 		}
 
 		std::lock_guard lock{mutex_};
+		unfold_runs(first, end);
 		std::vector<std::uintptr_t> inserted;
 		std::size_t new_page_count = 0;
 		for (auto page = first; page < end; page += host_page_size()) {
@@ -337,6 +338,16 @@ public:
 				continue;
 			}
 			++new_page_count;
+		}
+		if (length >= OwnerRuns::smallest &&
+		    new_page_count == (end - first) / host_page_size()) {
+			runs_.prepare();
+			if (map_shared_backing(reinterpret_cast<void *>(address),
+				    length, protection, MAP_FIXED | MAP_SHARED, fd,
+				    offset) == MAP_FAILED)
+				return -1;
+			runs_.add({first, end, owner});
+			return 0;
 		}
 		inserted.reserve(new_page_count);
 		for (auto page = first; page < end; page += host_page_size())
@@ -382,7 +393,7 @@ public:
 		int protection)
 	{
 		std::lock_guard lock{mutex_};
-		if (owners_.contains(slot)) {
+		if (ownership(slot)) {
 			errno = EBUSY;
 			return -1;
 		}
@@ -416,6 +427,7 @@ public:
 		std::uintptr_t slot, std::uintptr_t prepared)
 	{
 		std::lock_guard lock{mutex_};
+		unfold_runs(slot, slot + host_page_size());
 		const auto found = owners_.find(slot);
 		if (found == owners_.end() ||
 		    !is_direct_ownership(found->second, owner)) {
@@ -471,10 +483,9 @@ public:
 		}
 		std::lock_guard lock{mutex_};
 		for (auto page = first; page < end; page += host_page_size()) {
-			const auto found = owners_.find(page);
-			if (found == owners_.end() ||
-			    !is_direct_ownership(found->second, owner)) {
-				errno = found == owners_.end() ? ENOMEM : EBUSY;
+			const auto found = ownership(page);
+			if (!found || !is_direct_ownership(*found, owner)) {
+				errno = !found ? ENOMEM : EBUSY;
 				return -1;
 			}
 		}
@@ -492,6 +503,7 @@ public:
 			return -1;
 		}
 		std::lock_guard lock{mutex_};
+		unfold_runs(first, end);
 		for (auto page = first; page < end; page += host_page_size())
 			if (const auto found = owners_.find(page);
 			    found != owners_.end() &&
@@ -544,10 +556,10 @@ public:
 		}
 		std::lock_guard lock{mutex_};
 		for (auto page = first; page < end; page += host_page_size()) {
-			const auto found = owners_.find(page);
-			if (found == owners_.end())
+			const auto found = ownership(page);
+			if (!found)
 				continue;
-			if (!is_direct_ownership(found->second, owner)) {
+			if (!is_direct_ownership(*found, owner)) {
 				errno = EBUSY;
 				return -1;
 			}
@@ -571,10 +583,10 @@ public:
 			std::lock_guard lock{mutex_};
 			for (auto page = first; page < end;
 			     page += host_page_size()) {
-				const auto found = owners_.find(page);
-				if (found == owners_.end())
+				const auto found = ownership(page);
+				if (!found)
 					continue;
-				if (!is_direct_ownership(found->second, owner)) {
+				if (!is_direct_ownership(*found, owner)) {
 					errno = EBUSY;
 					return -1;
 				}
@@ -592,10 +604,10 @@ public:
 		status = DirectRetryStatus::absent;
 		try {
 			std::lock_guard lock{mutex_};
-			const auto found = owners_.find(host_slot_for(address));
-			if (found == owners_.end())
+			const auto found = ownership(host_slot_for(address));
+			if (!found)
 				return 0;
-			if (!is_direct_ownership(found->second, owner)) {
+			if (!is_direct_ownership(*found, owner)) {
 				errno = EBUSY;
 				return -1;
 			}
@@ -656,9 +668,8 @@ public:
 	{
 		try {
 			std::lock_guard lock{mutex_};
-			const auto found = owners_.find(page);
-			return found != owners_.end() &&
-				is_direct_ownership(found->second, owner);
+			const auto found = ownership(page);
+			return found && is_direct_ownership(*found, owner);
 		} catch (...) {
 			/* Retain the local claim if ownership cannot be inspected. */
 			return true;
@@ -705,6 +716,12 @@ public:
 					host_page_size());
 			position = owners_.erase(position);
 		}
+		for (const auto &run : runs_.all())
+			if (run.value == owner)
+				retire_run(run.begin, run.end);
+		runs_.remove_if([owner](const auto &run) {
+			return run.value == owner;
+		});
 		/* The registry belongs to the process and outlives every domain. Once
 		 * the last domain's records are gone its heap goes back, bucket array
 		 * included, which is most of what a long-lived registry holds. */
@@ -716,10 +733,66 @@ public:
 	}
 
 private:
+	/* A run's value is the owner that maps all of it directly. */
+	using OwnerRuns = PageRuns<std::uint64_t>;
+
+	[[nodiscard]] std::optional<Ownership> ownership(
+		std::uintptr_t page) const noexcept
+	{
+		if (const auto found = owners_.find(page); found != owners_.end())
+			return found->second;
+		if (const auto *const run = runs_.find(page); run != nullptr)
+			return direct_ownership(run->value);
+		return std::nullopt;
+	}
+
+	/* Before the ownership of any page of [first, end) changes. */
+	void unfold_runs(std::uintptr_t first, std::uintptr_t end)
+	{
+		while (const auto *const run = runs_.overlap(first, end)) {
+			const auto [begin, stop] = OwnerRuns::blocks(*run, first, end);
+			const auto owner = run->value;
+			runs_.prepare();
+			reserve_additional(owners_, (stop - begin) / host_page_size());
+			auto page = begin;
+			try {
+				for (; page < stop; page += host_page_size())
+					owners_.emplace(page, direct_ownership(owner));
+			} catch (...) {
+				while (page > begin) {
+					page -= host_page_size();
+					owners_.erase(page);
+				}
+				throw;
+			}
+			runs_.cut(begin, stop);
+		}
+	}
+
+	/* What retire() does to each page of a run, with as few calls as the pages
+	 * a host-service view still borrows leave. */
+	static void retire_run(std::uintptr_t begin, std::uintptr_t end) noexcept
+	{
+		(void)msync(reinterpret_cast<void *>(begin), end - begin, MS_SYNC);
+		auto first = begin;
+		for (auto page = begin; page < end; page += host_page_size()) {
+			if (!retain_borrowed_guest_ram(
+				    reinterpret_cast<void *>(page), host_page_size()))
+				continue;
+			(void)reserve_host_range(
+				reinterpret_cast<void *>(first), page - first);
+			first = page + host_page_size();
+		}
+		(void)reserve_host_range(
+			reinterpret_cast<void *>(first), end - first);
+	}
+
 	/* Declared first, so that the records are gone before it is. */
 	DomainHeap heap_;
 	mutable std::mutex mutex_;
+	/* A page is in one of the two, or nobody's. */
 	PageAddressMap<Ownership> owners_{DomainAllocator<char>{&heap_}};
+	OwnerRuns runs_;
 };
 
 std::atomic<HostOwnershipRegistry *> published_host_ownership_registry{};
@@ -796,6 +869,7 @@ int NativeAddressSpace::map_direct(
 	if (registry == nullptr)
 		return -1;
 	prepare_direct_bits_locked();
+	unfold_direct_runs_locked(first, end);
 	/* The call's own lists live in the thread's scratch and go with the
 	 * call. */
 	ScratchScope scratch;
@@ -819,9 +893,19 @@ int NativeAddressSpace::map_direct(
 		if (!direct_slots_.contains(page))
 			++new_page_count;
 	}
-	inserted.reserve(new_page_count);
 	const auto page_count = static_cast<std::size_t>(
 		(end - first) / host_page_size());
+	if (length >= decltype(direct_runs_)::smallest &&
+	    new_page_count == page_count) {
+		direct_runs_.prepare();
+		const auto result = registry->map_direct(
+			ownership_id_, address, fd, offset, length, protection);
+		if (result == 0)
+			direct_runs_.add({first, end,
+				DirectMapping{fd, offset - first, protection}});
+		return result;
+	}
+	inserted.reserve(new_page_count);
 	direct_snapshots.reserve(page_count);
 	reserve_additional(direct_mappings_, new_page_count);
 	for (auto page = first; page < end; page += host_page_size()) {
@@ -878,10 +962,12 @@ int NativeAddressSpace::protect_direct(
 	auto *registry = registry_or_enomem(host_ownership_registry());
 	if (registry == nullptr)
 		return -1;
+	const auto end = address + length;
+	if (end > address)
+		unfold_direct_runs_locked(address, end);
 	const auto result = registry->protect_direct(
 		ownership_id_, address, length, protection);
 	if (result == 0) {
-		const auto end = address + length;
 		for (auto slot = address; slot < end; slot += host_page_size())
 			if (auto mapping = direct_mappings_.find(slot);
 			    mapping != direct_mappings_.end())
@@ -907,6 +993,7 @@ int NativeAddressSpace::unmap_direct(
 		errno = ENOMEM;
 		return -1;
 	}
+	unfold_direct_runs_locked(first, end);
 	/* Whatever the unmap leaves of the range answers through the lock. */
 	mark_direct_bits_locked(first, end, false);
 	const auto reconcile = [&]() noexcept {
@@ -985,7 +1072,7 @@ int NativeAddressSpace::sync_direct_locked(
 		return -1;
 	}
 	auto slot = first;
-	while (slot < end && direct_slots_.contains(slot))
+	while (slot < end && maps_directly_locked(slot))
 		slot += host_page_size();
 	if (slot == end) {
 		if (end - first == host_page_size()) {
@@ -1022,7 +1109,7 @@ int NativeAddressSpace::retry_direct_locked(
 		    ownership_id_, address, execute, write, status) != 0)
 		return -1;
 
-	const bool locally_owned = direct_slots_.contains(host_slot_for(address));
+	const bool locally_owned = maps_directly_locked(host_slot_for(address));
 	if (status == HostOwnershipRegistry::DirectRetryStatus::absent) {
 		if (locally_owned) {
 			errno = EFAULT;
@@ -1101,7 +1188,7 @@ void NativeAddressSpace::mark_direct_bits_locked(
 		 * slot next; a set after every change that made the slot direct. */
 		if (!direct)
 			(void)word.fetch_and(~bit, std::memory_order_seq_cst);
-		else if (direct_slots_.contains(slot) &&
+		else if (maps_directly_locked(slot) &&
 			 !materialized_slots_.contains(slot))
 			(void)word.fetch_or(bit, std::memory_order_release);
 	}
@@ -1189,9 +1276,41 @@ void NativeAddressSpace::restore_direct_transitions_locked(
 	}
 }
 
+void NativeAddressSpace::unfold_direct_runs_locked(
+	std::uintptr_t first, std::uintptr_t end)
+{
+	while (const auto *const run = direct_runs_.overlap(first, end)) {
+		const auto [begin, stop] =
+			decltype(direct_runs_)::blocks(*run, first, end);
+		const auto value = run->value;
+		const auto pages = (stop - begin) / host_page_size();
+		direct_runs_.prepare();
+		reserve_additional(direct_slots_, pages);
+		reserve_additional(direct_mappings_, pages);
+		auto page = begin;
+		try {
+			for (; page < stop; page += host_page_size()) {
+				direct_slots_.insert(page);
+				direct_mappings_.emplace(page, DirectMapping{
+					value.fd, value.offset + page,
+					value.protection});
+			}
+		} catch (...) {
+			for (auto added = begin; added <= page;
+			     added += host_page_size()) {
+				direct_slots_.erase(added);
+				direct_mappings_.erase(added);
+			}
+			throw;
+		}
+		direct_runs_.cut(begin, stop);
+	}
+}
+
 int NativeAddressSpace::convert_direct_slot_to_shadow_locked(
 	std::uintptr_t slot)
 {
+	unfold_direct_runs_locked(slot, slot + host_page_size());
 	const auto direct = direct_mappings_.find(slot);
 	if (direct == direct_mappings_.end())
 		return 0;
@@ -1372,7 +1491,7 @@ int NativeAddressSpace::convert_shadow_slot_to_direct_locked(
 	std::uintptr_t slot, int fd, std::uint64_t offset, int protection)
 {
 	const auto tracked = slot_protections_.find(slot);
-	if (direct_slots_.contains(slot) || tracked == slot_protections_.end()) {
+	if (maps_directly_locked(slot) || tracked == slot_protections_.end()) {
 		errno = EBUSY;
 		return -1;
 	}
@@ -1514,6 +1633,7 @@ int NativeAddressSpace::ensure_shadow_range_locked(
 	}
 	const auto first = slot_for(address);
 	const auto end = address + length;
+	unfold_direct_runs_locked(first, end);
 	for (auto slot = first; slot < end; slot += host_page_size()) {
 		if (!direct_mappings_.contains(slot))
 			continue;
@@ -1749,7 +1869,7 @@ int NativeAddressSpace::materialize_slot_locked(std::uintptr_t slot)
 	if (materialized_slots_.contains(slot))
 		return set_slot_protection_locked(
 			slot, PROT_READ | PROT_WRITE);
-	if (direct_slots_.contains(slot)) {
+	if (maps_directly_locked(slot)) {
 		errno = EBUSY;
 		return -1;
 	}
@@ -1876,6 +1996,7 @@ int NativeAddressSpace::map(
 	WriterGuard lock{*this};
 	if (refuse_retired_locked())
 		return -1;
+	unfold_direct_runs_locked(slot_for(address), address + length);
 	/* Linux can repeat one 4 KiB PTE from an already-published, contiguous
 	 * 16 KiB native alias. Keep that mapping shared when the backing page and
 	 * permissions are unchanged. Converting the complete Darwin slot would be
@@ -2578,8 +2699,12 @@ std::size_t NativeAddressSpace::direct_mapping_count_for_testing() const
 
 std::size_t NativeAddressSpace::direct_mapping_count_locked() const noexcept
 {
-	return retired_.load(std::memory_order_acquire) ? 0 :
-		direct_slots_.size();
+	if (retired_.load(std::memory_order_acquire))
+		return 0;
+	auto count = direct_slots_.size();
+	for (const auto &run : direct_runs_.all())
+		count += (run.end - run.begin) / host_page_size();
+	return count;
 }
 
 bool NativeAddressSpace::mapping_clears_its_page_copy_for_testing() noexcept
@@ -2643,6 +2768,7 @@ void NativeAddressSpace::retire() noexcept
 	materialized_slots_ = decltype(materialized_slots_){allocator};
 	direct_mappings_ = decltype(direct_mappings_){allocator};
 	direct_slots_ = decltype(direct_slots_){allocator};
+	direct_runs_.clear();
 	heap_.release();
 }
 

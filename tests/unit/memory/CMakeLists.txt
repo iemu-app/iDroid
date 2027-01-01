@@ -67,6 +67,20 @@ uml_add_unit_test(NAME memory-native-direct-conversion
 )
 set_tests_properties(memory-native-direct-conversion PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(uml_native_direct_run_tests native_direct_run_tests.cpp)
+target_link_libraries(
+    uml_native_direct_run_tests
+    PRIVATE UML::BridgeAbi UML::MemoryTestComponent
+)
+target_include_directories(
+    uml_native_direct_run_tests
+    PRIVATE ${PROJECT_SOURCE_DIR}/darwin/memory/mmu
+)
+uml_add_unit_test(NAME memory-native-direct-run
+    COMMAND uml_native_direct_run_tests
+)
+set_tests_properties(memory-native-direct-run PROPERTIES RUN_SERIAL TRUE)
+
 add_executable(uml_shared_backing_view_tests shared_backing_view_tests.cpp)
 target_link_libraries(uml_shared_backing_view_tests PRIVATE UML::MemorySharedBacking)
 uml_add_unit_test(NAME memory-shared-backing-view
