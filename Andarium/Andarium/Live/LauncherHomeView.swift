@@ -574,21 +574,28 @@ final class LauncherHomeModel {
         dragged = item
         carried = item.id
         lifted = nil
+        leaveLibrary()
+    }
+
+    /// An app that a finger took out of the App Library or a search goes onto
+    /// Home: the App Library slides away to Home's last screen, and its list
+    /// and folders, or the search, hide.
+    private func leaveLibrary() {
+        guard dragged?.place.keeps == true else { return }
+        if searchOpen || openLibraryFolder != nil, !leftLibrary {
+            withAnimation(.easeOut(duration: 0.25)) { leftLibrary = true }
+        }
+        if page == .library {
+            let last = max(screens(on: grid).count - 1, 0)
+            withAnimation(.easeInOut(duration: 0.3)) { page = .screen(last) }
+        }
     }
 
     /// The middle of the dragged icon is at `point`, the finger that has it at `finger`.
     func dragMoved(to point: CGPoint, finger: CGPoint) {
         if !dragging { dragging = true }
-        if dragged?.place.keeps == true {
-            // The App Library slides away to Home's last screen, as its list and folders do.
-            if searchOpen || openLibraryFolder != nil, !leftLibrary {
-                withAnimation(.easeOut(duration: 0.25)) { leftLibrary = true }
-            }
-            if page == .library {
-                let last = max(screens(on: grid).count - 1, 0)
-                withAnimation(.easeInOut(duration: 0.3)) { page = .screen(last) }
-            }
-        }
+        // Again after it left Home, which closes them, and came back.
+        leaveLibrary()
         let target = hit(at: point)
         switch target {
         case .screen, .dock, .today:

@@ -134,6 +134,7 @@ final class LauncherHomeDrag: NSObject {
     private var lift: Lift?
     /// The picture over the menu that is open or about to.
     private weak var held: UIView?
+    private var menuOpen = false
     /// How much larger an icon is in the finger.
     private static let raised: CGFloat = 1.1
 
@@ -361,6 +362,7 @@ extension LauncherHomeDrag: UIContextMenuInteractionDelegate {
     ) {
         guard let item = (configuration.identifier as? Held)?.item else { return }
         model.lifted = item
+        menuOpen = true
         // The menu shows one of its own.
         lift?.picture.isHidden = true
     }
@@ -370,7 +372,9 @@ extension LauncherHomeDrag: UIContextMenuInteractionDelegate {
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         let back = { [weak self] in
-            guard let self, model.carried == nil else { return }
+            guard let self else { return }
+            menuOpen = false
+            guard model.carried == nil else { return }
             model.lifted = nil
             view.drawNow()
         }
@@ -418,9 +422,10 @@ extension LauncherHomeDrag: UIDragInteractionDelegate {
             lift.picture.isHidden = hidden
         }
         animator.addCompletion { [weak self] position in
-            // Let go before it moved.
+            // Let go before it moved; its place stays empty under a menu that is open.
             guard let self, position == .start, model.carried == nil else { return }
             lift.picture.removeFromSuperview()
+            guard !menuOpen else { return }
             model.lifted = nil
             view.drawNow()
         }
@@ -450,6 +455,7 @@ extension LauncherHomeDrag: UIDragInteractionDelegate {
     ) {
         // Let go off Home it goes back to where it was; the drop has sent it to its cell already.
         guard operation != .move, let lift else { return }
+        model.dragExited()
         let back = marks { $0 == lift.item }.first.map(frame)
         settle(into: back.flatMap { view.bounds.intersects($0) ? $0 : nil })
     }
