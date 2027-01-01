@@ -92,12 +92,22 @@ bool takeNumber(std::string_view &line, std::uint32_t &value, bool last)
 
 std::uint8_t readaheadPhase(double secondsIntoStart) noexcept
 {
-	constexpr std::array<double, readaheadPhases - 1> ends{
-		1.0, 2.0, 4.0, 8.0, 16.0, 32.0};
-	std::uint8_t phase = 0;
-	while (phase < ends.size() && secondsIntoStart >= ends[phase])
+	constexpr double fine = 2.0;
+	constexpr double middle = 4.0;
+	constexpr int first_middle = 20;
+	constexpr int first_late = 24;
+	if (!(secondsIntoStart > 0))
+		return 0;
+	if (secondsIntoStart < fine)
+		return static_cast<std::uint8_t>(secondsIntoStart * 10);
+	if (secondsIntoStart < middle)
+		return static_cast<std::uint8_t>(
+			first_middle + (secondsIntoStart - fine) * 2);
+	auto phase = first_late;
+	for (double end = 2 * middle;
+	     phase < readaheadPhases - 1 && secondsIntoStart >= end; end *= 2)
 		++phase;
-	return phase;
+	return static_cast<std::uint8_t>(phase);
 }
 
 std::size_t PageSet::addRange(std::uint64_t offset, std::uint64_t length,

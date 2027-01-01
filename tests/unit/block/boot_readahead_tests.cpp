@@ -70,7 +70,7 @@ void testText()
 			"a list that was cut short was read");
 	const std::string head = "uml-readahead 1\nsystem d\ncode c\n";
 	for (const std::string_view line :
-	     {"s 0 1", "s 0 1 0", "s 9 1 1", "s 0 -1 1", "s 0 67108863 2",
+	     {"s 0 1", "s 0 1 0", "s 28 1 1", "s 0 -1 1", "s 0 67108863 2",
 	      "s 0 1 1 x", "x 0 1 1", "f 0 1 1", "f 0 1 1 ",
 	      "f 0 1 1 /etc/passwd", "f 0 1 1 a/../../b", "f 0 1 1 a//b",
 	      "s 0 0 1048576\ns 0 1048576 1", "s", ""})
@@ -84,6 +84,25 @@ void testText()
 	auto odd = sample();
 	odd.files["a\nb"].addRange(0, 1, 0);
 	require(odd.text() == text, "a name with a line end was written");
+}
+
+void testPhases()
+{
+	using android::readaheadPhase;
+	require(readaheadPhase(-1) == 0 && readaheadPhase(0) == 0 &&
+			readaheadPhase(0.05) == 0 && readaheadPhase(0.15) == 1 &&
+			readaheadPhase(1.95) == 19 && readaheadPhase(2) == 20 &&
+			readaheadPhase(3.9) == 23 && readaheadPhase(4) == 24 &&
+			readaheadPhase(8) == 25 && readaheadPhase(16) == 26 &&
+			readaheadPhase(32) == 27 && readaheadPhase(1e6) == 27,
+		"a moment is in the wrong phase");
+	static_assert(android::readaheadPhases == 28);
+	int last = 0;
+	for (int step = 0; step < 4000; ++step) {
+		const int phase = readaheadPhase(step / 100.0);
+		require(phase == last || phase == last + 1, "a phase is missing");
+		last = phase;
+	}
 }
 
 void testPlan()
@@ -437,6 +456,7 @@ int main()
 {
 	try {
 		testText();
+		testPhases();
 		testPlan();
 		testStarts();
 		testLimits();

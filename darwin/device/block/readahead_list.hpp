@@ -17,9 +17,12 @@ namespace uml::android {
 /* The unit of the list, a host page. */
 inline constexpr std::uint64_t readaheadPage = 16384;
 
-/* When in a start a page was first used, coarsely: the list is read ahead in
- * this order, and within a phase in the files' order. */
-inline constexpr std::uint8_t readaheadPhases = 7;
+/* When in a start a page was first used: the list is read ahead in this order,
+ * and within a phase in the files' order. A phase is a tenth of a second while
+ * the start waits for most of what it reads, and longer later: storage that
+ * reads some 600 MB a second takes a second for what a start uses in its first,
+ * so the order decides how long the start waits. */
+inline constexpr std::uint8_t readaheadPhases = 28;
 [[nodiscard]] std::uint8_t readaheadPhase(double secondsIntoStart) noexcept;
 
 /* The pages of one file, each with the phase it was first used in. */
