@@ -142,9 +142,10 @@ struct BinderTables final {
 	return tables;
 }
 /* What one executor's entry loop holds besides its binder's tables: the
- * binder object and the table of short entries (aot_entry_loop.hpp holds the
+ * binder object, 32 KiB of it kept answers, and the table of short entries
+ * (aot_entry_loop.hpp holds the
  * loop's state to it). */
-inline constexpr std::size_t entry_state_allowance = 80U * 1024U;
+inline constexpr std::size_t entry_state_allowance = 112U * 1024U;
 /* What one more executor that enters rewritten code holds (its binder's
  * tables for the capacity and ring this build was made with, and its entry
  * loop's state), and what the process holds once (the verdict table the
