@@ -190,9 +190,9 @@ struct LauncherBackgroundView: View {
                     .resizable()
                     .interpolation(.high)
                     .scaledToFill()
+                    .accessibilityHidden(true)
             }
             .clipped()
-            .accessibilityHidden(true)
         } else {
             LinearGradient(colors: store.stops(dark: colorScheme == .dark).map(Color.init), startPoint: .top,
                            endPoint: .bottom)
@@ -201,7 +201,7 @@ struct LauncherBackgroundView: View {
 }
 
 extension Color {
-    init(_ color: LauncherColor) {
+    nonisolated init(_ color: LauncherColor) {
         self.init(red: color.red, green: color.green, blue: color.blue)
     }
 }
