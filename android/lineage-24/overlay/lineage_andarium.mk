@@ -957,6 +957,10 @@ PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
 PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
     device/kernarium/andarium/overlay/frameworks/base/packages/SystemUI/res \
     device/kernarium/andarium/overlay/lineage-sdk/lineage/res/res
+# LineageOS gives the icon library two strings. As a runtime overlay they reach only the chooser,
+# which has neither, and the system server asked idmap2 about them again at each start.
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += \
+    vendor/lineage/overlay/common/frameworks/libs/systemui/iconloaderlib/res
 
 # The host's cameras. The camera device (Virtio ID 65533) gives each camera a V4L2
 # capture node and a metadata node; the emulated camera HAL of hardware/google/camera
