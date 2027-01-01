@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:43:44 +0800
+Subject: [PATCH] init: let the zygote load its libraries ahead of /data
+
+The zygote loads some 250 libraries before its first line, for as long as init
+takes from the APEXes to a prepared /data, and started after it, because its
+environment holds the class path derive_classpath writes there. That path
+depends on the build and the active APEXes: it is kept in the metadata
+partition with both, and a start that finds it there starts the zygote at the
+end of init's own stage. app_process then waits before it makes the runtime
+until init has set sys.init.data_ready. The mainline flags' files, for which
+the zygote waits too, are made from the beginning of that stage.
+---
+ init/builtins.cpp | 73 +++++++++++++++++++++++++++++++++++++++++------
+ rootdir/init.rc   | 10 +++++--
+ 2 files changed, 71 insertions(+), 12 deletions(-)
+
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index a19642f8c2b8fa984f202e5a51b115e6e7e5d6b5..1a1079886cb4797c6d191344b182f3cfb202efd0 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -293,14 +293,8 @@ static Result<void> do_export(const BuiltinArguments& args) {
+     return {};
+ }
+ 
+-static Result<void> do_load_exports(const BuiltinArguments& args) {
+-    auto file_contents = ReadFile(args[1]);
+-    if (!file_contents.ok()) {
+-        return Error() << "Could not read input file '" << args[1]
+-                       << "': " << file_contents.error();
+-    }
+-
+-    auto lines = Split(*file_contents, "\n");
++static Result<void> ExportLines(const std::string& contents, const std::string& from) {
++    auto lines = Split(contents, "\n");
+     for (const auto& line : lines) {
+         if (line.empty()) {
+             continue;
+@@ -318,13 +312,73 @@ static Result<void> do_load_exports(const BuiltinArguments& args) {
+         }
+ 
+         if (setenv(env[1].c_str(), env[2].c_str(), 1) == -1) {
+-            return ErrnoError() << "Failed to export '" << line << "' from " << args[1];
++            return ErrnoError() << "Failed to export '" << line << "' from " << from;
+         }
+     }
+ 
+     return {};
+ }
+ 
++static std::string LinkerConfigurationKey();
++
++// The zygote's class path follows from the build and the active APEXes, as the linker configuration
++// does, so that a start can know it before /data is there. What the zygote was started ahead with:
++[[clang::no_destroy]] static std::string ahead_exports;
++constexpr const char* kKeptClassPath = "/metadata/classpath.kept";
++
++static Result<void> do_load_exports(const BuiltinArguments& args) {
++    auto file_contents = ReadFile(args[1]);
++    if (!file_contents.ok()) {
++        return Error() << "Could not read input file '" << args[1]
++                       << "': " << file_contents.error();
++    }
++    if (auto result = ExportLines(*file_contents, args[1]); !result.ok()) {
++        return result;
++    }
++    if (*file_contents == ahead_exports) {
++        return {};
++    }
++    if (!ahead_exports.empty()) {
++        // It waits before it reads any of this (app_process), and starts again with the right ones.
++        LOG(ERROR) << "the zygote was started ahead with another class path";
++        ahead_exports.clear();
++        if (Service* zygote = ServiceList::GetInstance().FindService("zygote")) {
++            zygote->Restart();
++        }
++    }
++    unlink(kKeptClassPath);
++    if (const std::string key = LinkerConfigurationKey();
++        key.empty() || !android::base::WriteStringToFile(key + *file_contents, kKeptClassPath, 0600,
++                                                         AID_ROOT, AID_ROOT)) {
++        unlink(kKeptClassPath);
++    }
++    return {};
++}
++
++// Starts the zygote before what it needs of /data is there. It loads its libraries, which takes as
++// long as all that, and waits where it would go on to make the runtime (app_process) until init
++// sets sys.init.data_ready. Without a class path kept for this build and these APEXes it starts
++// where it always did.
++static Result<void> do_start_zygote_ahead(const BuiltinArguments& args) {
++    const std::string key = LinkerConfigurationKey();
++    std::string kept;
++    if (key.empty() || !android::base::ReadFileToString(kKeptClassPath, &kept) ||
++        !StartsWith(kept, key) || kept.size() == key.size() || kept.back() != '\n') {
++        return {};
++    }
++    Service* zygote = ServiceList::GetInstance().FindService("zygote");
++    if (zygote == nullptr) return {};
++    kept.erase(0, key.size());
++    if (auto result = ExportLines(kept, kKeptClassPath); !result.ok()) {
++        return result;
++    }
++    ahead_exports = kept;
++    setenv("ANDROID_ZYGOTE_AHEAD", "1", 1);
++    auto started = zygote->Start();
++    unsetenv("ANDROID_ZYGOTE_AHEAD");
++    return started;
++}
++
+ static Result<void> do_hostname(const BuiltinArguments& args) {
+     if (auto result = WriteFile("/proc/sys/kernel/hostname", args[1]); !result.ok()) {
+         return Error() << "Unable to write to /proc/sys/kernel/hostname: " << result.error();
+@@ -1456,6 +1510,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
+         {"setprop",                 {2,     2,    {true,   do_setprop}}},
+         {"setrlimit",               {3,     3,    {false,  do_setrlimit}}},
+         {"start",                   {1,     1,    {false,  do_start}}},
++        {"start_zygote_ahead",      {0,     0,    {false,  do_start_zygote_ahead}}},
+         {"stop",                    {1,     1,    {false,  do_stop}}},
+         {"swapon_all",              {0,     1,    {false,  do_swapon_all}}},
+         {"swapoff",                 {1,     1,    {false,  do_swapoff}}},
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index 5e10c5b381d82ce55a10b2ba6c024c3d9d240e5e..d318c4ef80ad13ad971c1476fbb1e2a05ae0c654 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -121,6 +121,9 @@ on early-init && property:ro.boot.bootchart.enabled=""
+ on init
+     sysclktz 0
+ 
++    # The mainline flags' files, which need the APEXes and /metadata: the zygote waits for them.
++    start mainline_aconfigd_init
++
+     # Mix device-specific information into the entropy pool
+     copy /proc/cmdline /dev/urandom
+     copy /proc/bootconfig /dev/urandom
+@@ -484,6 +487,9 @@ on init
+ 
+     export DOWNLOAD_CACHE /data/cache
+ 
++    # The zygote loads its libraries while the partitions, the HALs and /data get ready.
++    start_zygote_ahead
++
+     # This allows the ledtrig-transient properties to be created here so
+     # that they can be chown'd to system:system later on boot
+     write /sys/class/leds/vibrator/trigger "transient"
+@@ -688,9 +694,6 @@ on late-fs
+     chmod 0755 /sys/kernel/tracing
+     chmod 0755 /sys/kernel/debug/tracing
+ 
+-    # The mainline flags' files, which need the APEXes and /metadata: the zygote waits for them.
+-    start mainline_aconfigd_init
+-
+     # HALs required before storage encryption can get unlocked (FBE)
+     class_start early_hal
+ 
+@@ -787,6 +790,7 @@ on post-fs-data
+     load_exports /data/system/environ/classpath
+     wait_for_prop init.svc.mainline_aconfigd_init stopped
+     wait_for_prop odsign.verification.done 1
++    # A zygote started ahead (on init) goes on from here.
+     setprop sys.init.data_ready 0
+     start zygote
+ 

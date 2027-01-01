@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:43:45 +0800
+Subject: [PATCH] app_process: wait for init when it started the zygote ahead
+
+Init may start the zygote before /data is prepared, so that its libraries are
+loaded by then. It says so in the environment, and the zygote waits before it
+makes the runtime, which reads the persistent properties, the class path's
+packages and the directories in /data.
+---
+ cmds/app_process/app_main.cpp | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/cmds/app_process/app_main.cpp b/cmds/app_process/app_main.cpp
+index 4e41f2c1ac35aeb7fca364daf496d4f675011a2d..b1b0e44b42991beec8c40dfd0c58e1ea179eb4b7 100644
+--- a/cmds/app_process/app_main.cpp
++++ b/cmds/app_process/app_main.cpp
+@@ -14,6 +14,9 @@
+ #include <unistd.h>
+ 
+ #include <android-base/macros.h>
++#include <stdlib.h>
++#include <sys/system_properties.h>
++
+ #include <binder/IPCThreadState.h>
+ #include <hwbinder/IPCThreadState.h>
+ #include <utils/Log.h>
+@@ -170,8 +173,25 @@ static const char ABI_LIST_PROPERTY[] = "ro.product.cpu.abilist32";
+ static const char ZYGOTE_NICE_NAME[] = "zygote";
+ #endif
+ 
++// Init starts the zygote ahead of /data, to have its libraries loaded by the time the rest it needs is
++// there: the persistent properties, the flags and the directories in /data. Init then gives
++// sys.init.data_ready a value.
++static void waitForInit()
++{
++    if (getenv("ANDROID_ZYGOTE_AHEAD") == nullptr) {
++        return;
++    }
++    unsetenv("ANDROID_ZYGOTE_AHEAD");
++    uint32_t serial = 0;
++    while (__system_property_find("sys.init.data_ready") == nullptr) {
++        __system_property_wait(nullptr, serial, &serial, nullptr);
++    }
++}
++
+ int main(int argc, char* const argv[])
+ {
++    waitForInit();
++
+     if (!LOG_NDEBUG) {
+       String8 argv_String;
+       for (int i = 0; i < argc; ++i) {

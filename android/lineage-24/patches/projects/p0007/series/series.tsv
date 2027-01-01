@@ -74,3 +74,4 @@ patch	am-start-the-home-screen-s-process-while-the-system-gets-ready.patch
 patch	am-ask-for-the-home-screen-before-the-last-boot-phases.patch
 patch	SystemServer-load-the-native-services-beside-the-system-s-context.patch
 patch	om-keep-what-idmap2-answered-for-the-immutable-overlays.patch
+patch	app_process-wait-for-init-when-it-started-the-zygote-ahead.patch

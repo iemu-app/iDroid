@@ -9,3 +9,4 @@ patch	init-label-the-host-s-metadata-folder-first.patch
 patch	init-start-the-zygote-while-data-is-prepared.patch
 patch	init-keep-the-linker-configuration-of-the-active-APEXes.patch
 patch	init-make-the-zygote-s-class-path-beside-the-steps-before-it.patch
+patch	init-let-the-zygote-load-its-libraries-ahead-of-data.patch
