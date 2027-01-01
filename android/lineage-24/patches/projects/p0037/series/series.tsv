@@ -12,3 +12,4 @@ patch	init-make-the-zygote-s-class-path-beside-the-steps-before-it.patch
 patch	init-let-the-zygote-load-its-libraries-ahead-of-data.patch
 patch	init-lay-the-platform-s-flags-out-beside-the-APEXes.patch
 patch	init-let-the-zygote-go-on-as-soon-as-what-it-reads-is-there.patch
+patch	init-make-the-zygote-s-two-groups-before-it-starts.patch

@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:50:00 +0800
+Subject: [PATCH] init: make the zygote's two groups before it starts
+
+Started at the beginning of the stage, the zygote could be there before the
+cpuset and the cpuctl group its task_profiles name, and then stayed in the root
+groups.
+---
+ rootdir/init.rc | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index ee15d78c6659fc7fc6023e3fffb214c7daea198b..2c43bb33d41216f3a26a5be0193f84ab93f07bbd 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -132,6 +132,12 @@ on init
+     # The mainline flags' files, which need the APEXes and /metadata: the zygote waits for them.
+     start mainline_aconfigd_init
+ 
++    # The groups the zygote joins (its task_profiles) come before it; the others follow below.
++    mkdir /dev/cpuctl/top-app
++    mkdir /dev/cpuset/foreground
++    copy /dev/cpuset/cpus /dev/cpuset/foreground/cpus
++    copy /dev/cpuset/mems /dev/cpuset/foreground/mems
++
+     # The zygote loads its libraries while the partitions, the HALs and /data get ready.
+     export DOWNLOAD_CACHE /data/cache
+     start_zygote_ahead
+@@ -181,7 +187,6 @@ on init
+     # cpuctl hierarchy for devices using utilclamp
+     mkdir /dev/cpuctl/foreground
+     mkdir /dev/cpuctl/background
+-    mkdir /dev/cpuctl/top-app
+     mkdir /dev/cpuctl/rt
+     mkdir /dev/cpuctl/system
+     mkdir /dev/cpuctl/system-background
+@@ -393,10 +398,7 @@ on init
+ 
+     # sets up initial cpusets for ActivityManager
+     # this ensures that the cpusets are present and usable, but the device's
+-    # init.rc must actually set the correct cpus
+-    mkdir /dev/cpuset/foreground
+-    copy /dev/cpuset/cpus /dev/cpuset/foreground/cpus
+-    copy /dev/cpuset/mems /dev/cpuset/foreground/mems
++    # init.rc must actually set the correct cpus (the foreground group is made above)
+     mkdir /dev/cpuset/background
+     copy /dev/cpuset/cpus /dev/cpuset/background/cpus
+     copy /dev/cpuset/mems /dev/cpuset/background/mems

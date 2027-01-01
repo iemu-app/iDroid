@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 21:11:02 +0800
+Subject: [PATCH] SystemServer: take two long steps off the main thread behind
+ the home screen
+
+Creating the Health Connect service took 23 ms and reading the history of the
+network statistics 39 ms of the 230 ms between the home screen and the start of the
+user, with most processors idle. The one is created on the init thread pool while
+the services become ready, the other runs beside the other services' share of its
+phase.
+---
+ .../android/server/SystemServiceManager.java  | 56 ++++++++++++++++++-
+ .../java/com/android/server/SystemServer.java |  4 ++
+ 2 files changed, 59 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/SystemServiceManager.java b/services/core/java/com/android/server/SystemServiceManager.java
+index dd75a930415e536446a69f31198b46e3f1a87573..fec0abd8169f27769fde73bd7cb5dbfcea10264c 100644
+--- a/services/core/java/com/android/server/SystemServiceManager.java
++++ b/services/core/java/com/android/server/SystemServiceManager.java
+@@ -29,6 +29,7 @@ import android.os.Environment;
+ import android.os.SystemClock;
+ import android.os.Trace;
+ import android.os.UserHandle;
++import android.util.ArrayMap;
+ import android.util.ArraySet;
+ import android.util.Dumpable;
+ import android.util.EventLog;
+@@ -37,6 +38,7 @@ import android.util.SparseArray;
+ 
+ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.os.SystemServerClassLoaderFactory;
++import com.android.internal.util.ConcurrentUtils;
+ import com.android.internal.util.Preconditions;
+ import com.android.server.SystemService.TargetUser;
+ import com.android.server.SystemService.UserCompletedEventType;
+@@ -108,10 +110,18 @@ public final class SystemServiceManager implements Dumpable {
+     private long mRuntimeStartElapsedTime;
+     private long mRuntimeStartUptime;
+ 
++    // Reads the history of the network statistics in PHASE_ACTIVITY_MANAGER_READY, under a lock of its
++    // own. That takes longer than what all the other services do in the phase, so it runs beside them.
++    private static final String NETWORK_STATS_CLASS =
++            "com.android.server.NetworkStatsServiceInitializer";
++
+     // Services that should receive lifecycle events.
+     private List<SystemService> mServices;
+     private Set<String> mServiceClassnames;
+ 
++    // Services that another thread creates, by class name, until they are started.
++    private final ArrayMap<String, Future<SystemService>> mCreatedAhead = new ArrayMap<>();
++
+     private int mCurrentPhase = -1;
+ 
+     private UserManagerInternal mUserManagerInternal;
+@@ -152,11 +162,44 @@ public final class SystemServiceManager implements Dumpable {
+      */
+     @android.ravenwood.annotation.RavenwoodKeep
+     public SystemService startService(String className) {
++        final SystemService created = takeCreatedAhead(className);
++        if (created != null) {
++            Slog.i(TAG, "Starting " + className);
++            startService(created);
++            return created;
++        }
+         final Class<SystemService> serviceClass = loadClassFromLoader(className,
+                 this.getClass().getClassLoader());
+         return startService(serviceClass);
+     }
+ 
++    /**
++     * Creates a service on a thread of the {@link SystemServerInitThreadPool}, beside what this
++     * thread does until it starts the service with {@link #startService(String)}. The service must
++     * not need the looper of the thread that creates it, and what its constructor uses must be
++     * there when this is called. Where creating it fails, startService creates it.
++     *
++     * @param className the class name, as for {@link #startService(String)}.
++     */
++    public void createServiceAhead(String className) {
++        mCreatedAhead.put(className, SystemServerInitThreadPool.submit(() -> {
++            try {
++                return loadClassFromLoader(className, SystemServiceManager.class.getClassLoader())
++                        .getConstructor(Context.class).newInstance(mContext);
++            } catch (ReflectiveOperationException | RuntimeException e) {
++                Slog.w(TAG, "Not created ahead: " + className, e);
++                return null;
++            }
++        }, "Create " + className));
++    }
++
++    @Nullable
++    private SystemService takeCreatedAhead(String className) {
++        final Future<SystemService> creation = mCreatedAhead.remove(className);
++        return creation == null ? null
++                : ConcurrentUtils.waitForFutureNoInterrupt(creation, "Creating " + className);
++    }
++
+     /**
+      * Starts a service by class name and standalone jar path where the service lives.
+      *
+@@ -314,9 +357,15 @@ public final class SystemServiceManager implements Dumpable {
+             final int serviceLen = mServices.size();
+             ArrayList<SystemService> serialServices = new ArrayList<>();
+             ArrayList<SystemService> parallelServices = new ArrayList<>();
++            Future<?> networkStats = null;
+             for (int i = 0; i < serviceLen; i++) {
+                 final SystemService service = mServices.get(i);
+-                if (!Flags.parallelizeOnbootphase() || service.getBootPhaseSerial(mCurrentPhase)) {
++                if (phase == SystemService.PHASE_ACTIVITY_MANAGER_READY
++                        && NETWORK_STATS_CLASS.equals(service.getClass().getName())) {
++                    networkStats = SystemServerInitThreadPool.submit(
++                            () -> service.onBootPhase(phase),
++                            "OnBootPhase_" + phase + "_" + NETWORK_STATS_CLASS);
++                } else if (!Flags.parallelizeOnbootphase() || service.getBootPhaseSerial(mCurrentPhase)) {
+                     serialServices.add(service);
+                 } else {
+                     parallelServices.add(service);
+@@ -362,6 +411,11 @@ public final class SystemServiceManager implements Dumpable {
+                     }
+                 }
+             }
++            if (networkStats != null) {
++                t.traceBegin("WaitForNetworkStats");
++                ConcurrentUtils.waitForFutureNoInterrupt(networkStats, NETWORK_STATS_CLASS);
++                t.traceEnd();
++            }
+         } finally {
+             t.traceEnd();
+         }
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index aa48eb6474091a1263eb3840aa54fb0a011e4e34..b9eac71ea981dde89929da390c52a716dbca2fc1 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -3240,6 +3240,10 @@ public final class SystemServer implements Dumpable {
+             t.traceEnd();
+         }
+ 
++        // Started behind the home screen (startServicesBehindHome). Its dozens of helpers take longer
++        // to create than any other service's there.
++        mSystemServiceManager.createServiceAhead(HEALTHCONNECT_MANAGER_SERVICE_CLASS);
++
+         t.traceBegin("StartBootPhaseSystemServicesReady");
+         mSystemServiceManager.startBootPhase(t, SystemService.PHASE_SYSTEM_SERVICES_READY);
+         t.traceEnd();

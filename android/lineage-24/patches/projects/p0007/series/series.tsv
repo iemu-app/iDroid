@@ -81,3 +81,5 @@ patch	app_process-link-the-native-services-while-waiting-for-init.patch
 patch	SettingsProvider-do-not-read-every-flag-s-default-on-a-user-build.patch
 patch	am-let-the-home-screen-show-before-the-last-boot-phases.patch
 patch	AndroidRuntime-leave-profiles-out-where-nothing-reads-them.patch
+patch	am-check-the-build-s-consistency-off-the-handler-that-unlocks-the-us.patch
+patch	SystemServer-take-two-long-steps-off-the-main-thread-behind-the-home.patch

@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 21:11:02 +0800
+Subject: [PATCH] am: check the build's consistency off the handler that
+ unlocks the user
+
+Build.isBuildConsistent reads the compatibility matrices of all partitions, 60 ms.
+It was posted to the activity manager's handler while the boot ended, and the
+unlock of the system user, which every application but the home screen waits for,
+queued behind it.
+---
+ .../java/com/android/server/am/ActivityManagerService.java    | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 9f3826429a9c32c6c3d46ed0f08d0ac8c251663f..4e6b00751523f43eca59337af98f6a2480c77698 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -9931,7 +9931,9 @@ public class ActivityManagerService extends IActivityManager.Stub
+                 }
+             }
+ 
+-            mHandler.post(mAtmInternal::showSystemReadyErrorDialogsIfNeeded);
++            // Reading what the partitions expect of each other takes 60 ms, and this handler is the
++            // one that unlocks the user next.
++            BackgroundThread.getHandler().post(mAtmInternal::showSystemReadyErrorDialogsIfNeeded);
+ 
+             if (isBootingSystemUser) {
+                 // Need to send the broadcasts for the system user here because
