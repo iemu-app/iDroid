@@ -1523,6 +1523,8 @@ struct Config final {
 	bool words_only{};
 	/* Run only the row about IC IVAU in rewritten code. */
 	bool code_synchronize_only{};
+	/* Run only the branches from one library into another. */
+	bool cross_library_only{};
 	std::size_t starts{12}, interior{8}, sp_sites{6}, site_cases{4};
 	/* Cases the stepped-trace row follows, and the longest stepped run it
 	 * records (a case that takes more is left out). */
@@ -1573,6 +1575,9 @@ struct Config final {
 			c.words_only = std::strtoul(argv[i + 1], nullptr, 0) != 0;
 		else if (key == "--code-synchronize-only")
 			c.code_synchronize_only =
+				std::strtoul(argv[i + 1], nullptr, 0) != 0;
+		else if (key == "--cross-library-only")
+			c.cross_library_only =
 				std::strtoul(argv[i + 1], nullptr, 0) != 0;
 		else if (key == "--library")
 			c.library = std::strtol(argv[i + 1], nullptr, 0);
@@ -8386,14 +8391,14 @@ int main(int argc, char **argv)
 	 * the build's: one run of it, with the scenarios of the whole set. */
 	if (cfg.rows.empty() ?
 		    (cfg.library < 0 && !cfg.fixture_only && !cfg.words_only &&
-		     !cfg.code_synchronize_only) :
+		     !cfg.code_synchronize_only && !cfg.cross_library_only) :
 		    row_selected(cfg.rows, "binder_page_states")) {
 		++rows_run;
 		binder_page_states_stay_within_the_ring();
 	}
 	for (const auto &file : libraries) {
-		if (cfg.library >= 0 &&
-		    static_cast<long>(file.index) != cfg.library)
+		if (cfg.cross_library_only || (cfg.library >= 0 &&
+		    static_cast<long>(file.index) != cfg.library))
 			continue;
 		/* The rows are the fixture library's. */
 		if ((!cfg.rows.empty() || cfg.fixture_only) &&
@@ -8555,7 +8560,8 @@ int main(int argc, char **argv)
 	}
 	/* The release's own libraries hold IC IVAU (the instruction cache flush
 	 * of the runtime's JIT); a set with none leaves the row nothing to judge. */
-	if (cfg.library < 0 && !cfg.words_only && !cfg.fixture_only)
+	if (cfg.library < 0 && !cfg.words_only && !cfg.fixture_only &&
+	    !cfg.cross_library_only)
 		require(code_synchronization_sites_seen != 0);
 	if (cfg.code_synchronize_only)
 		return 0;
