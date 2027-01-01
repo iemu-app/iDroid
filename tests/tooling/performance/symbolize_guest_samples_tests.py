@@ -228,24 +228,23 @@ class SymbolizeGuestSamplesTests(unittest.TestCase):
 
     def test_aot_offsets_name_their_library_and_function(self) -> None:
         # One library unit at 4096: the exits its functions share, `first`
-        # at 4160 and `second` at 4352, then (from 8192) its entry table of
-        # 16-bit entries with one anchor per text page.
+        # at 4160 and `second` at 4352, then (from 8192) its entry table: one
+        # group of sixteen words, a byte for each, then their anchor.
         unit, first, second, table = 4096, 4160, 4352, 8192
-        anchors, hash_at, slots = 12288, 16384, 16
+        hash_at, slots = 16384, 16
         blob = bytearray(hash_at + 16 * slots)
-        struct.pack_into("<8sIIIIIIII", blob, 0, b"UMLAOT1C", 4, 256, 1,
+        struct.pack_into("<8sIIIIIIII", blob, 0, b"UMLAOT20", 5, 256, 1,
                          256, 512, hash_at, slots, 0)
         struct.pack_into("96s", blob, 256, b"/system/lib64/libdemo.so")
         struct.pack_into("<QQIIIIQIIII", blob, 256 + 152, TEXT_VADDR,
                          TEXT_VADDR + 64, table, 16, 0, 1, TEXT_VADDR + 64,
                          16, 0, unit, 0)
         anchor = first - 4
-        struct.pack_into("<i", blob, anchors, anchor - anchors)
-        struct.pack_into("<H", blob, table, (first - anchor) // 4)
+        struct.pack_into("<i", blob, table + 16, anchor - table)
+        blob[table] = (first - anchor) // 4
         # Every word of `second` has an entry, 16 bytes of native code each.
         for word in range(8):
-            struct.pack_into("<H", blob, table + 2 * (8 + word),
-                             (second + 16 * word - anchor) // 4)
+            blob[table + 8 + word] = (second + 16 * word - anchor) // 4
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             library = root / "system/lib64/libdemo.so"

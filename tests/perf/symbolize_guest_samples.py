@@ -379,11 +379,14 @@ class AotLibrary:
 
 class AotBlob:
     """The libraries of an AOT blob and the native code of their guest words
-    (tools/aot/rewrite.py: build_blob, Library.fill_entry16)."""
+    (tools/aot/rewrite.py: build_blob, Library.fill_entries)."""
 
     HEADER = "<8sIIIIIIII"
     RECORD_SIZE = 256
-    ROW_WORDS = 1024
+    # The source words of a group of entries, and the bytes of its record: one
+    # for each word, then the anchor they count from.
+    GROUP_WORDS = 16
+    GROUP_RECORD = GROUP_WORDS + 4
 
     def __init__(self, path: pathlib.Path):
         self.data = path.read_bytes()
@@ -418,15 +421,16 @@ class AotBlob:
 
     def native(self, library: AotLibrary, word: int) -> int | None:
         """The blob offset of a guest word's native code, or None."""
-        (entry,) = struct.unpack_from("<H", self.data, library.table_offset + 2 * word)
+        group, index = divmod(word, self.GROUP_WORDS)
+        record = library.table_offset + self.GROUP_RECORD * group
+        entry = self.data[record + index]
         if entry == 0:
             return None
-        anchors = library.table_offset + ((2 * library.table_words + 4095) & ~4095)
-        (relative,) = struct.unpack_from("<i", self.data, anchors + 4 * (word // 1024))
-        native = anchors + relative + 4 * entry
-        if entry == word % self.ROW_WORDS + 1 and self._row_page(library, word // self.ROW_WORDS):
-            # A page of a wide function reaches its words through a row of
-            # branches: follow the word's branch.
+        (anchor,) = struct.unpack_from("<i", self.data, record + self.GROUP_WORDS)
+        native = record + anchor + 4 * entry
+        if entry == index + 1 and self._row_group(record):
+            # A group spread too far apart reaches its words through a row
+            # of branches: follow the word's branch.
             (instruction,) = struct.unpack_from("<I", self.data, native)
             if instruction & 0xFC000000 == 0x14000000:
                 imm = instruction & 0x03FFFFFF
@@ -435,33 +439,22 @@ class AotBlob:
                 native += 4 * imm
         return native
 
-    def _row_page(self, library: AotLibrary, page: int) -> bool:
-        first = page * self.ROW_WORDS
-        count = min(self.ROW_WORDS, library.table_words - first)
-        entries = array.array("H")
-        at = library.table_offset + 2 * first
-        entries.frombytes(self.data[at : at + 2 * count])
+    def _row_group(self, record: int) -> bool:
+        entries = self.data[record : record + self.GROUP_WORDS]
         return all(entry in (0, index + 1) for index, entry in enumerate(entries))
 
     def _bounds(self, library: AotLibrary) -> tuple[int, int]:
         if library.bounds is None:
-            entries = array.array("H")
-            entries.frombytes(
-                self.data[library.table_offset : library.table_offset + 2 * library.table_words]
-            )
             low, high = library.unit_end, library.unit_offset
-            for page in range(0, library.table_words, self.ROW_WORDS):
-                chunk = entries[page : page + self.ROW_WORDS]
-                if not any(chunk):
+            for first in range(0, library.table_words, self.GROUP_WORDS):
+                record = library.table_offset + self.GROUP_RECORD * (first // self.GROUP_WORDS)
+                entries = self.data[record : record + self.GROUP_WORDS]
+                if not any(entries):
                     continue
-                words = [page + index for index, entry in enumerate(chunk) if entry]
                 natives = [
-                    self.native(library, word)
-                    for word in (
-                        words
-                        if self._row_page(library, page // self.ROW_WORDS)
-                        else (words[0], words[-1])
-                    )
+                    self.native(library, first + index)
+                    for index, entry in enumerate(entries)
+                    if entry
                 ]
                 low = min(low, *natives)
                 high = max(high, *natives)
