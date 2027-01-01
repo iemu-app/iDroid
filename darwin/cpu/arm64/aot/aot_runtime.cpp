@@ -1283,14 +1283,12 @@ Target answer_lookup(const CrossTable *table, const CrossTable::Entry *found,
 				UML_AOT_COUNT(cross_hits, 1);
 				const auto *const code =
 					uml_aot_blob + library.unit_offset + native;
-				table->answers[CrossTable::answer_slot(address)] = {
-					.address = address,
-					.stamp = table->stamp,
+				table->keep({.key = address ^ table->stamp,
 					.native = code,
 					.bias = entry.bias,
 					.pages = entry.pages,
 					.page = entry.pages +
-						(offset - library.table_base) / page_size};
+						(offset - library.table_base) / page_size});
 				return {code, &entry};
 			}
 		}
@@ -1313,6 +1311,19 @@ Target lookup(const CrossTable *table, std::uint64_t address) noexcept
 }
 
 } // namespace
+
+void CrossTable::keep(const CrossAnswer &answer) const noexcept
+{
+	const auto address = answer.key ^ stamp;
+	/* No instance reaches the stamp's bits, and the thunk asks for an address
+	 * that does. */
+	if ((address >> stamp_shift) != 0)
+		return;
+	auto &set = answers[answer_set(address)];
+	if (set[0].key != answer.key)
+		set[1] = set[0];
+	set[0] = answer;
+}
 
 const CrossTable::Entry *CrossTable::find_by_scan(
 	std::uint64_t address) const noexcept
@@ -2532,7 +2543,13 @@ std::uint64_t Binder::answer_stamp(unsigned long generation,
 			if (kept.stamp != 0 && kept.generation == generation &&
 			    kept.epoch == epoch_)
 				return kept.stamp;
-	const auto stamp = ++last_stamp_;
+	if (last_stamp_ == last_possible_stamp) {
+		/* The numbers start over, and so nothing kept may stand. */
+		cross_.answers.fill({});
+		kept_stamps_.fill({});
+		last_stamp_ = 0;
+	}
+	const auto stamp = ++last_stamp_ << CrossTable::stamp_shift;
 	if (synced) {
 		kept_stamps_[next_kept_] = {generation, epoch_, stamp};
 		next_kept_ = (next_kept_ + 1) % kept_stamps_.size();

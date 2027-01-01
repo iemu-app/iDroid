@@ -142,9 +142,9 @@ struct BinderTables final {
 	return tables;
 }
 /* What one executor's entry loop holds besides its binder's tables: the
- * binder object, 32 KiB of it kept answers, and the table of short entries
+ * binder object, 128 KiB of it kept answers, and the table of short entries
  * (aot_entry_loop.hpp holds the loop's state to it). */
-inline constexpr std::size_t entry_state_allowance = 112U * 1024U;
+inline constexpr std::size_t entry_state_allowance = 208U * 1024U;
 /* What one more executor that enters rewritten code holds (its binder's
  * tables for the capacity and ring this build was made with, and its entry
  * loop's state), and what the process holds once (the verdict table the
@@ -231,23 +231,22 @@ struct Target final {
 	const CrossEntry *entry;
 };
 
-/* An answer of a cross-library lookup that is kept: the guest address, the
- * table's stamp when it was given, and what the generated thunk goes on with.
- * It holds while the table has that stamp and the state byte of the address's
- * text page (`page`, one of `pages`) is set, which the thunk tests each time,
- * as a branch inside a library does. */
+/* An answer of a cross-library lookup that is kept: its key (the guest address,
+ * below 2^48, with the table's stamp when it was given in the bits above) and
+ * what the generated thunk goes on with. It holds while the table has that
+ * stamp and the state byte of the address's text page (`page`, one of `pages`)
+ * is set, which the thunk tests each time, as a branch inside a library does. */
 struct alignas(64) CrossAnswer final {
-	std::uint64_t address;
-	std::uint64_t stamp;
+	std::uint64_t key;
 	const void *native;
 	std::uint64_t bias;
 	const std::uint8_t *pages;
 	const std::uint8_t *page;
 };
 static_assert(sizeof(CrossAnswer) == 64 &&
-	offsetof(CrossAnswer, address) == 0 && offsetof(CrossAnswer, stamp) == 8 &&
-	offsetof(CrossAnswer, native) == 16 && offsetof(CrossAnswer, bias) == 24 &&
-	offsetof(CrossAnswer, pages) == 32 && offsetof(CrossAnswer, page) == 40);
+	offsetof(CrossAnswer, key) == 0 && offsetof(CrossAnswer, native) == 8 &&
+	offsetof(CrossAnswer, bias) == 16 && offsetof(CrossAnswer, pages) == 24 &&
+	offsetof(CrossAnswer, page) == 32);
 
 /* What rewritten code asks the host for, and the libraries it may branch to
  * without leaving: the instances of the entered address space. The first
@@ -331,19 +330,28 @@ struct CrossTable final {
 	 * left in a slot cannot change an answer, and it learns a slot only
 	 * from the answer of the search that found it. */
 	mutable std::array<std::uint8_t, hint_slots> hint{};
-	/* Which answers hold: those given while the table had this stamp. Never
-	 * 0, the stamp of a record no answer was written to. */
-	std::uint64_t stamp{1};
-	/* The last answer for each value of an address's low word bits. lookup()
+	/* Which answers hold: those given while the table had this stamp, a
+	 * number in the bits an address leaves free (stamp_shift). Never 0, what
+	 * a record no answer was written to has there. */
+	static constexpr unsigned stamp_shift = 48;
+	std::uint64_t stamp{std::uint64_t{1} << stamp_shift};
+	/* The last two answers of each set of addresses, the newer first. A set
+	 * is chosen by the address's word bits folded with higher ones, which
+	 * keeps apart what libraries hold at the same place in a page. lookup()
 	 * writes them, and the thunk takes one without a host call. */
-	static constexpr unsigned answer_bits = 9;
-	[[nodiscard]] static constexpr std::size_t answer_slot(
+	static constexpr unsigned answer_set_bits = 10;
+	static constexpr unsigned answer_fold = 13;
+	static constexpr std::size_t answer_ways = 2;
+	[[nodiscard]] static constexpr std::size_t answer_set(
 		std::uint64_t address) noexcept
 	{
-		return static_cast<std::size_t>(address >> 2U) &
-			((std::size_t{1} << answer_bits) - 1);
+		return static_cast<std::size_t>(
+			(address ^ (address >> answer_fold)) >> 2U) &
+			((std::size_t{1} << answer_set_bits) - 1);
 	}
-	mutable std::array<CrossAnswer, std::size_t{1} << answer_bits> answers{};
+	using AnswerSet = std::array<CrossAnswer, answer_ways>;
+	mutable std::array<AnswerSet, std::size_t{1} << answer_set_bits> answers{};
+	void keep(const CrossAnswer &answer) const noexcept;
 };
 static_assert(std::is_standard_layout_v<CrossTable>);
 /* The generated thunks read the first four members, and the entry the host
@@ -580,6 +588,7 @@ private:
 	std::array<KeptStamp, 16> kept_stamps_{};
 	std::size_t next_kept_{};
 	std::uint64_t last_stamp_{1};
+	static constexpr std::uint64_t last_possible_stamp = 0xFFFF;
 	[[nodiscard]] std::uint64_t answer_stamp(unsigned long generation,
 		std::uint64_t code_changes) noexcept;
 };

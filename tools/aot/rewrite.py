@@ -77,12 +77,13 @@ REFILL_FRAME = 0x2a0
 # in aot_runtime.hpp) the generated thunks call through.
 XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS, XTAB_CROSS = 0, 8, 16, 24
 # The answers of earlier lookups, and the stamp that says which of them hold:
-# 2^ANSWER_BITS records of 2^ANSWER_SHIFT bytes (CrossAnswer in
-# aot_runtime.hpp), one for each value of the target's low word bits.
+# 2^ANSWER_SET_BITS sets of two records of 2^ANSWER_SHIFT bytes (CrossAnswer in
+# aot_runtime.hpp). The target's word bits, folded with those ANSWER_FOLD
+# higher, choose the set; a record's key is its address with the stamp in the
+# bits from STAMP_SHIFT up.
 XTAB_STAMP, XTAB_ANSWERS = 5680, 5696
-ANSWER_BITS, ANSWER_SHIFT = 9, 6
-ANSWER_ADDRESS, ANSWER_STAMP, ANSWER_NATIVE = 0, 8, 16
-ANSWER_BIAS, ANSWER_PAGES, ANSWER_PAGE = 24, 32, 40
+ANSWER_SET_BITS, ANSWER_SHIFT, ANSWER_FOLD, STAMP_SHIFT = 10, 6, 13, 48
+ANSWER_KEY, ANSWER_NATIVE, ANSWER_BIAS, ANSWER_PAGES, ANSWER_PAGE = 0, 8, 16, 24, 32
 # The block the page-crossing thunk pushes below the refill frame for the
 # host routine that performs the access: the guest's x19-x23 and x29, which
 # live in host registers a callee keeps (darwin/cpu/arm64/aot/aot_frame.h).
@@ -2808,21 +2809,28 @@ def emit_exits(asm: A.Assembler, library: "Library") -> None:
     # A call into another library and the return from it both come here, and
     # most go where an earlier one went: the host keeps each answer in the
     # table, and one that is there is taken without saving the registers a
-    # host call needs. It holds when its address is the target, its stamp the
-    # table's, and the state byte of the target's text page still set.
+    # host call needs. It holds when its key is the target with the table's
+    # stamp and the state byte of the target's text page is still set. Either
+    # record of the target's set may have it; a target that reaches the
+    # stamp's bits is the host's.
     asm.label("XLIB")
-    asm.word(A.ldr_x(T1, 31, SLOT_XTAB))
-    asm.word(A.ubfx(T2, T0, 2, ANSWER_BITS))
-    asm.word(A.add_reg(T1, T1, T2, amount=ANSWER_SHIFT))
-    asm.word(A.ldr_x(T2, T1, XTAB_ANSWERS + ANSWER_ADDRESS))
-    asm.word(A.eor_reg(T2, T2, T0))
+    asm.word(A.ubfx(T2, T0, STAMP_SHIFT, 64 - STAMP_SHIFT))
     asm.cbz(T2, "XLIB_ASK", sf=1, nz=True)
     asm.word(A.str_x(T0, 31, SLOT_LR))
-    asm.word(A.ldr_x(T0, 31, SLOT_XTAB))
-    asm.word(A.ldr_x(T0, T0, XTAB_STAMP))
-    asm.word(A.ldr_x(T2, T1, XTAB_ANSWERS + ANSWER_STAMP))
+    asm.word(A.ldr_x(T2, 31, SLOT_XTAB))
+    asm.word(A.eor_reg(T1, T0, T0, shift=1, amount=ANSWER_FOLD))
+    asm.word(A.ubfx(T1, T1, 2, ANSWER_SET_BITS))
+    asm.word(A.add_reg(T1, T2, T1, amount=ANSWER_SHIFT + 1))
+    asm.word(A.ldr_x(T2, T2, XTAB_STAMP))
+    asm.word(A.eor_reg(T0, T0, T2))
+    asm.word(A.ldr_x(T2, T1, XTAB_ANSWERS + ANSWER_KEY))
+    asm.word(A.eor_reg(T2, T2, T0))
+    asm.cbz(T2, "XLIB_KEPT", sf=1, nz=False)
+    asm.word(A.add_imm(T1, T1, 1 << ANSWER_SHIFT))
+    asm.word(A.ldr_x(T2, T1, XTAB_ANSWERS + ANSWER_KEY))
     asm.word(A.eor_reg(T2, T2, T0))
     asm.cbz(T2, "XLIB_STALE", sf=1, nz=True)
+    asm.label("XLIB_KEPT")
     asm.word(A.ldr_x(T2, T1, XTAB_ANSWERS + ANSWER_PAGE))
     asm.word(A.ldrb_w(T2, T2, 0))
     asm.cbz(T2, "XLIB_STALE", sf=0, nz=False)

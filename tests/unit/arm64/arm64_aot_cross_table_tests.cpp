@@ -53,7 +53,7 @@ static_assert(offsetof(Table, count) == 32 && offsetof(Table, entries) == 40);
 static_assert(Table::capacity == 128);
 static_assert(Table::hint_slots == 512);
 static_assert(offsetof(Table, stamp) == 5680 && offsetof(Table, answers) == 5696);
-static_assert(sizeof(Table) == 5696 + 512 * 64);
+static_assert(sizeof(Table) == 5696 + 1024 * 2 * 64);
 
 constexpr std::uint64_t max_address = ~std::uint64_t{0};
 
@@ -614,18 +614,24 @@ bool binder_tables_answer_like_the_scan()
 		require(after_find.cross_hits == native);
 		require(after_find.cross_misses == none);
 		/* What the table kept is what a lookup answers now, in the slot the
-		 * generated thunk looks in. */
+		 * generated thunk looks in. Looking one up again moves it to the
+		 * front of its set, so they are read from a copy. */
 		std::size_t kept = 0;
-		for (std::size_t slot = 0; slot < table.answers.size(); ++slot) {
-			const auto &answer = table.answers[slot];
-			if (answer.stamp != table.stamp)
-				continue;
-			const auto want = aot::lookup_by_scan(&table, answer.address);
-			require(want.native != nullptr && want.native == answer.native);
-			require(want.entry->bias == answer.bias &&
-				want.entry->pages == answer.pages && *answer.page != 0);
-			require(aot::CrossTable::answer_slot(answer.address) == slot);
-			++kept;
+		const std::vector<aot::CrossTable::AnswerSet> sets{
+			table.answers.begin(), table.answers.end()};
+		for (std::size_t set = 0; set < sets.size(); ++set) {
+			for (const auto &answer : sets[set]) {
+				const auto address = answer.key ^ table.stamp;
+				if (address >> aot::CrossTable::stamp_shift != 0)
+					continue;
+				const auto want = aot::lookup_by_scan(&table, address);
+				require(want.native != nullptr && want.native == answer.native);
+				require(want.entry->bias == answer.bias &&
+					want.entry->pages == answer.pages && *answer.page != 0);
+				require(aot::CrossTable::answer_set(address) == set);
+				++kept;
+			}
+			require(sets[set][0].key == 0 || sets[set][0].key != sets[set][1].key);
 		}
 		require(kept > 0);
 		/* Another address space's answers are told apart, this one's are
@@ -639,6 +645,29 @@ bool binder_tables_answer_like_the_scan()
 		require(binder.bind_for_test(generation, libraries[0],
 			std::uint64_t{0x70} << 40));
 		require(binder.cross(generation, 0).stamp != stamp);
+		/* The stamps are numbered in 16 bits. When they start over, what was
+		 * kept under an earlier use of a number is gone. */
+		if (size == 1) {
+			const auto &used = binder.cross(generation, 0);
+			const auto first = used.stamp;
+			const auto at = placed[0].bias + placed[0].span.base;
+			std::uint64_t asked = at;
+			for (; asked < placed[0].bias + placed[0].span.end &&
+			     table.lookup(&table, asked).native == nullptr; asked += 4)
+				;
+			require(table.lookup(&table, asked).native != nullptr);
+			used.keep({.key = asked ^ first, .native = used.entries.data()});
+			bool over = false;
+			for (std::uint64_t changes = 1; changes <= 0x10001 && !over; ++changes) {
+				const auto next = binder.cross(generation, changes).stamp;
+				require(next != 0 && (next & ((std::uint64_t{1} << 48) - 1)) == 0);
+				over = next == first;
+			}
+			require(over);
+			for (const auto &set : binder.cross(generation, 0).answers)
+				for (const auto &answer : set)
+					require(answer.key != (asked ^ first));
+		}
 		hits += native;
 		for (const auto address : asks)
 			if (table.find_by_scan(address) == nullptr)

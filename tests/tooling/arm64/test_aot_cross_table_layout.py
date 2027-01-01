@@ -42,12 +42,11 @@ PINNED = {
     ("CrossTable", "cross"): 24,
     ("CrossTable", "stamp"): 5680,
     ("CrossTable", "answers"): 5696,
-    ("CrossAnswer", "address"): 0,
-    ("CrossAnswer", "stamp"): 8,
-    ("CrossAnswer", "native"): 16,
-    ("CrossAnswer", "bias"): 24,
-    ("CrossAnswer", "pages"): 32,
-    ("CrossAnswer", "page"): 40,
+    ("CrossAnswer", "key"): 0,
+    ("CrossAnswer", "native"): 8,
+    ("CrossAnswer", "bias"): 16,
+    ("CrossAnswer", "pages"): 24,
+    ("CrossAnswer", "page"): 32,
     ("CrossEntry", "bias"): 16,
     ("CrossEntry", "pages"): 24,
 }
@@ -166,18 +165,21 @@ def emitted_offsets(tools: pathlib.Path) -> dict:
     assert len(entry_loads) >= 2, entry_loads
     emitted[("CrossEntry", "bias")] = entry_loads[0]
     emitted[("CrossEntry", "pages")] = entry_loads[1]
-    # Before it asks, the thunk reads a kept answer through T1 (its address,
-    # stamp, the state byte of its page, then the bias, page states and code it
-    # goes on with) and the table's stamp through T0. The first answer's address
-    # is the displacement of the array.
+    # Before it asks, the thunk reads the table's stamp through T2 and a kept
+    # answer through T1: the key of either record of the set, then the state
+    # byte of its page, the bias, page states and code it goes on with. The
+    # first key is the displacement of the array.
     kept = unit[
         library.asm.label_address("XLIB") // 4 : library.asm.label_address("XLIB_STALE") // 4
     ]
     loads = [load for load in (load_register_offset(word) for word in kept) if load]
     answer = [load[2] for load in loads if load[1] == rewrite.T1]
-    (emitted[("CrossTable", "stamp")],) = [load[2] for load in loads if load[1] == rewrite.T0]
+    (emitted[("CrossTable", "stamp")],) = [
+        load[2] for load in loads if load[1] == rewrite.T2 and load[2] != 0
+    ]
     emitted[("CrossTable", "answers")] = answer[0]
-    for member, offset in zip(("address", "stamp", "page", "bias", "pages", "native"), answer, strict=True):
+    assert answer[1] == answer[0], answer
+    for member, offset in zip(("key", "page", "bias", "pages", "native"), answer[1:], strict=True):
         emitted[("CrossAnswer", member)] = offset - answer[0]
     return emitted
 
@@ -196,10 +198,9 @@ class CrossTableLayoutTests(unittest.TestCase):
             "  offsetof(CrossTable, mops) == 16 &&\n"
             "  offsetof(CrossTable, cross) == %s &&\n"
             "  offsetof(CrossTable, stamp) == 5680 && offsetof(CrossTable, answers) == 5696);\n"
-            "static_assert(offsetof(CrossAnswer, address) == 0 &&\n"
-            "  offsetof(CrossAnswer, stamp) == 8 && offsetof(CrossAnswer, native) == 16 &&\n"
-            "  offsetof(CrossAnswer, bias) == 24 && offsetof(CrossAnswer, pages) == 32 &&\n"
-            "  offsetof(CrossAnswer, page) == 40);\n"
+            "static_assert(offsetof(CrossAnswer, key) == 0 &&\n"
+            "  offsetof(CrossAnswer, native) == 8 && offsetof(CrossAnswer, bias) == 16 &&\n"
+            "  offsetof(CrossAnswer, pages) == 24 && offsetof(CrossAnswer, page) == 32);\n"
             "static_assert(offsetof(CrossEntry, bias) == 16 &&\n"
             "  offsetof(CrossEntry, pages) == 24);\n"
         )
