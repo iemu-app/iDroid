@@ -2086,7 +2086,7 @@ class AotTests(unittest.TestCase):
                 self.run_check(),
                 "the installed AOT artifact is not the accepted one",
                 "the packaged AOT blob cannot be compared",
-                "layout mark UMLAOT20 requires at least version 4, found 3",
+                "layout mark UMLAOT21 requires at least version 4, found 3",
             )
 
     def test_a_dirty_generator_input_fails(self) -> None:

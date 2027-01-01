@@ -1639,7 +1639,7 @@ class EntryTableTests(unittest.TestCase):
         blob, manifest = rewrite.build_blob(
             [unit], self.layout, "entry-table-row", False, **RELEASE
         )
-        self.assertEqual(blob[:8], b"UMLAOT20")
+        self.assertEqual(blob[:8], b"UMLAOT21")
         self.assertEqual(struct.unpack_from("<I", blob, 8)[0], rewrite.BLOB_VERSION)
         self.assertEqual(struct.unpack_from("<I", blob, 36)[0], 0)
         self.assertEqual(manifest["refused"], [])

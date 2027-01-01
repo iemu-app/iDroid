@@ -231,11 +231,30 @@ struct Target final {
 	const CrossEntry *entry;
 };
 
+/* An answer of a cross-library lookup that is kept: the guest address, the
+ * table's stamp when it was given, and what the generated thunk goes on with.
+ * It holds while the table has that stamp and the state byte of the address's
+ * text page (`page`, one of `pages`) is set, which the thunk tests each time,
+ * as a branch inside a library does. */
+struct alignas(64) CrossAnswer final {
+	std::uint64_t address;
+	std::uint64_t stamp;
+	const void *native;
+	std::uint64_t bias;
+	const std::uint8_t *pages;
+	const std::uint8_t *page;
+};
+static_assert(sizeof(CrossAnswer) == 64 &&
+	offsetof(CrossAnswer, address) == 0 && offsetof(CrossAnswer, stamp) == 8 &&
+	offsetof(CrossAnswer, native) == 16 && offsetof(CrossAnswer, bias) == 24 &&
+	offsetof(CrossAnswer, pages) == 32 && offsetof(CrossAnswer, page) == 40);
+
 /* What rewritten code asks the host for, and the libraries it may branch to
  * without leaving: the instances of the entered address space. The first
  * four members are called by the generated refill, lookup, MOPS and
- * page-crossing thunks (tools/aot/rewrite.py: XTAB_*); `count` and
- * `entries` follow, and everything after `entries` is the host's alone.
+ * page-crossing thunks (tools/aot/rewrite.py: XTAB_*), and the cross-library
+ * thunk reads `stamp` and `answers`; `count` and `entries` follow, and
+ * everything after `answers` is the host's alone.
  *
  * One table belongs to one binder and so to one executor, and one thread uses
  * that executor at a time: it rebuilds the table (Binder::cross) and the
@@ -288,6 +307,19 @@ struct CrossTable final {
 	std::uint64_t (*cross)(void *tlb, std::uint64_t address,
 		std::uint64_t code, std::uint64_t pc,
 		std::uint64_t *extra) noexcept;
+	/* Which answers hold: those given while the table had this stamp. Never
+	 * 0, the stamp of a record no answer was written to. */
+	std::uint64_t stamp{1};
+	/* The last answer for each value of an address's low word bits. lookup()
+	 * writes them, and the thunk takes one without a host call. */
+	static constexpr unsigned answer_bits = 9;
+	[[nodiscard]] static constexpr std::size_t answer_slot(
+		std::uint64_t address) noexcept
+	{
+		return static_cast<std::size_t>(address >> 2U) &
+			((std::size_t{1} << answer_bits) - 1);
+	}
+	mutable std::array<CrossAnswer, std::size_t{1} << answer_bits> answers{};
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
 
@@ -319,7 +351,8 @@ static_assert(std::is_standard_layout_v<CrossTable>);
  * answers with, by these offsets (tools/aot/rewrite.py). */
 static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
-	offsetof(CrossTable, cross) == 24);
+	offsetof(CrossTable, cross) == 24 && offsetof(CrossTable, stamp) == 32 &&
+	offsetof(CrossTable, answers) == 64);
 
 /* What the table's `lookup` answers when it scans every entry, the answer it
  * must give whatever the hint holds (a diagnostics build only, for tests). */
@@ -532,6 +565,18 @@ private:
 	unsigned long cross_generation_{};
 	std::uint64_t cross_epoch_{};
 	std::uint64_t cross_changes_{};
+	/* The stamps of the address spaces the table was of last, so that a
+	 * thread that comes back to one finds its answers again. */
+	struct KeptStamp {
+		unsigned long generation;
+		std::uint64_t epoch;
+		std::uint64_t stamp;
+	};
+	std::array<KeptStamp, 16> kept_stamps_{};
+	std::size_t next_kept_{};
+	std::uint64_t last_stamp_{1};
+	[[nodiscard]] std::uint64_t answer_stamp(unsigned long generation,
+		std::uint64_t code_changes) noexcept;
 };
 
 /* Run rewritten code from `hit` until it leaves. `budget` bounds the

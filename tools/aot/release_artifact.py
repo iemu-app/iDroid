@@ -57,7 +57,10 @@ import rewrite
 # the seed patterns of the library list.
 ARTIFACT_SCHEMA = 2
 ARTIFACT_FILES = ("artifact.json", "blob.bin", "licences.json", "manifest.json")
-BLOB_MAGIC = b"UMLAOT20"
+BLOB_MAGIC = b"UMLAOT21"
+# The layout before it, whose code asks the host at every branch to another
+# library: the runtime reads it the same way.
+ANSWERLESS_BLOB_MAGIC = b"UMLAOT20"
 BLOB_MIN_VERSION = 4
 LEGACY_BLOB_MAGIC = b"UMLAOT19"
 LEGACY_BLOB_VERSION = 3
@@ -312,7 +315,7 @@ def check_blob_format(magic: str, version: int) -> None:
     if magic == LEGACY_BLOB_MAGIC.decode():
         if version != LEGACY_BLOB_VERSION:
             fail(f"layout mark {magic} requires version {LEGACY_BLOB_VERSION}, found {version}")
-    elif magic == BLOB_MAGIC.decode():
+    elif magic in (BLOB_MAGIC.decode(), ANSWERLESS_BLOB_MAGIC.decode()):
         if version < BLOB_MIN_VERSION:
             fail(
                 f"layout mark {magic} requires at least version {BLOB_MIN_VERSION}, found {version}"
@@ -882,7 +885,7 @@ def _verify(
     if blob_path.stat().st_size != blob["bytes"] or sha256_file(blob_path) != blob["sha256"]:
         fail("blob.bin differs from the artifact's digest")
     magic, version, header_release = read_blob_header(blob_path)
-    if magic != (LEGACY_BLOB_MAGIC if legacy else BLOB_MAGIC) or version != blob["version"]:
+    if magic != blob["magic"].encode() or version != blob["version"]:
         fail(
             "blob.bin header differs from artifact.json (layout mark "
             f"{magic.decode('ascii', 'replace')} version {version}, "

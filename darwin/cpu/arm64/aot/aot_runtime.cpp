@@ -69,7 +69,10 @@ static_assert(page_state_ring % host_page_bytes == 0 &&
  * A verdict names a physical-page record that is never reused, so an entry
  * can outlive the address space that filed it and never be answered wrongly. */
 VerdictTable g_verdicts;
-constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '2', '0'};
+/* A blob of layout 20 reads no answers (CrossTable::answers) and is otherwise
+ * the same. */
+constexpr char blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '2', '1'};
+constexpr char answerless_blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '2', '0'};
 constexpr char legacy_blob_magic[8] = {'U', 'M', 'L', 'A', 'O', 'T', '1', '9'};
 /* The magic changes when an old runtime cannot safely use the new blob.
  * For the current magic the runtime accepts its version or newer
@@ -266,7 +269,9 @@ bool host_runs_blob(const std::uint8_t *blob, std::size_t size,
 	const bool legacy = version == legacy_blob_version &&
 		std::memcmp(blob, legacy_blob_magic, sizeof(legacy_blob_magic)) == 0;
 	const bool current = version >= minimum_blob_version &&
-		std::memcmp(blob, blob_magic, sizeof(blob_magic)) == 0 &&
+		(std::memcmp(blob, blob_magic, sizeof(blob_magic)) == 0 ||
+		 std::memcmp(blob, answerless_blob_magic,
+			sizeof(answerless_blob_magic)) == 0) &&
 		host.has(ArmFeature::sha512);
 	return (legacy || current) && blob_layout_is_sound(blob, size);
 }
@@ -1276,7 +1281,17 @@ Target answer_lookup(const CrossTable *table, const CrossTable::Entry *found,
 				native_entry(library, (offset - library.table_base) / 4);
 			if (native != 0) {
 				UML_AOT_COUNT(cross_hits, 1);
-				return {uml_aot_blob + library.unit_offset + native, &entry};
+				const auto *const code =
+					uml_aot_blob + library.unit_offset + native;
+				table->answers[CrossTable::answer_slot(address)] = {
+					.address = address,
+					.stamp = table->stamp,
+					.native = code,
+					.bias = entry.bias,
+					.pages = entry.pages,
+					.page = entry.pages +
+						(offset - library.table_base) / page_size};
+				return {code, &entry};
 			}
 		}
 	}
@@ -2503,6 +2518,28 @@ Hit Binder::entry(std::uint32_t instance_index,
 		instance_index, instance.library, instance.pages};
 }
 
+/* An answer names an instance's code, bias and page states. Within an address
+ * space it holds until an instance is made, replaced or refused (the epoch); a
+ * change of the space's code clears the states of the pages it touched, which
+ * sync() has done for `code_changes` when it is the sequence it saw last. */
+std::uint64_t Binder::answer_stamp(unsigned long generation,
+	std::uint64_t code_changes) noexcept
+{
+	const bool synced =
+		sync_generation_ == generation && sync_changes_ == code_changes;
+	if (synced)
+		for (const auto &kept : kept_stamps_)
+			if (kept.stamp != 0 && kept.generation == generation &&
+			    kept.epoch == epoch_)
+				return kept.stamp;
+	const auto stamp = ++last_stamp_;
+	if (synced) {
+		kept_stamps_[next_kept_] = {generation, epoch_, stamp};
+		next_kept_ = (next_kept_ + 1) % kept_stamps_.size();
+	}
+	return stamp;
+}
+
 const CrossTable &Binder::cross(unsigned long generation,
 	std::uint64_t code_changes) noexcept
 {
@@ -2532,6 +2569,7 @@ const CrossTable &Binder::cross(unsigned long generation,
 			instance.pages, instance.library, 0};
 	}
 	cross_.seal();
+	cross_.stamp = answer_stamp(generation, code_changes);
 	cross_generation_ = generation;
 	cross_epoch_ = epoch_;
 	cross_changes_ = code_changes;
