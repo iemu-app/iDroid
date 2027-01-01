@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 13:28:53 +0800
+Subject: [PATCH] am: let the first application start before the boot's
+ receivers
+
+The broadcasts at the end of a boot start a process for nearly every
+receiver, one after the other on the thread that also starts applications,
+and the print service starts the spooler to forget old jobs. An application
+opened as soon as the boot took it waited behind them for 0.1 s. The
+broadcasts now go out 2.5 s later and the spooler is asked after 15 s, with
+the same condition.
+---
+ .../com/android/server/am/UserController.java | 29 +++++++++++++++++--
+ .../server/print/PrintManagerService.java     | 10 +++++--
+ 2 files changed, 33 insertions(+), 6 deletions(-)
+
+diff --git a/services/core/java/com/android/server/am/UserController.java b/services/core/java/com/android/server/am/UserController.java
+index 80edaeaa0b07892af7841908972c110ad13d2570..4d74002b9c28395a77213485e0c4dd44af739961 100644
+--- a/services/core/java/com/android/server/am/UserController.java
++++ b/services/core/java/com/android/server/am/UserController.java
+@@ -822,7 +822,14 @@ class UserController implements Handler.Callback {
+                 // onBootComplete if boot has not yet completed.
+                 if (mAllowUserUnlocking) {
+                     // ACTION_LOCKED_BOOT_COMPLETED
+-                    sendLockedBootCompletedBroadcast(resultTo, userId);
++                    final int delay = bootBroadcastDelay(userId);
++                    if (delay == 0) {
++                        sendLockedBootCompletedBroadcast(resultTo, userId);
++                    } else {
++                        // On the thread that sends ACTION_BOOT_COMPLETED, which comes after it.
++                        FgThread.getHandler().postDelayed(
++                                () -> sendLockedBootCompletedBroadcast(resultTo, userId), delay);
++                    }
+                 }
+             }
+         }
+@@ -1120,9 +1127,9 @@ class UserController implements Handler.Callback {
+                     callingPid);
+             return;
+         }
+-        FgThread.getHandler().post(() -> {
++        FgThread.getHandler().postDelayed(() -> {
+             broadcastBootCompletedIntent(bootIntent, userId, callingUid, callingPid);
+-        });
++        }, bootBroadcastDelay(userId));
+     }
+ 
+     /**
+@@ -3562,6 +3569,22 @@ class UserController implements Handler.Callback {
+         mLockPatternUtils.unlockUserKeyIfUnsecured(UserHandle.USER_SYSTEM);
+     }
+ 
++    boolean isFirstBootOrUpgrade() {
++        return mInjector.isFirstBootOrUpgrade();
++    }
++
++    /**
++     * How much later than the boot's end its broadcasts go out, in milliseconds. They start a
++     * process for nearly every receiver, one after the other, in front of the application the
++     * person opens first. Zero where the boot waits for the system's windows, which is the
++     * platform's own order, on a first boot and after an update.
++     */
++    private int bootBroadcastDelay(@UserIdInt int userId) {
++        return userId != UserHandle.USER_SYSTEM || mInjector.isFirstBootOrUpgrade()
++                || mInjector.getContext().getResources().getBoolean(
++                        R.bool.config_bootWaitsForSystemDecorWindows) ? 0 : 2_500;
++    }
++
+     /** Waits for the early preparation, if the user's storage has one. */
+     private boolean wasPreparedEarly(@UserIdInt int userId) {
+         final FutureTask<Void> preparation = mEarlyPreparation;
+diff --git a/services/print/java/com/android/server/print/PrintManagerService.java b/services/print/java/com/android/server/print/PrintManagerService.java
+index 0182d90f80630bf08b98dd25fa19d60bde45ca93..f8e37b59c47ff31717e87a3c8013bb9b66ed160f 100644
+--- a/services/print/java/com/android/server/print/PrintManagerService.java
++++ b/services/print/java/com/android/server/print/PrintManagerService.java
+@@ -115,6 +115,9 @@ public final class PrintManagerService extends SystemService {
+     class PrintManagerImpl extends IPrintManager.Stub {
+         private static final int BACKGROUND_USER_ID = -10;
+ 
++        /** Long enough for the applications a person opens first. */
++        private static final long OBSOLETE_JOBS_DELAY_MILLIS = 15_000;
++
+         private final Object mLock = new Object();
+ 
+         private final Context mContext;
+@@ -1047,8 +1050,9 @@ public final class PrintManagerService extends SystemService {
+ 
+         private void handleUserUnlocked(final int userId) {
+             // This code will touch the remote print spooler which
+-            // must be called off the main thread, so post the work.
+-            BackgroundThread.getHandler().post(new Runnable() {
++            // must be called off the main thread, so post the work. It starts the
++            // spooler to forget jobs of an earlier boot, which no one waits for.
++            BackgroundThread.getHandler().postDelayed(new Runnable() {
+                 @Override
+                 public void run() {
+                     if (!mUserManager.isUserUnlockingOrUnlocked(userId)) return;
+@@ -1064,7 +1068,7 @@ public final class PrintManagerService extends SystemService {
+                     // are from the last boot and no application would query them.
+                     userState.removeObsoletePrintJobs();
+                 }
+-            });
++            }, OBSOLETE_JOBS_DELAY_MILLIS);
+         }
+ 
+         private void handleUserStopped(final int userId) {
