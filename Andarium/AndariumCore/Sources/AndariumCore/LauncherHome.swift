@@ -468,36 +468,6 @@ public enum LauncherDrawer {
     }
 }
 
-/// What a drag of an item of Home carries: which item it is.
-public enum LauncherDragToken {
-    private static let prefix = "idroid-home:"
-
-    public static func token(_ id: LauncherItemID) -> String {
-        switch id {
-        case let .app(key): "\(prefix)app:\(key.user):\(key.component.identifier)"
-        case let .folder(id): "\(prefix)folder:\(id)"
-        case let .widget(id): "\(prefix)widget:\(id)"
-        }
-    }
-
-    public static func id(_ token: String) -> LauncherItemID? {
-        guard token.hasPrefix(prefix) else { return nil }
-        let parts = token.dropFirst(prefix.count).split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-        switch (parts.first, parts.count) {
-        case ("app", 3):
-            guard let user = Int(parts[1]), user >= 0, let component = AndroidComponent(identifier: String(parts[2]))
-            else { return nil }
-            return .app(LauncherAppKey(component: component, user: user))
-        case ("folder", 2) where LauncherLayout.validID(String(parts[1])):
-            return .folder(String(parts[1]))
-        case ("widget", 2) where LauncherLayout.validID(String(parts[1])):
-            return .widget(String(parts[1]))
-        default:
-            return nil
-        }
-    }
-}
-
 /// What the guest's launcher takes beyond version 1 of the protocol, from
 /// the capabilities its `hello` names.
 public struct LauncherHomeOffers: Equatable, Sendable {

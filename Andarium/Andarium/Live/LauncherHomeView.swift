@@ -3,17 +3,18 @@
 import AndariumCore
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 /// Where an app's icon is: on a page of Home, in an open folder, in the
-/// dock (pinned, or a tablet's recent app), or in the App Library (its page,
-/// a folder of it, its list).
+/// dock (pinned, or a tablet's recent app), in the App Library (its page or
+/// an open folder of it), or found by a search or in the App Library's list.
 enum LauncherPlace: Equatable {
     case home
     case folder(String)
     case dock
     case recent
     case library
+    case libraryFolder
+    case found
 }
 
 /// The pages of Home's pager: the Today page of widgets, Home's screens and
@@ -50,6 +51,8 @@ struct LauncherHomeGeometry {
     var dockItems: [Int: CGRect] = [:]
     /// The Today page's widgets, by id.
     var today: [String: CGRect] = [:]
+    /// The field of the search that is open.
+    var searchBar = CGRect.zero
     /// The icons' frames, as they last moved.
     var anchors: [LauncherAnchor: CGRect] = [:]
 }
@@ -120,18 +123,33 @@ final class LauncherHomeModel {
     var query = ""
     /// The search is the App Library's, not Home's.
     var searchesLibrary = false
-    /// How far down a finger has pulled a search out, in points; 0 without one.
-    var searchPull: CGFloat = 0
-    /// The pull that has a search all the way out.
-    static let searchTravel: CGFloat = 200
-    /// How far a search is out, 0 to 1: as the finger pulls it, or open. An app
-    /// dragged out of it onto Home hides it.
-    private var out: Double {
-        leftLibrary ? 0 : searchOpen ? 1 : min(1, Double(searchPull / Self.searchTravel))
+    /// The finger that pulls a search out. Once it is ready, Home's button
+    /// has become the field.
+    private(set) var pull = LauncherSearchPull()
+    /// What the keyboard covers of the screen's foot while a search has it.
+    var searchKeyboard: CGFloat = 0
+    /// Spotlight's own spring (stiffness 178.7, damping 21.4).
+    static let searchSpring = Animation.interpolatingSpring(stiffness: 178.7, damping: 21.4)
+    /// Whether a search is out, and not hidden by an app dragged out of it.
+    private var searchOut: Bool { searchOpen && !leftLibrary }
+    /// Whether Home's search, or the App Library's, is out or on its way.
+    var showsSearch: Bool { !searchesLibrary && (searchOpen || pull.distance > 0) }
+    var showsList: Bool { searchesLibrary && (searchOpen || pull.distance > 0) }
+    /// How far Home, or the App Library's page, has gone out of focus behind
+    /// its search, 0 to 1.
+    private var blurred: Double { leftLibrary ? 0 : searchOpen ? 1 : pull.blur }
+    var homeBlurred: Double { searchesLibrary ? 0 : blurred }
+    var libraryBlurred: Double { searchesLibrary ? blurred : 0 }
+    /// How much of Home's suggestions shows, and of the App Library's list:
+    /// all of it once it is open.
+    var suggestionsShown: Double { leftLibrary ? 0 : searchOpen ? 1 : 0.75 * pull.progress }
+    var listShown: Double {
+        leftLibrary ? 0 : searchOpen ? 1 : LauncherHomeMetrics.ramp(pull.distance, from: 60, to: 240)
     }
-    /// Home's search over it, and the App Library's over its page.
-    var searchOut: Double { searchesLibrary ? 0 : out }
-    var libraryOut: Double { searchesLibrary ? out : 0 }
+    /// Whether Home's search button is its field.
+    var searchWide: Bool { !searchesLibrary && (searchOut || pull.ready) }
+    /// How far down Home and its search button are.
+    var homeDrop: CGFloat { searchesLibrary ? 0 : searchOut ? 40 : pull.home }
     /// The pages whose content is scrolled down from its top, where a finger
     /// going down scrolls it back.
     @ObservationIgnored private(set) var scrolledDown: Set<LauncherPagerPage> = []
@@ -140,8 +158,6 @@ final class LauncherHomeModel {
         if down { scrolledDown.insert(page) } else { scrolledDown.remove(page) }
     }
 
-    /// How far what the finger pulls has come down, ever less of its way.
-    var searchDrop: CGFloat { 110 * (1 - 1 / (1 + searchPull * 0.0045)) }
     var openFolder: String? {
         didSet { if (openFolder != nil) != (oldValue != nil) { panelChanged() } }
     }
@@ -160,9 +176,17 @@ final class LauncherHomeModel {
     var dragging = false
     /// The dragged app left the open folder, which hides until the drop.
     var leftFolder = false
-    /// An app dragged out of the App Library's list or one of its folders:
-    /// that hides, and closes at the drop.
+    /// An app dragged out of a search, the App Library's list or one of its
+    /// folders: that hides, and closes at the drop.
     var leftLibrary = false
+    /// The item whose menu is open or that a finger just lifted, and the one
+    /// that moves with it until it has landed: its place on Home is empty, as
+    /// the picture is the icon itself (`LauncherHomeDrag`).
+    var lifted: LauncherLifted?
+    var carried: LauncherItemID?
+    /// How far the page beside the one shown looks in while a drag waits at
+    /// that side, in points.
+    private(set) var peek: CGFloat = 0
     /// Where the drag would land now, for the highlight of a folder to be.
     var hover: LauncherDrop?
     /// The icon of the app whose card is out over Home, which Home leaves
@@ -180,9 +204,12 @@ final class LauncherHomeModel {
     /// The grid the screen shown is on.
     @ObservationIgnored var grid = LauncherGrid(columns: 4, rows: 6)
     @ObservationIgnored var geometry = LauncherHomeGeometry()
-    /// What the drag that started last carries, and from where; the drop
-    /// itself reads the token it carries.
-    @ObservationIgnored var dragged: (id: LauncherItemID, place: LauncherPlace)?
+    /// Where the pictures of Home's items are (`LauncherItemMark`).
+    @ObservationIgnored let marks = NSHashTable<LauncherItemMark>.weakObjects()
+    /// Whether pages go from the right to the left.
+    @ObservationIgnored var rightToLeft = false
+    /// What the drag that started last carries, and from where.
+    @ObservationIgnored var dragged: LauncherLifted?
     @ObservationIgnored private var flip: Task<Void, Never>?
     @ObservationIgnored private var edge = 0
 
@@ -198,6 +225,9 @@ final class LauncherHomeModel {
     @ObservationIgnored var goHome: () -> Void = {}
     /// An app opened from the dock over an app: the dock goes.
     @ObservationIgnored var launched: () -> Void = {}
+    /// A drag waits at a side for the page there, and that page came.
+    @ObservationIgnored var pageNears: () -> Void = {}
+    @ObservationIgnored var pageTurned: () -> Void = {}
 
     /// Home's shape on this screen.
     var shape: LauncherHomeShape { .of(mode) }
@@ -210,6 +240,20 @@ final class LauncherHomeModel {
     var showsToday: Bool { placed }
 
     // MARK: What shows
+
+    /// What takes a long press: the panel in front, else Home's pages and dock.
+    var frontLayer: LauncherLayer? {
+        if picker != nil { return nil }
+        if openFolder != nil { return .folder }
+        if openLibraryFolder != nil { return .libraryFolder }
+        if searchOpen { return .search }
+        return pull.distance > 0 ? nil : .home
+    }
+
+    /// Whether an item's own place is empty: a finger has it.
+    func isAway(_ id: LauncherItemID, from place: LauncherPlace) -> Bool {
+        (carried == id && !place.keeps) || lifted == LauncherLifted(id: id, place: place)
+    }
 
     /// Home's screens on `grid`; while a drag is over Home, an empty one after them.
     func screens(on grid: LauncherGrid) -> [LauncherScreen] {
@@ -224,6 +268,13 @@ final class LauncherHomeModel {
     /// The pager's pages, in order.
     func pages(_ count: Int) -> [LauncherPagerPage] {
         (showsToday ? [.today] : []) + (0..<count).map(LauncherPagerPage.screen) + [.library]
+    }
+
+    /// The place of the page shown in the pager, from its left.
+    var pageShown: Int {
+        let all = pages(screens(on: grid).count)
+        let index = all.firstIndex(of: page ?? .screen(0)) ?? 0
+        return rightToLeft ? all.count - 1 - index : index
     }
 
     /// The dock's pinned items, recent apps and App Library button.
@@ -271,25 +322,36 @@ final class LauncherHomeModel {
         openFolder = nil
         picker = nil
         openLibraryFolder = nil
-        withAnimation(.spring(duration: 0.35)) {
+        withAnimation(Self.searchSpring) {
             searchOpen = true
-            searchPull = 0
+            pull = LauncherSearchPull()
         }
     }
 
     func closeSearch() {
-        withAnimation(.spring(duration: 0.3)) { searchOpen = false }
+        withAnimation(Self.searchSpring) { searchOpen = false }
         query = ""
     }
 
-    /// The finger that pulled the search out let go of it: it opens where the
-    /// pull went far enough, or would by its speed (`projected`), or goes back.
+    /// A finger has pulled the search out this far.
+    func pullSearch(to distance: CGFloat) {
+        var next = pull
+        next.move(to: distance)
+        if next.ready == pull.ready {
+            pull = next
+        } else {
+            withAnimation(Self.searchSpring) { pull = next }
+        }
+    }
+
+    /// The finger that pulled the search out let go of it: it opens where it
+    /// was ready, or would be by the finger's speed (`projected`), or goes back.
     func endSearchPull(projected: CGFloat) {
-        guard searchPull > 0 else { return }
-        if searchPull >= Self.searchTravel * 0.6 || projected >= Self.searchTravel * 1.4 {
+        guard pull.distance > 0 else { return }
+        if pull.opens(projected: projected) {
             openSearch(library: searchesLibrary)
         } else {
-            withAnimation(.spring(duration: 0.3)) { searchPull = 0 }
+            withAnimation(Self.searchSpring) { pull = LauncherSearchPull() }
         }
     }
 
@@ -460,20 +522,68 @@ final class LauncherHomeModel {
         }
     }
 
-    // MARK: Drags
-
-    /// What a drag of an item carries, its token as text, made as the drag
-    /// starts; it records what is dragged.
-    func provider(_ id: LauncherItemID, from place: LauncherPlace) -> NSItemProvider {
-        dragged = (id, place)
-        return NSItemProvider(object: LauncherDragToken.token(id) as NSString)
+    /// The menu of an app, by where it is.
+    func actions(on app: LauncherApp, at place: LauncherPlace) -> [LauncherItemAction] {
+        var actions: [LauncherItemAction] = []
+        if offersInfo {
+            actions.append(LauncherItemAction(title: String(localized: "App Info"), symbol: "info.circle") { [info] in
+                info(app.key)
+            })
+        }
+        if offersSlideOver {
+            actions.append(LauncherItemAction(title: String(localized: "Open in Slide Over"),
+                                              symbol: "rectangle.righthalf.inset.filled") { [slideOver] in slideOver(app.key) })
+        }
+        if case let .folder(id) = place {
+            actions.append(LauncherItemAction(title: String(localized: "Remove from Folder"), symbol: "folder.badge.minus") {
+                [weak self] in self?.takeOut(app.key, of: id)
+            })
+        }
+        if !place.keeps {
+            actions.append(removal(of: .app(app.key)))
+        } else if !onHome(app.key) {
+            actions.append(LauncherItemAction(title: String(localized: "Add to Home Screen"), symbol: "plus.square") {
+                [weak self] in self?.addToHome(app.key)
+            })
+        }
+        return actions
     }
 
-    func dragMoved(to point: CGPoint) {
+    func actions(on folder: LauncherFolder) -> [LauncherItemAction] {
+        [LauncherItemAction(title: String(localized: "Rename"), symbol: "pencil") { [weak self] in
+            self?.showFolder(folder.id, renaming: true)
+        }, removal(of: .folder(folder.id))]
+    }
+
+    func actions(on widget: LauncherWidget) -> [LauncherItemAction] {
+        [removal(of: .widget(widget.id), title: String(localized: "Remove Widget"))]
+    }
+
+    private func removal(
+        of id: LauncherItemID, title: String = String(localized: "Remove from Home Screen")
+    ) -> LauncherItemAction {
+        LauncherItemAction(title: title, symbol: "minus.circle", removes: true) { [weak self] in
+            withAnimation(.spring(duration: 0.35)) { self?.remove(id) }
+        }
+    }
+
+    // MARK: Drags
+
+    /// A finger took an item with it.
+    func carry(_ item: LauncherLifted) {
+        dragged = item
+        carried = item.id
+        lifted = nil
+    }
+
+    /// The middle of the dragged icon is at `point`, the finger that has it at `finger`.
+    func dragMoved(to point: CGPoint, finger: CGPoint) {
         if !dragging { dragging = true }
-        if dragged?.place == .library || dragged?.place == .recent {
+        if dragged?.place.keeps == true {
             // The App Library slides away to Home's last screen, as its list and folders do.
-            if searchOpen || openLibraryFolder != nil, !leftLibrary { leftLibrary = true }
+            if searchOpen || openLibraryFolder != nil, !leftLibrary {
+                withAnimation(.easeOut(duration: 0.25)) { leftLibrary = true }
+            }
             if page == .library {
                 let last = max(screens(on: grid).count - 1, 0)
                 withAnimation(.easeInOut(duration: 0.3)) { page = .screen(last) }
@@ -488,7 +598,7 @@ final class LauncherHomeModel {
         }
         let drop = proposal(at: target)
         if hover != drop { hover = drop }
-        followEdge(point)
+        followEdge(finger)
     }
 
     /// Where the dragged item would land at `target`.
@@ -515,10 +625,18 @@ final class LauncherHomeModel {
         if leftFolder { closeFolder() }
     }
 
-    /// The drop of a drag that carries `token` at `target`.
-    func drop(_ token: String?, at target: LauncherHomeHit) {
-        defer { if leftFolder || openFolder == nil { closeFolder() } }
-        guard let token, let id = LauncherDragToken.id(token) else { return }
+    /// The drag ended at `target`: its item goes there, and what it pushes
+    /// aside glides.
+    func drop(_ id: LauncherItemID, at target: LauncherHomeHit) {
+        peek = 0
+        withAnimation(.spring(duration: 0.35)) {
+            place(id, at: target)
+            endDrag()
+            if leftFolder || openFolder == nil { closeFolder() }
+        }
+    }
+
+    private func place(_ id: LauncherItemID, at target: LauncherHomeHit) {
         let shape = shape
         switch target {
         case let .folder(folderID, cell):
@@ -534,7 +652,7 @@ final class LauncherHomeModel {
             }
         case .screen, .dock, .today:
             let saved = dragged
-            dragged = (id, saved?.place ?? .home)
+            dragged = LauncherLifted(id: id, place: saved?.place ?? .home)
             defer { dragged = saved }
             guard var drop = proposal(at: target) else { return }
             if placed {
@@ -554,10 +672,12 @@ final class LauncherHomeModel {
         flip?.cancel()
         flip = nil
         edge = 0
+        if peek != 0 { withAnimation(.spring(duration: 0.3)) { peek = 0 } }
         if leftLibrary {
-            leftLibrary = false
+            // Closed first: it does not come back for a moment.
             if searchOpen { closeSearch() }
             if openLibraryFolder != nil { closeLibraryFolder() }
+            leftLibrary = false
         }
     }
 
@@ -620,24 +740,35 @@ final class LauncherHomeModel {
         }
     }
 
-    /// Held at a side of Home, the drag turns the page that way.
-    private func followEdge(_ point: CGPoint) {
-        let bounds = geometry.bounds
-        let margin: CGFloat = 28
-        edge = point.x < bounds.minX + margin ? -1 : point.x > bounds.maxX - margin ? 1 : 0
-        guard edge != 0, openFolder == nil || leftFolder else {
-            flip?.cancel()
-            flip = nil
-            return
-        }
-        guard flip == nil else { return }
+    /// Held at a side of Home, the drag turns the page that way, as on iOS
+    /// (`LauncherPageTurn`): after a second, during which the page there looks
+    /// in, with a tap of the haptics; the next page takes another second.
+    private func followEdge(_ finger: CGPoint) {
+        let side = LauncherPageTurn.side(finger.x, from: geometry.bounds.minX, to: geometry.bounds.maxX)
+        let step = openFolder != nil && !leftFolder ? 0 : rightToLeft ? -side : side
+        guard step != edge else { return }
+        edge = step
+        flip?.cancel()
+        flip = nil
+        if peek != 0 { withAnimation(.spring(duration: 0.3)) { peek = 0 } }
+        guard step != 0 else { return }
         // It runs until the drag leaves the side or ends, which cancel it.
         flip = Task { [weak self] in
             while true {
-                try? await Task.sleep(for: .milliseconds(650))
+                if let self, neighbour(step) != nil {
+                    pageNears()
+                    withAnimation(.timingCurve(0.6, 0.1, 0.9, 0.5, duration: LauncherPageTurn.delay)) {
+                        self.peek = CGFloat(-side) * LauncherPageTurn.peek
+                    }
+                }
+                try? await Task.sleep(for: .seconds(LauncherPageTurn.delay))
                 guard let self, !Task.isCancelled else { return }
-                guard self.dragging, self.edge != 0, let next = self.neighbour(self.edge) else { continue }
-                withAnimation(.easeInOut(duration: 0.3)) { self.page = next }
+                guard dragging, let next = neighbour(step) else { continue }
+                pageTurned()
+                withAnimation(Self.searchSpring) {
+                    self.page = next
+                    self.peek = 0
+                }
             }
         }
     }
@@ -697,8 +828,8 @@ enum LauncherBackground {
 /// apps, folders and widgets on a grid, and the App Library, paged sideways,
 /// with the search button, which is the page dots while the page turns, and
 /// the dock below the screens. The button and a pull down on a screen or the
-/// Today page open the search, over Home blurred; a long press on an
-/// empty place opens the widget picker. An app dragged onto another makes a
+/// Today page open the search, over Home blurred, whose field the button
+/// becomes; a long press on an empty place opens the widget picker. An app dragged onto another makes a
 /// folder with it (on a screen or in the dock), onto a folder joins it;
 /// anything dragged elsewhere goes to the cell, the dock's place or the
 /// Today page's place it is over; held at a side, the drag turns the page.
@@ -722,22 +853,15 @@ struct LauncherHomeView: View {
             // Under its search Home is only a blur, but for an app dragged out
             // of it onto Home. The App Library's search is on its own page.
             let searching = model.searchOpen && !model.searchesLibrary && !model.leftLibrary
-            let out = model.searchOut
+            let out = model.homeBlurred
             ZStack(alignment: .topLeading) {
                 LauncherBackground.view(dark: colorScheme == .dark)
                 ZStack(alignment: .topLeading) {
                     pager(screens, grid: grid, area: area, size: size)
                         .blur(radius: 24 * out)
                         .accessibilityHidden(searching)
-                    // The dots and the dock stay in the view and follow the page,
-                    // so what shows is the page's whatever animation was cut short.
-                    LauncherPageDots(model: model, count: screens.count)
-                        .frame(width: size.width, height: LauncherHomeMetrics.dots)
-                        .offset(y: LauncherHomeMetrics.dotsTop(size, model: model))
-                        // The button becomes the search's field.
-                        .opacity(onScreen ? 1 - LauncherHomeMetrics.ramp(out, from: 0.6, to: 0.85) : 0)
-                        .allowsHitTesting(onScreen)
-                        .accessibilityHidden(!onScreen || searching)
+                    // The dock stays in the view and follows the page, so what
+                    // shows is the page's whatever animation was cut short.
                     if model.showsDock {
                         let height = LauncherHomeMetrics.dockHeight(model)
                         LauncherDockBar(model: model, floating: false)
@@ -750,24 +874,32 @@ struct LauncherHomeView: View {
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
-                .scaleEffect(1 - 0.06 * out)
-                .offset(y: model.searchesLibrary ? 0 : model.searchDrop * 0.4)
+                .scaleEffect(1 - 0.02 * out)
+                .offset(y: model.homeDrop)
                 .allowsHitTesting(!searching)
                 (colorScheme == .dark ? Color.black : Color.white)
                     .opacity(0.35 * out)
                     .allowsHitTesting(false)
+                if model.showsSearch {
+                    LauncherSpotlightView(model: model, size: size)
+                        .allowsHitTesting(searching)
+                        .transition(.opacity)
+                }
+                LauncherHomeSearchBar(model: model, count: screens.count, size: size)
+                    .allowsHitTesting(searching || onScreen)
                 panels(size: size, grid: grid)
             }
             .animation(.easeInOut(duration: 0.25), value: onScreen)
             .coordinateSpace(.named(LauncherHomeGeometry.space))
-            .onDrop(of: [.text], delegate: LauncherHomeDrop(model: model))
+            .onChange(of: layoutDirection, initial: true) { model.rightToLeft = layoutDirection == .rightToLeft }
             .onChange(of: grid, initial: true) { model.grid = grid }
             .onChange(of: area, initial: true) {
                 model.geometry.grid = area
                 model.geometry.bounds = CGRect(origin: .zero, size: size)
             }
             .onChange(of: screens.count) {
-                if case let .screen(index) = model.page, index >= screens.count { model.page = .screen(screens.count - 1) }
+                guard case let .screen(index) = model.page, index >= screens.count else { return }
+                withAnimation(.easeInOut(duration: 0.3)) { model.page = .screen(screens.count - 1) }
             }
         }
         .ignoresSafeArea()
@@ -784,12 +916,6 @@ struct LauncherHomeView: View {
                 .opacity(model.leftLibrary ? 0 : 1)
                 .allowsHitTesting(!model.leftLibrary)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
-        }
-        if model.searchOpen || model.searchPull > 0, !model.searchesLibrary {
-            LauncherSpotlightView(model: model, size: size)
-                .opacity(model.leftLibrary ? 0 : 1)
-                .allowsHitTesting(model.searchOpen && !model.leftLibrary)
-                .transition(.opacity)
         }
         if model.picker != nil {
             LauncherWidgetPicker(model: model, size: size)
@@ -855,7 +981,11 @@ struct LauncherHomeView: View {
                 }
             }
             .scrollTargetLayout()
+            .offset(x: model.peek)
         }
+        // An item in the finger turns the pages itself (`followEdge`): UIKit
+        // would scroll them along, past the last one too.
+        .scrollDisabled(model.dragging || model.carried != nil)
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $model.page)
         .scrollIndicators(.hidden)
@@ -886,8 +1016,8 @@ struct LauncherHomeView: View {
     /// App Library's on its page, Home's on a screen and the Today page.
     private func pullSearch(by translation: CGSize) {
         let page = model.page ?? .screen(0)
-        guard !model.dragging, !model.searchOpen else {
-            if model.searchPull > 0 { model.endSearchPull(projected: 0) }
+        guard !model.panelOpen, !model.dragging, model.lifted == nil, model.carried == nil else {
+            model.endSearchPull(projected: 0)
             pullTaken = false
             return
         }
@@ -896,7 +1026,7 @@ struct LauncherHomeView: View {
             if pullTaken == true { model.searchesLibrary = page == .library }
         }
         guard pullTaken == true else { return }
-        model.searchPull = max(translation.height - 10, 0)
+        model.pullSearch(to: translation.height - 10)
     }
 }
 
@@ -932,63 +1062,16 @@ enum LauncherHomeMetrics {
         size.height - model.insets.bottom - dockHeight(model) - dots
     }
 
+    /// The lower edge of the search's field: above the keyboard, and without
+    /// one the search button's.
+    static func fieldFoot(_ size: CGSize, model: LauncherHomeModel) -> CGFloat {
+        model.searchKeyboard > 0 ? size.height - model.searchKeyboard - 8 : dotsTop(size, model: model) + dots
+    }
+
     /// An icon's size in a cell of this size.
     static func icon(cell: CGSize, model: LauncherHomeModel) -> CGFloat {
         let largest: CGFloat = model.mode == .phone ? 64 : 80
         return max(40, min(cell.width * 0.66, cell.height * 0.6, largest))
-    }
-}
-
-/// The search button above the dock, which is the dots of Home's screens, the
-/// one shown bright, for a moment after the page turned and while a drag is
-/// over Home, as iOS's is.
-private struct LauncherPageDots: View {
-    let model: LauncherHomeModel
-    let count: Int
-    @State private var turned = false
-    @State private var rest: Task<Void, Never>?
-
-    var body: some View {
-        let current = if case let .screen(index) = model.page ?? .screen(0) { index } else { -1 }
-        let dots = count > 1 && (turned || model.dragging)
-        ZStack {
-            if dots {
-                HStack(spacing: 8) {
-                    ForEach(0..<count, id: \.self) { index in
-                        Circle()
-                            .fill(.primary.opacity(index == current ? 0.8 : 0.3))
-                            .frame(width: 7, height: 7)
-                    }
-                }
-                .frame(height: LauncherHomeMetrics.dots)
-                .padding(.horizontal, 12)
-                .background(.ultraThinMaterial, in: Capsule())
-                .accessibilityHidden(true)
-                .transition(.opacity)
-            } else {
-                Button { model.openSearch() } label: {
-                    Label(String(localized: "Search"), systemImage: "magnifyingglass")
-                        .font(.footnote)
-                        .imageScale(.small)
-                        .labelIconToTitleSpacing(4)
-                        .frame(height: LauncherHomeMetrics.dots)
-                        .padding(.horizontal, 12)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .contentShape(Rectangle().inset(by: -8))
-                }
-                .buttonStyle(.plain)
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: dots)
-        .onChange(of: model.page) {
-            turned = true
-            rest?.cancel()
-            rest = Task {
-                try? await Task.sleep(for: .seconds(1.2))
-                if !Task.isCancelled { turned = false }
-            }
-        }
     }
 }
 
@@ -1012,6 +1095,7 @@ final class LauncherHomeContainer: UIView {
     var floatingHost: () -> UIView? = { nil }
     var floatingBottom: () -> CGFloat = { 0 }
     var floatingDock: LauncherFloatingDock?
+    private var drag: LauncherHomeDrag?
     /// Where an app dragged out of the floating dock goes.
     weak var dockDrops: LauncherDockDropping?
 
@@ -1035,6 +1119,7 @@ final class LauncherHomeContainer: UIView {
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.isHidden = true
         addSubview(backdrop)
+        drag = LauncherHomeDrag(model: model, view: self)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Self, _: UITraitCollection) in
             view.laidOut()
         }
@@ -1063,6 +1148,14 @@ final class LauncherHomeContainer: UIView {
     func drawNow() {
         hosting.view.setNeedsLayout()
         hosting.view.layoutIfNeeded()
+    }
+
+    /// What Home shows within `frame` and these rounded corners.
+    func picture(of frame: CGRect, corner: CGFloat) -> UIImage {
+        UIGraphicsImageRenderer(size: frame.size).image { _ in
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerRadius: corner).addClip()
+            hosting.view.drawHierarchy(in: bounds.offsetBy(dx: -frame.minX, dy: -frame.minY), afterScreenUpdates: false)
+        }
     }
 
     /// A rectangle of the home view in `view`'s coordinates, also while the

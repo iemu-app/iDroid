@@ -5,8 +5,9 @@ import SwiftUI
 import UIKit
 
 /// The App Library, Home's last page (`LauncherLibrary`): a search field
-/// that opens its list over the page (`LauncherLibrarySearchView`), as a pull
-/// down does under the finger, then the suggestions, the apps added lately and a
+/// that stays at the top (`LauncherLibrarySearchBar`) and opens the list over
+/// the page (`LauncherLibrarySearchView`), as a pull down does under the
+/// finger, then the suggestions, the apps added lately and a
 /// folder for each category, each a tile of its first apps, which a tap
 /// opens; a folder of more than four shows three and the next four small,
 /// whose tap opens the folder. Nothing on it is edited; an app dragged from
@@ -18,24 +19,34 @@ struct LauncherLibraryView: View {
 
     var body: some View {
         let searching = model.searchOpen && model.searchesLibrary && !model.leftLibrary
-        ZStack {
-            tiles(searching: searching)
+        ZStack(alignment: .top) {
+            tiles
+                .blur(radius: 24 * model.libraryBlurred)
+                .scaleEffect(1 - 0.02 * model.libraryBlurred, anchor: .top)
                 .allowsHitTesting(!searching)
                 .accessibilityHidden(searching)
             (colorScheme == .dark ? Color.black : Color.white)
-                .opacity(0.35 * model.libraryOut)
+                .opacity(0.35 * model.libraryBlurred)
                 .allowsHitTesting(false)
-            if model.searchOpen || model.searchPull > 0, model.searchesLibrary {
+            if model.showsList {
                 LauncherLibrarySearchView(model: model)
-                    .opacity(LauncherHomeMetrics.ramp(model.libraryOut, from: 0.3, to: 0.95))
+                    .opacity(model.listShown)
                     .allowsHitTesting(searching)
                     .accessibilityHidden(!searching)
                     .transition(.opacity)
             }
+            LauncherLibrarySearchBar(model: model)
+                .frame(maxWidth: 1140)
+                .padding(.top, model.insets.top + 8)
         }
     }
 
-    private func tiles(searching: Bool) -> some View {
+    /// How far down the search field reaches.
+    static func barFoot(_ model: LauncherHomeModel) -> CGFloat {
+        model.insets.top + 8 + LauncherLibrarySearchBar.height
+    }
+
+    private var tiles: some View {
         let library = model.library
         let side: CGFloat = 20
         let spacing: CGFloat = 20
@@ -43,45 +54,29 @@ struct LauncherLibraryView: View {
         let columns = max(2, Int((usable + spacing) / (170 + spacing)))
         let tile = (usable - spacing * CGFloat(columns - 1)) / CGFloat(columns)
         return ScrollView {
-            VStack(spacing: 20) {
-                Button { model.openSearch(library: true) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .accessibilityHidden(true)
-                        Text(String(localized: "App Library"))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(.thinMaterial, in: Capsule())
-                    .contentShape(Capsule())
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(tile), spacing: spacing), count: columns),
+                      spacing: 18) {
+                if !library.suggestions.isEmpty {
+                    LauncherLibraryTile(model: model, title: String(localized: "Suggestions"),
+                                        apps: library.suggestions, panel: nil, size: tile)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Search"))
-                // The list's own field takes its place once it is open.
-                .opacity(searching ? 0 : 1)
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(tile), spacing: spacing), count: columns),
-                          spacing: 18) {
-                    if !library.suggestions.isEmpty {
-                        LauncherLibraryTile(model: model, title: String(localized: "Suggestions"),
-                                            apps: library.suggestions, panel: nil, size: tile)
-                    }
-                    if !library.recentlyAdded.isEmpty {
-                        LauncherLibraryTile(model: model, title: String(localized: "Recently Added"),
-                                            apps: library.recentlyAdded, panel: .recentlyAdded, size: tile)
-                    }
-                    ForEach(library.folders) { folder in
-                        LauncherLibraryTile(model: model, title: LauncherLibraryNames.name(folder.category),
-                                            apps: folder.apps, panel: .category(folder.category), size: tile)
-                    }
+                if !library.recentlyAdded.isEmpty {
+                    LauncherLibraryTile(model: model, title: String(localized: "Recently Added"),
+                                        apps: library.recentlyAdded, panel: .recentlyAdded, size: tile)
                 }
-                .blur(radius: 24 * model.libraryOut)
-                .scaleEffect(1 - 0.06 * model.libraryOut, anchor: .top)
+                ForEach(library.folders) { folder in
+                    LauncherLibraryTile(model: model, title: LauncherLibraryNames.name(folder.category),
+                                        apps: folder.apps, panel: .category(folder.category), size: tile)
+                }
             }
             .frame(width: usable)
-            .padding(.top, model.insets.top + 8)
+            .padding(.top, 12)
             .padding(.bottom, model.insets.bottom + 20)
             .frame(maxWidth: .infinity)
         }
+        // The tiles blur away under the field as they scroll.
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .safeAreaBar(edge: .top, spacing: 8) { Color.clear.frame(height: Self.barFoot(model)) }
         .scrollIndicators(.hidden)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 1 - $0.contentInsets.top } action: { _, down in
             model.scrolled(.library, down: down)
@@ -228,7 +223,7 @@ struct LauncherLibraryFolderPanel: View {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: columns), spacing: 0) {
                         ForEach(apps) { app in
-                            LauncherAppIcon(model: model, app: app, place: .library)
+                            LauncherAppIcon(model: model, app: app, place: .libraryFolder)
                                 .frame(height: LauncherHomeGeometry.folderRow)
                         }
                     }

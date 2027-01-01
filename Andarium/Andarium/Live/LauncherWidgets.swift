@@ -14,19 +14,20 @@ struct LauncherWidgetView: View {
     let widget: LauncherWidget
 
     var body: some View {
+        let handle = LauncherItemHandle(item: LauncherLifted(id: .widget(widget.id), place: .home),
+                                        reach: .zero, picture: .seen(corner: 22)) { model.actions(on: widget) }
+        tile
+            .contentShape(shape)
+            .opacity(model.isAway(.widget(widget.id), from: .home) ? 0 : 1)
+            .launcherMarked(handle, in: model)
+            .launcherActions(handle)
+    }
+
+    private var tile: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.regularMaterial, in: shape)
             .clipShape(shape)
-            .contentShape(shape)
-            .contextMenu {
-                Button(String(localized: "Remove Widget"), systemImage: "minus.circle", role: .destructive) {
-                    model.remove(.widget(widget.id))
-                }
-            }
-            .onDrag { model.provider(.widget(widget.id), from: .home) } preview: {
-                shape.fill(.regularMaterial).frame(width: 96, height: 96)
-            }
     }
 
     private var shape: RoundedRectangle {

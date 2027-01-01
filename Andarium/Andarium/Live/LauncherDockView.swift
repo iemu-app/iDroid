@@ -127,6 +127,7 @@ struct LauncherDockBar: View {
             }
         }
         .frame(width: icon, height: icon)
+        .launcherStill(model.carried == item.id)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LauncherHomeGeometry.space)) } action: { frame in
             if !floating { model.geometry.dockItems[index] = frame }
         }

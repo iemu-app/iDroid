@@ -26,6 +26,8 @@ struct LauncherScreenView: View {
                 LauncherCellView(model: model, cell: cell, anchor: .screen(index, cell.id), icon: icon)
                     .frame(width: width * CGFloat(cell.span.columns), height: height * CGFloat(cell.span.rows))
                     .offset(x: area.minX + width * CGFloat(cell.column), y: area.minY + height * CGFloat(cell.row))
+                    // Its picture is on its way there from the finger.
+                    .launcherStill(model.carried == cell.id)
             }
         }
     }
@@ -49,6 +51,15 @@ private struct LauncherCellView: View {
             LauncherWidgetView(model: model, widget: widget)
                 .padding(6)
         }
+    }
+}
+
+extension View {
+    /// Goes to its place at once, and leaves the one before, whatever glides
+    /// around it.
+    func launcherStill(_ still: Bool) -> some View {
+        transaction { if still { $0.animation = nil } }
+            .transition(still ? .identity : .opacity)
     }
 }
 
@@ -98,7 +109,17 @@ struct LauncherAppIcon: View {
     var labeled = true
     static let size: CGFloat = 60
 
+    private var handle: LauncherItemHandle {
+        LauncherItemHandle(item: LauncherLifted(id: .app(app.key), place: place),
+                           reach: labeled ? LauncherItemHandle.named : LauncherItemHandle.bare,
+                           picture: .drawn { LauncherIconImage(image: model.icons[app.component.identifier], app: app,
+                                                               size: size) }) {
+            model.actions(on: app, at: place)
+        }
+    }
+
     var body: some View {
+        let away = model.isAway(.app(app.key), from: place)
         Button { model.launch(app) } label: {
             VStack(spacing: 6) {
                 LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: size)
@@ -112,14 +133,17 @@ struct LauncherAppIcon: View {
                     }
                     .scaleEffect(target ? 1.08 : 1)
                     .animation(.spring(duration: 0.2), value: target)
-                    .opacity(anchor != nil && model.leftOut == anchor ? 0 : 1)
+                    .opacity(away || anchor != nil && model.leftOut == anchor ? 0 : 1)
                     .launcherAnchor(anchor, in: model)
+                    .launcherMarked(handle, in: model)
                 if labeled {
                     Text(app.label)
                         .font(size > 64 ? .footnote : .caption)
                         .lineLimit(1)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
+                        .opacity(away ? 0 : 1)
+                        .animation(.easeOut(duration: 0.2), value: away)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -128,39 +152,7 @@ struct LauncherAppIcon: View {
         .buttonStyle(.plain)
         .accessibilityLabel(app.label)
         .accessibilityValue(app.badge > 0 ? String(localized: "\(app.badge) notifications") : "")
-        .contextMenu { menu }
-        .onDrag { model.provider(.app(app.key), from: place) } preview: {
-            LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: size)
-        }
-    }
-
-    @ViewBuilder
-    private var menu: some View {
-        if model.offersInfo {
-            Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
-        }
-        if model.offersSlideOver {
-            Button(String(localized: "Open in Slide Over"), systemImage: "rectangle.righthalf.inset.filled") {
-                model.slideOver(app.key)
-            }
-        }
-        switch place {
-        case .home, .dock:
-            Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {
-                model.remove(.app(app.key))
-            }
-        case let .folder(id):
-            Button(String(localized: "Remove from Folder"), systemImage: "folder.badge.minus") {
-                model.takeOut(app.key, of: id)
-            }
-            Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {
-                model.remove(.app(app.key))
-            }
-        case .recent, .library:
-            if !model.onHome(app.key) {
-                Button(String(localized: "Add to Home Screen"), systemImage: "plus.square") { model.addToHome(app.key) }
-            }
-        }
+        .launcherActions(handle)
     }
 
     @ViewBuilder
@@ -191,19 +183,30 @@ struct LauncherFolderIcon: View {
     var anchor: LauncherAnchor?
     var labeled = true
 
+    private var handle: LauncherItemHandle {
+        LauncherItemHandle(item: LauncherLifted(id: .folder(folder.id), place: place),
+                           reach: labeled ? LauncherItemHandle.named : LauncherItemHandle.bare,
+                           picture: .seen(corner: size * 0.2237)) { model.actions(on: folder) }
+    }
+
     var body: some View {
+        let away = model.isAway(.folder(folder.id), from: place)
         Button { model.showFolder(folder.id) } label: {
             VStack(spacing: 6) {
                 tile
                     .scaleEffect(target ? 1.12 : 1)
                     .animation(.spring(duration: 0.2), value: target)
+                    .opacity(away ? 0 : 1)
                     .launcherAnchor(anchor, in: model)
+                    .launcherMarked(handle, in: model)
                 if labeled {
                     Text(LauncherFolderPanel.name(of: folder))
                         .font(size > 64 ? .footnote : .caption)
                         .lineLimit(1)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
+                        .opacity(away ? 0 : 1)
+                        .animation(.easeOut(duration: 0.2), value: away)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -212,28 +215,35 @@ struct LauncherFolderIcon: View {
         .buttonStyle(.plain)
         .accessibilityLabel(LauncherFolderPanel.name(of: folder))
         .accessibilityValue(String(localized: "Folder"))
-        .contextMenu {
-            Button(String(localized: "Rename"), systemImage: "pencil") { model.showFolder(folder.id, renaming: true) }
-            Button(String(localized: "Remove from Home Screen"), systemImage: "minus.circle", role: .destructive) {
-                model.remove(.folder(folder.id))
-            }
-        }
-        .onDrag { model.provider(.folder(folder.id), from: place) } preview: { tile }
+        .launcherActions(handle)
     }
 
     /// The tile: the first nine apps, three by three, as iOS draws a folder.
     private var tile: some View {
-        let spacing = size * 0.06
-        let small = (size - spacing * 4) / 3
+        let (spacing, small) = Self.measures(size)
         let column = GridItem(.fixed(small), spacing: spacing)
         return LazyVGrid(columns: [column, column, column], spacing: spacing) {
             ForEach(apps.prefix(9)) { app in
                 LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: small)
+                    // One that was dropped on the folder is still on its way.
+                    .opacity(model.carried == .app(app.key) ? 0 : 1)
             }
         }
         .padding(spacing)
         .frame(width: size, height: size, alignment: .top)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
         .accessibilityHidden(true)
+    }
+
+    private static func measures(_ size: CGFloat) -> (spacing: CGFloat, small: CGFloat) {
+        let spacing = size * 0.06
+        return (spacing, (size - spacing * 4) / 3)
+    }
+
+    /// Where the tile over `frame` has its app at `index` of the first nine.
+    static func slot(_ index: Int, in frame: CGRect) -> CGRect {
+        let (spacing, small) = measures(frame.width)
+        return CGRect(x: frame.minX + spacing + (small + spacing) * CGFloat(index % 3),
+                      y: frame.minY + spacing + (small + spacing) * CGFloat(index / 3), width: small, height: small)
     }
 }

@@ -365,16 +365,6 @@ struct LauncherHomeTests {
         #expect(LauncherDrawer.apps(twice, locale: locale).map(\.key.user) == [0, 10])
     }
 
-    @Test func aDragCarriesItsItem() {
-        let ids: [LauncherItemID] = [.app(Self.key("Alpha", user: 10)), .folder("f-1"), .widget("w_2")]
-        for id in ids { #expect(LauncherDragToken.id(LauncherDragToken.token(id)) == id) }
-        #expect(LauncherDragToken.token(.app(Self.a)) == "idroid-home:app:0:com.example.alpha/com.example.alpha.Main")
-        for token in ["", "hello", "idroid-home:app:-1:com.example.alpha/com.example.alpha.Main",
-                      "idroid-home:app:0:alpha", "idroid-home:folder:a b", "idroid-home:widget:", "idroid-home:pin:x"] {
-            #expect(LauncherDragToken.id(token) == nil, "\(token)")
-        }
-    }
-
     @Test func theGuestsHelloSaysWhatItsLauncherTakes() {
         #expect(LauncherHomeOffers() == LauncherHomeOffers(capabilities: ["launcher", "launcher.info"]))
         let offers = LauncherHomeOffers(capabilities: ["launcher", "launcher.layout2", "launcher.search"])

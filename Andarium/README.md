@@ -756,7 +756,13 @@ show the end screen and require reopening the app.
   with a dock of six), and every edit goes to the guest as the whole new
   layout. An app's category is its manifest's, else its activities', else the
   answer of Apple's on-device model (`LauncherCategorizer`), else Other;
-  nothing about the apps leaves the device. The cards are iOS's app switcher:
+  nothing about the apps leaves the device. Home moves as iOS's does: its
+  search button is the search's field, which a pull down brings out under the
+  finger (`LauncherSearchPull`, `LauncherHomeSearchBar`); a long press opens an
+  item's menu and lifts the item itself, whose place stays empty until it
+  glides into the cell it is dropped on (`LauncherHomeDrag`), and held at a
+  side for a second it turns the page (`LauncherPageTurn`). The cards are iOS's
+  app switcher:
   the app in front keeps running under them. In gesture navigation the bottom
   gesture inset is the device's (`LauncherGesture`, `LauncherGestureTrack`,
   `LauncherProjection`), and apps open out of and close onto their icons

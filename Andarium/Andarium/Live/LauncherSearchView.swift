@@ -4,18 +4,18 @@ import AndariumCore
 import SwiftUI
 import UIKit
 
-/// The search over Home's screens, as Spotlight's: the suggested apps at the
-/// top and the field at the foot, above the keyboard, over Home, which
-/// `LauncherHomeView` blurs. What is typed keeps the apps whose name holds it
-/// and, for a guest that takes `launcher.search`, offers a web search of it.
-/// A pull down on Home brings it out under the finger (`searchOut`), and it
-/// takes the keyboard once it is open. A tap beside the apps or a swipe down
-/// closes it; an app dragged from it goes onto Home.
+/// What Home's search shows over Home, which `LauncherHomeView` blurs: the
+/// suggested apps at the top, and the apps whose name holds what is typed in
+/// its field (`LauncherHomeSearchBar`), with a web search of it for a guest
+/// that takes `launcher.search`. As on iOS, a tap beside the apps closes the
+/// search, as does a finger that goes up, at once, before it lifts; one that
+/// goes down pulls the apps along a little and lets them back. An app dragged
+/// from it goes onto Home.
 struct LauncherSpotlightView: View {
     @Bindable var model: LauncherHomeModel
     let size: CGSize
-    @FocusState private var searching: Bool
-    @State private var keyboard: CGFloat = 0
+    /// The last of the apps shows: a finger going up has nothing to scroll.
+    @State private var atEnd = true
     /// The person asked for one row of suggestions.
     @AppStorage("NativeHomeFewSuggestions") private var few = false
 
@@ -23,43 +23,37 @@ struct LauncherSpotlightView: View {
 
     var body: some View {
         let text = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let out = model.searchOut
-        let field = LauncherHomeMetrics.ramp(out, from: 0.6, to: 0.9)
-        // Without the keyboard the field is where Home's search button is.
-        let foot = size.height - LauncherHomeMetrics.dotsTop(size, model: model) - LauncherHomeMetrics.dots
-        VStack(spacing: 8) {
-            ScrollView {
-                VStack(spacing: 12) {
-                    if text.isEmpty {
-                        suggestions
-                    } else {
-                        results(text)
-                    }
+        ScrollView {
+            VStack(spacing: 12) {
+                if text.isEmpty {
+                    suggestions
+                } else {
+                    results(text)
                 }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: 640)
-                .frame(maxWidth: .infinity)
             }
-            .contentMargins(.top, model.insets.top + 6, for: .scrollContent)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
-            .opacity(LauncherHomeMetrics.ramp(out, from: 0.15, to: 0.95))
-            .offset(y: model.searchDrop)
-            .contentShape(Rectangle())
-            .onTapGesture { model.closeSearch() }
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                let down = value.translation.height
-                if text.isEmpty, down > 80, down > abs(value.translation.width) * 1.5 { model.closeSearch() }
-            })
-            self.field(typed: !text.isEmpty)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: 142 + (min(size.width, 640) - 142) * field)
-                .opacity(field)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.bottom, keyboard > 0 ? keyboard + 8 : foot)
+        .contentMargins(.top, model.insets.top + 6, for: .scrollContent)
+        .scrollBounceBehavior(.always)
+        .scrollDismissesKeyboard(text.isEmpty ? .never : .immediately)
+        .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, end in
+            atEnd = end
+        }
+        .opacity(model.suggestionsShown)
+        .offset(y: model.pull.suggestions)
+        .contentShape(Rectangle())
+        .onTapGesture { model.closeSearch() }
+        .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { value in
+            let up = -value.translation.height
+            guard model.searchOpen, text.isEmpty, atEnd, up > 16, up > abs(value.translation.width) * 1.5 else { return }
+            model.closeSearch()
+        })
+        .padding(.bottom, LauncherHomeSearchBar.room(size, model: model) + 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.spring(duration: 0.35), value: keyboard)
-        .launcherSearchKeyboard($searching, height: $keyboard, model: model)
+        .animation(.spring(duration: 0.35), value: model.searchKeyboard)
     }
 
     @ViewBuilder
@@ -106,12 +100,21 @@ struct LauncherSpotlightView: View {
         }
     }
 
+    private func found(_ app: LauncherApp) -> LauncherItemHandle {
+        LauncherItemHandle(item: LauncherLifted(id: .app(app.key), place: .found), reach: LauncherItemHandle.named,
+                           picture: .drawn { LauncherIconImage(image: model.icons[app.component.identifier], app: app) }) {
+            model.actions(on: app, at: .found)
+        }
+    }
+
     private func icons(_ apps: [LauncherApp]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 14) {
             ForEach(apps) { app in
+                let handle = found(app)
                 Button { model.launch(app) } label: {
                     VStack(spacing: 5) {
                         LauncherIconImage(image: model.icons[app.component.identifier], app: app)
+                            .launcherMarked(handle, in: model)
                         Text(app.label)
                             .font(.caption)
                             .lineLimit(1)
@@ -122,40 +125,33 @@ struct LauncherSpotlightView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(app.label)
-                .launcherFoundApp(app, model: model)
+                .launcherActions(handle)
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 14)
         .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
     }
-
-    private func field(typed: Bool) -> some View {
-        LauncherSearchField(model: model, placeholder: String(localized: "Search"), typed: typed, searching: $searching)
-            .frame(height: 48)
-            .glassEffect(.regular.interactive(), in: .capsule)
-    }
 }
 
-/// The App Library's list on its page, as iOS's: every app by name in
-/// sections of its first letter with an index of the letters at the side, the
-/// search field at the top and a button beside it that closes the list, as a
-/// swipe down from the top of the list does. A swipe sideways turns the page
-/// back to Home's screens and closes it too. What is typed keeps the apps
-/// whose name holds it; an app dragged from the list goes onto Home.
+/// The App Library's list on its page, as iOS's: every app by name, with an
+/// index of the letters at the side, under the page's search field
+/// (`LauncherLibrarySearchBar`), whose button beside it closes the list. A
+/// swipe sideways turns the page back to Home's screens and closes it too.
+/// What is typed keeps the apps whose name holds it; an app dragged from the
+/// list goes onto Home.
 struct LauncherLibrarySearchView: View {
-    @Bindable var model: LauncherHomeModel
-    @FocusState private var searching: Bool
-    @State private var atTop = true
-    @State private var keyboard: CGFloat = 0
+    let model: LauncherHomeModel
     /// What Andarium's side keys take of the edge, with the room a finger has on them.
     private static let sideKeys: CGFloat = 36
+    /// From this many apps on iOS heads the letters in the list.
+    private static let headed = 75
 
     var body: some View {
         let text = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let apps = LauncherDrawer.apps(model.apps, matching: text)
         let sections = text.isEmpty ? Self.sections(apps) : []
-        let bottom = max(model.insets.bottom, keyboard)
+        let bottom = max(model.insets.bottom, model.searchKeyboard)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -166,10 +162,7 @@ struct LauncherLibrarySearchView: View {
                         Section {
                             rows(section.apps)
                         } header: {
-                            Text(verbatim: section.letter)
-                                .font(.headline)
-                                .padding(.vertical, 4)
-                                .accessibilityAddTraits(.isHeader)
+                            header(section.letter, shown: apps.count >= Self.headed)
                         }
                         .id(section.letter)
                     }
@@ -188,18 +181,12 @@ struct LauncherLibrarySearchView: View {
             .scrollIndicators(.hidden)
             // What scrolls under the field blurs away.
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // Until the list is open the page's own field shows.
-            .safeAreaBar(edge: .top, spacing: 8) { header(typed: !text.isEmpty).opacity(model.searchOpen ? 1 : 0) }
-            .offset(y: model.searchDrop * 0.5)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y <= -geometry.contentInsets.top + 1
-            } action: { _, top in
-                atTop = top
-            }
+            .safeAreaBar(edge: .top, spacing: 8) { Color.clear.frame(height: LauncherLibraryView.barFoot(model)) }
+            .offset(y: model.pull.distance * 0.45)
             .overlay(alignment: .trailing) {
                 if sections.count > 1 {
                     LauncherLetterIndex(letters: sections.map(\.letter)) { proxy.scrollTo($0, anchor: .top) }
-                        .padding(.top, model.insets.top + 56)
+                        .padding(.top, LauncherLibraryView.barFoot(model) + 8)
                         .padding(.bottom, bottom + 8)
                         .padding(.trailing, Self.sideKeys)
                 }
@@ -207,11 +194,24 @@ struct LauncherLibrarySearchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-            let down = value.translation.height
-            if atTop, down > 80, down > abs(value.translation.width) * 1.5 { model.closeSearch() }
-        })
-        .launcherSearchKeyboard($searching, height: $keyboard, model: model)
+    }
+
+    /// A letter over its apps: seen in a long list, and always there for
+    /// VoiceOver, which goes by it.
+    @ViewBuilder
+    private func header(_ letter: String, shown: Bool) -> some View {
+        if shown {
+            Text(verbatim: letter)
+                .font(.headline)
+                .padding(.vertical, 4)
+                .accessibilityAddTraits(.isHeader)
+        } else {
+            Color.clear
+                .frame(height: 1)
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: letter))
+                .accessibilityAddTraits(.isHeader)
+        }
     }
 
     /// The apps, in their order, in sections by their first letter, Latin
@@ -233,10 +233,17 @@ struct LauncherLibrarySearchView: View {
 
     private func rows(_ apps: [LauncherApp]) -> some View {
         ForEach(apps) { app in
+            let handle = LauncherItemHandle(
+                item: LauncherLifted(id: .app(app.key), place: .found), reach: LauncherItemHandle.row,
+                picture: .drawn { LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: 44) }
+            ) {
+                model.actions(on: app, at: .found)
+            }
             VStack(spacing: 0) {
                 Button { model.launch(app) } label: {
                     HStack(spacing: 14) {
                         LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: 44)
+                            .launcherMarked(handle, in: model)
                         Text(app.label)
                             .lineLimit(1)
                             .foregroundStyle(.primary)
@@ -247,30 +254,10 @@ struct LauncherLibrarySearchView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(app.label)
-                .launcherFoundApp(app, model: model)
+                .launcherActions(handle)
                 Divider().padding(.leading, 58)
             }
         }
-    }
-
-    private func header(typed: Bool) -> some View {
-        HStack(spacing: 12) {
-            LauncherSearchField(model: model, placeholder: String(localized: "App Library"), typed: typed,
-                                searching: $searching)
-                .frame(height: 44)
-                .glassEffect(.regular.interactive(), in: .capsule)
-            Button { model.closeSearch() } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(String(localized: "Close"))
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, model.insets.top + 4)
     }
 }
 
@@ -319,76 +306,5 @@ private struct LauncherLetterIndex: View {
         .interfaceFeedback(.selection, trigger: jumps)
         // The sections' headers are what VoiceOver goes by.
         .accessibilityHidden(true)
-    }
-}
-
-/// The field of both searches, and the button that empties it.
-private struct LauncherSearchField: View {
-    @Bindable var model: LauncherHomeModel
-    let placeholder: String
-    let typed: Bool
-    var searching: FocusState<Bool>.Binding
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .accessibilityHidden(true)
-            TextField(placeholder, text: $model.query)
-                .focused(searching)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onSubmit { model.submitSearch() }
-                .frame(maxHeight: .infinity)
-            if typed {
-                Button { model.query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Clear Text"))
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-}
-
-private extension View {
-    /// The search takes the keyboard as it opens, and hears how much of the
-    /// screen's foot the keyboard covers.
-    func launcherSearchKeyboard(
-        _ searching: FocusState<Bool>.Binding, height: Binding<CGFloat>, model: LauncherHomeModel
-    ) -> some View {
-        onAppear {
-            DispatchQueue.main.async { searching.wrappedValue = model.searchOpen && !model.pageTurning }
-        }
-            .onChange(of: model.searchOpen) { _, open in searching.wrappedValue = open && !model.pageTurning }
-            .onDisappear { searching.wrappedValue = false }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
-                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-                height.wrappedValue = frame?.height ?? 0
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                height.wrappedValue = 0
-            }
-    }
-
-    /// What an app found can do besides opening: its menu, and a drag onto Home.
-    func launcherFoundApp(_ app: LauncherApp, model: LauncherHomeModel) -> some View {
-        contextMenu {
-            if model.offersInfo {
-                Button(String(localized: "App Info"), systemImage: "info.circle") { model.info(app.key) }
-            }
-            if model.offersSlideOver {
-                Button(String(localized: "Open in Slide Over"), systemImage: "rectangle.righthalf.inset.filled") {
-                    model.slideOver(app.key)
-                }
-            }
-            if !model.onHome(app.key) {
-                Button(String(localized: "Add to Home Screen"), systemImage: "plus.square") { model.addToHome(app.key) }
-            }
-        }
-        .onDrag { model.provider(.app(app.key), from: .library) } preview: {
-            LauncherIconImage(image: model.icons[app.component.identifier], app: app)
-        }
     }
 }
