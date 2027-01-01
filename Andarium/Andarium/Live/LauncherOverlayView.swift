@@ -43,6 +43,8 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     /// PC mode's menu of every app, over a layer that closes it at a touch beside it.
     private var appMenu: LauncherAppMenuView?
     private var appMenuShade: UIView?
+    /// The edit mode's buttons over Android's status bar.
+    private var strip: LauncherEditStrip?
     /// The bottom gesture inset, in this view's points.
     private var band = CGRect.zero
     /// The quarter turns its frame gives it: Android's picture's.
@@ -116,6 +118,7 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
             reserved.append(CGRect(x: guest.minX, y: guest.maxY - navigation, width: guest.width, height: navigation))
         }
         if let overview { reserved.append(overview.frame) }
+        strip?.place(over: guest, height: launcher.homeModel.insets.top)
         let placedBar = placeBar(in: guest, screen: screen)
         if let bar = placedBar, bar.takesTouches { reserved.append(bar.frame) }
         // Slide Over's panel stands above the bar, or the gesture inset.
@@ -159,6 +162,23 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
     func tasksChanged() {
         overview?.reload()
         barView?.tasksChanged()
+    }
+
+    /// Home's edit mode came or went, and the strip for it with it.
+    func editingChanged() {
+        guard let launcher else { return }
+        if launcher.homeModel.showsStrip {
+            guard strip == nil else { return }
+            let strip = LauncherEditStrip(model: launcher.homeModel)
+            self.strip = strip
+            addSubview(strip)
+            stateChanged()
+            strip.alpha = 0
+            UIView.animate(withDuration: 0.2) { strip.alpha = 1 }
+        } else if let strip {
+            self.strip = nil
+            UIView.animate(withDuration: 0.2) { strip.alpha = 0 } completion: { _ in strip.removeFromSuperview() }
+        }
     }
 
     func appsChanged() {
@@ -218,6 +238,9 @@ final class LauncherOverlayView: UIView, KeyboardSwipeTaking {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if gestures, band.contains(point) { return self }
+        if let strip, strip.frame.contains(point) {
+            return strip.hitTest(convert(point, to: strip), with: event) ?? strip
+        }
         if let hit = slideOver.hitTest(convert(point, to: slideOver), with: event) { return hit }
         if let barView, barView.frame.contains(point), let hit = barView.hitTest(convert(point, to: barView), with: event) {
             return hit

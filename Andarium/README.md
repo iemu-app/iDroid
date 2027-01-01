@@ -747,8 +747,7 @@ show the end screen and require reopening the app.
   cards (`NativeLauncher`, `LauncherMessage`), from the run's first visible
   Home until another app takes the role or the run ends. Home is a Today page
   of the host's own widgets (clock, search, and Open-Meteo weather for the
-  location at reduced accuracy, `LauncherWeather`; an Android widget is a
-  placeholder), pages of apps, folders and widgets above the dock, and the App
+  location at reduced accuracy, `LauncherWeather`), pages of apps, folders and widgets above the dock, and the App
   Library (`LauncherLibrary`, `LauncherDrawer`), read from the launcher's files
   in the guest's data folder, which only the guest writes (`LauncherFiles`).
   The layout (`LauncherLayout`, `LauncherPlacement`) is a grid of the screen's
@@ -761,9 +760,17 @@ show the end screen and require reopening the app.
   finger (`LauncherSearchPull`, `LauncherHomeSearchBar`); a long press opens an
   item's menu and lifts the item itself, whose place stays empty until it
   glides into the cell it is dropped on (`LauncherHomeDrag`), and held at a
-  side for a second it turns the page (`LauncherPageTurn`). The cards are iOS's
-  app switcher:
-  the app in front keeps running under them. In gesture navigation the bottom
+  side for a second it turns the page (`LauncherPageTurn`). A long press on an
+  empty place, or an item taken along, starts the edit mode
+  (`LauncherEditMode.swift`): a finger that slides on an item moves it, a
+  button on it takes it off Home, and over Android's status bar
+  (`LauncherEditStrip`) are the button that ends it and a menu. That opens the
+  widget gallery (`LauncherWidgetCatalog`; Android's own widgets join it
+  through `LauncherWidgetHosting`, which nothing implements yet), the size of
+  the icons, the background (`LauncherWallpaperStore`, kept by the application)
+  and every page, to leave out of Home (`LauncherLayout.hiddenPages`), put in
+  order or take away. The cards are iOS's app switcher: the app in front keeps
+  running under them. In gesture navigation the bottom
   gesture inset is the device's (`LauncherGesture`, `LauncherGestureTrack`,
   `LauncherProjection`), and apps open out of and close onto their icons
   (`LauncherMotionView`, `LauncherSpring`). On a large screen the device draws

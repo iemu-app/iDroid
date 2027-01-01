@@ -275,14 +275,16 @@ struct LauncherTodayView: View {
                 }
                 .frame(width: width, height: side * CGFloat(rows), alignment: .topLeading)
                 if model.rich {
-                    Button { model.openPicker() } label: {
-                        Label(String(localized: "Add Widget"), systemImage: "plus")
+                    // Until Home is edited, as on iOS: then the menu adds one.
+                    Button { model.startEditing() } label: {
+                        Text(String(localized: "Edit"))
                             .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 20)
                             .frame(height: 36)
                             .background(.thinMaterial, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .opacity(model.editing ? 0 : 1)
                 }
             }
             .padding(.top, model.insets.top + 12)
@@ -297,7 +299,7 @@ struct LauncherTodayView: View {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .contentShape(Rectangle())
-                .onLongPressGesture(minimumDuration: 0.5) { model.openPicker() }
+                .launcherEmptyPlace(of: model)
         }
     }
 }

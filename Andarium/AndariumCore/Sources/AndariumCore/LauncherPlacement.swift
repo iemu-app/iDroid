@@ -108,7 +108,9 @@ public enum LauncherPlacement {
     /// A version 3 layout as edits change it.
     struct Work {
         let grid: LauncherGrid
-        var pages: [[Placed]]
+        private(set) var pages: [[Placed]]
+        /// Whether the person left each page out of Home.
+        private(set) var away: [Bool]
         var dock: [LauncherItem]
         var today: [LauncherWidget]
         var hidden: [LauncherAppKey]
@@ -118,6 +120,7 @@ public enum LauncherPlacement {
             pages = layout.pages.map { page in
                 page.compactMap { item in layout.places[item.id].map { Placed(item: item, slot: $0) } }
             }
+            away = pages.indices.map(layout.hiddenPages.contains)
             dock = layout.dock
             today = layout.today
             hidden = layout.hidden
@@ -132,7 +135,7 @@ public enum LauncherPlacement {
                 }
             }
             return LauncherLayout(version: 3, pages: pages, hidden: hidden, grid: grid, places: places, dock: dock,
-                                  today: today)
+                                  today: today, hiddenPages: Set(away.indices.filter { away[$0] }))
         }
 
         func board(_ page: Int) -> Board {
@@ -142,9 +145,32 @@ public enum LauncherPlacement {
         /// Page `page`, made (after the last) when it is past the last.
         mutating func page(_ page: Int) -> Int {
             if pages.indices.contains(page) { return page }
-            pages.append([])
+            addPage([])
             return pages.count - 1
         }
+
+        /// A new page, after the last or at `index`.
+        mutating func addPage(_ placed: [Placed], at index: Int? = nil, away: Bool = false) {
+            let index = min(max(index ?? pages.count, 0), pages.count)
+            pages.insert(placed, at: index)
+            self.away.insert(away, at: index)
+        }
+
+        mutating func removeEmptyPages() {
+            away = away.indices.filter { !pages[$0].isEmpty }.map { away[$0] }
+            pages.removeAll { $0.isEmpty }
+        }
+
+        /// The pages as they are at these places, in this order.
+        mutating func arrangePages(_ order: [Int], away: Set<Int>) {
+            self.away = order.map(away.contains)
+            pages = order.map { pages[$0] }
+        }
+
+        mutating func add(_ item: Placed, to page: Int) { pages[page].append(item) }
+
+        /// Another item in the place of one.
+        mutating func replace(_ index: Int, of page: Int, by item: LauncherItem) { pages[page][index].item = item }
 
         func find(_ id: LauncherItemID) -> (page: Int, index: Int)? {
             for (page, entries) in pages.enumerated() {
@@ -153,9 +179,15 @@ public enum LauncherPlacement {
             return nil
         }
 
-        /// Whether the app is on Home: on a page or in the dock, alone or in a folder.
+        /// Whether the app has a place on Home: on a page or in the dock, alone or in a folder.
         func holds(_ key: LauncherAppKey) -> Bool {
             pages.contains { $0.contains { $0.item.apps.contains(key) } } || dock.contains { $0.apps.contains(key) }
+        }
+
+        /// Whether that place shows: not one on a page left out of Home.
+        func shows(_ key: LauncherAppKey) -> Bool {
+            pages.indices.contains { !away[$0] && pages[$0].contains { $0.item.apps.contains(key) } }
+                || dock.contains { $0.apps.contains(key) }
         }
 
         /// Takes an item from where it is: a page, the dock, the Today page
@@ -256,7 +288,7 @@ public enum LauncherPlacement {
             let candidates = [anchor] + (start..<board.count).map { LauncherSlot(index: $0, on: grid) }
                 + (0..<start).reversed().map { LauncherSlot(index: $0, on: grid) }
             guard let place = candidates.first(where: clearOfWidgets) else {
-                pages.insert([Placed(item: .widget(widget), slot: LauncherSlot(column: 0, row: 0))], at: page + 1)
+                addPage([Placed(item: .widget(widget), slot: LauncherSlot(column: 0, row: 0))], at: page + 1)
                 return
             }
             var displaced: [LauncherItem] = []
@@ -287,38 +319,38 @@ public enum LauncherPlacement {
         }
 
         /// What a page cannot hold: the first empty place on a page after
-        /// it, or a new last page.
+        /// it that shows, or a new last page.
         mutating func overflow(_ item: LauncherItem, after page: Int) {
             var item = item
             if case var .widget(widget) = item {
                 widget.span = grid.clamp(widget.span)
                 item = .widget(widget)
             }
-            for next in (page + 1)..<max(pages.count, page + 1) {
+            for next in (page + 1)..<max(pages.count, page + 1) where !away[next] {
                 if let slot = board(next).firstFit(item.span) {
                     pages[next].append(Placed(item: item, slot: slot))
                     return
                 }
             }
-            pages.append([Placed(item: item, slot: LauncherSlot(column: 0, row: 0))])
+            addPage([Placed(item: item, slot: LauncherSlot(column: 0, row: 0))])
         }
 
-        /// After the last item of the last page: the first place there at
-        /// or after the last item's cell where it fits, or a new page.
+        /// After the last item of the last page that shows: the first place
+        /// there at or after the last item's cell where it fits, or a new page.
         mutating func append(_ item: LauncherItem) {
             var item = item
             if case var .widget(widget) = item {
                 widget.span = grid.clamp(widget.span)
                 item = .widget(widget)
             }
-            if let last = pages.indices.last {
+            if let last = pages.indices.last(where: { !away[$0] }) {
                 let after = pages[last].map { $0.slot.index(on: grid) + 1 }.max() ?? 0
                 if let slot = board(last).firstFit(item.span, from: after) {
                     pages[last].append(Placed(item: item, slot: slot))
                     return
                 }
             }
-            pages.append([Placed(item: item, slot: LauncherSlot(column: 0, row: 0))])
+            addPage([Placed(item: item, slot: LauncherSlot(column: 0, row: 0))])
         }
     }
 
@@ -339,8 +371,8 @@ public enum LauncherPlacement {
         if layout.version >= 3, let old = layout.grid {
             work.dock = layout.dock
             work.today = layout.today
-            for page in layout.pages {
-                work.pages.append([])
+            for (place, page) in layout.pages.enumerated() {
+                work.addPage([], away: layout.hiddenPages.contains(place))
                 let current = work.pages.count - 1
                 var board = Board(grid: grid)
                 let ordered = page.map { ($0, layout.places[$0.id]?.index(on: old) ?? Int.max) }.sorted { $0.1 < $1.1 }
@@ -356,7 +388,7 @@ public enum LauncherPlacement {
                         continue
                     }
                     board.put(item.id, span: item.span, at: slot)
-                    work.pages[current].append(Placed(item: item, slot: slot))
+                    work.add(Placed(item: item, slot: slot), to: current)
                 }
                 for item in left { work.append(item) }
             }
@@ -372,7 +404,7 @@ public enum LauncherPlacement {
                     }
                     var slot = board.firstFit(item.span, from: cursor)
                     if slot == nil {
-                        work.pages.append(placed)
+                        work.addPage(placed)
                         placed = []
                         board = Board(grid: grid)
                         slot = LauncherSlot(column: 0, row: 0)
@@ -382,7 +414,7 @@ public enum LauncherPlacement {
                     placed.append(Placed(item: item, slot: at))
                     cursor = at.index(on: grid)
                 }
-                if !placed.isEmpty { work.pages.append(placed) }
+                if !placed.isEmpty { work.addPage(placed) }
             }
         }
         return normalized(work.layout, shape: shape)
@@ -470,7 +502,7 @@ public enum LauncherPlacement {
         let spill = Array(dock.dropFirst(shape.dockCapacity))
         dock = Array(dock.prefix(shape.dockCapacity))
         var work = Work(LauncherLayout(version: 3, hidden: hidden, grid: grid, dock: dock), grid: grid)
-        for page in layout.pages {
+        for (place, page) in layout.pages.enumerated() {
             var board = Board(grid: grid)
             var kept: [Placed] = []
             var loose: [LauncherItem] = []
@@ -494,10 +526,10 @@ public enum LauncherPlacement {
                 board.put(item.id, span: item.span, at: slot)
                 kept.append(Placed(item: item, slot: slot))
             }
-            work.pages.append(kept)
+            work.addPage(kept, away: layout.hiddenPages.contains(place))
             for item in over { work.overflow(item, after: work.pages.count - 1) }
         }
-        work.pages.removeAll { $0.isEmpty }
+        work.removeEmptyPages()
         for item in spill { work.append(item) }
         work.today = layout.today.compactMap { widget in
             guard case let .widget(clean) = clean(.widget(widget)) else { return nil }
@@ -507,14 +539,15 @@ public enum LauncherPlacement {
     }
 
     /// Home's screens on display grid `grid` (the shape's, or its columns and
-    /// rows swapped): one a page, at least one. On the shape's grid each item
+    /// rows swapped): one a page that is not left out of Home, at least one. On the shape's grid each item
     /// is at its cell; on the other, at the cell of the same place counted
     /// row by row, or the nearest after it where it fits, else before it;
     /// one that fits nowhere does not show there.
     public static func screens(_ layout: LauncherLayout, apps: [LauncherApp], grid: LauncherGrid) -> [LauncherScreen] {
         let home = layout.grid ?? grid
         var screens: [LauncherScreen] = []
-        for (page, items) in LauncherArrangement.shown(layout, apps: apps).enumerated() {
+        for (page, items) in LauncherArrangement.shown(layout, apps: apps).enumerated()
+            where !layout.hiddenPages.contains(page) {
             var cells: [LauncherCell] = []
             if home == grid {
                 for (index, item) in items {
@@ -535,7 +568,7 @@ public enum LauncherPlacement {
             }
             screens.append(LauncherScreen(page: page, cells: cells))
         }
-        return screens.isEmpty ? [LauncherScreen(page: 0, cells: [])] : screens
+        return screens.isEmpty ? [LauncherScreen(page: layout.pages.count, cells: [])] : screens
     }
 
     /// The Today page's widgets on a grid `columns` across, as many rows
@@ -650,7 +683,7 @@ public enum LauncherPlacement {
                 ?? work.dock.first { $0.id == target }
             guard let current, combined(current) != nil, work.take(.app(key)) != nil else { return false }
             if let (page, index) = work.find(target), let made = combined(work.pages[page][index].item) {
-                work.pages[page][index].item = made
+                work.replace(index, of: page, by: made)
             } else if let index = work.dock.firstIndex(where: { $0.id == target }), let made = combined(work.dock[index]) {
                 work.dock[index] = made
             } else {
@@ -677,7 +710,7 @@ public enum LauncherPlacement {
             guard work.take(.app(key)) != nil, var after = folder(work) else { return false }
             after.apps.insert(key, at: min(max(target, 0), after.apps.count))
             if let (page, place) = work.find(.folder(id)) {
-                work.pages[page][place].item = .folder(after)
+                work.replace(place, of: page, by: .folder(after))
             } else if let place = work.dock.firstIndex(where: { $0.id == .folder(id) }) {
                 work.dock[place] = .folder(after)
             }
@@ -697,7 +730,7 @@ public enum LauncherPlacement {
             if let (page, index) = work.find(.folder(id)) {
                 let after = work.pages[page][index].slot.index(on: work.grid) + 1
                 if let slot = work.board(page).firstFit(.one, from: after) {
-                    work.pages[page].append(Placed(item: .app(key), slot: slot))
+                    work.add(Placed(item: .app(key), slot: slot), to: page)
                 } else {
                     work.overflow(.app(key), after: page)
                 }
@@ -754,12 +787,13 @@ public enum LauncherPlacement {
     }
 
     /// The layout with app `key` from the App Library on Home, after the
-    /// last item of the last page. An app on Home stays where it is.
+    /// last item of the last page. An app that shows on Home stays where it
+    /// is; one on a page left out of Home leaves that.
     public static func adding(_ key: LauncherAppKey, in layout: LauncherLayout, shape: LauncherHomeShape)
         -> LauncherLayout {
         edit(layout, shape: shape) { work in
             work.hidden.removeAll { $0 == key }
-            if !work.holds(key) { work.append(.app(key)) }
+            if !work.shows(key), let item = work.take(.app(key)) { work.append(item) }
             return true
         }
     }
@@ -777,11 +811,30 @@ public enum LauncherPlacement {
             var widget = widget
             widget.span = work.grid.clamp(widget.span)
             if work.pages.indices.contains(page), let slot = work.board(page).firstFit(widget.span) {
-                work.pages[page].append(Placed(item: .widget(widget), slot: slot))
+                work.add(Placed(item: .widget(widget), slot: slot), to: page)
             } else {
-                work.pages.insert([Placed(item: .widget(widget), slot: LauncherSlot(column: 0, row: 0))],
-                                  at: min(max(page + 1, 0), work.pages.count))
+                work.addPage([Placed(item: .widget(widget), slot: LauncherSlot(column: 0, row: 0))], at: page + 1)
             }
+            return true
+        }
+    }
+
+    /// The layout with its pages in this order, each by its place now, and
+    /// these of them (by their places now as well) left out of Home. The apps
+    /// of a page that is not in `order` stay in the App Library alone, and its
+    /// widgets are gone. At least one page shows, or nothing changes.
+    public static func arrangingPages(_ order: [Int], hidden: Set<Int>, in layout: LauncherLayout,
+                                      shape: LauncherHomeShape) -> LauncherLayout {
+        edit(layout, shape: shape) { work in
+            guard Set(order).count == order.count, order.allSatisfy(work.pages.indices.contains),
+                  order.contains(where: { !hidden.contains($0) })
+            else { return false }
+            for page in work.pages.indices where !order.contains(page) {
+                for key in work.pages[page].flatMap(\.item.apps) where !work.hidden.contains(key) {
+                    work.hidden.append(key)
+                }
+            }
+            work.arrangePages(order, away: hidden)
             return true
         }
     }
@@ -794,7 +847,7 @@ public enum LauncherPlacement {
             let clipped = LauncherArrangement.clip(LauncherJSON.line(name), utf16: LauncherLayout.longestName)
             if let (page, index) = work.find(.folder(id)), case var .folder(folder) = work.pages[page][index].item {
                 folder.name = clipped
-                work.pages[page][index].item = .folder(folder)
+                work.replace(index, of: page, by: .folder(folder))
             } else if let index = work.dock.firstIndex(where: { $0.id == .folder(id) }),
                       case var .folder(folder) = work.dock[index] {
                 folder.name = clipped

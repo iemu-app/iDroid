@@ -63,6 +63,8 @@ struct LauncherItemHandle {
     /// How far around its picture a finger still finds it, in points.
     let reach: UIEdgeInsets
     let picture: LauncherItemPicture
+    /// Whether the edit mode's button on it takes it off Home.
+    var removes = false
     let actions: () -> [LauncherItemAction]
 
     /// An icon's without a name, and with one below it.
@@ -137,6 +139,13 @@ final class LauncherHomeDrag: NSObject {
     private var menuOpen = false
     /// How much larger an icon is in the finger.
     private static let raised: CGFloat = 1.1
+    /// The edit mode's gestures: a finger that slides on an item, or rests on
+    /// one for a moment, has it, and a tap on its button takes it off Home.
+    private let slide = UIPanGestureRecognizer()
+    private let rest = UILongPressGestureRecognizer()
+    private let strike = UITapGestureRecognizer()
+    /// When the finger took the item, which rises to it for a moment.
+    private var taken: TimeInterval = 0
 
     private struct Lift {
         let item: LauncherLifted
@@ -155,8 +164,17 @@ final class LauncherHomeDrag: NSObject {
         view.addInteraction(drag)
         view.addInteraction(UIDropInteraction(delegate: self))
         view.addInteraction(UIContextMenuInteraction(delegate: self))
-        model.pageNears = { [haptics] in haptics.prepare() }
-        model.pageTurned = { [haptics] in haptics.occur() }
+        model.impactNears = { [haptics] in haptics.prepare() }
+        model.impact = { [haptics] in haptics.occur() }
+        slide.maximumNumberOfTouches = 1
+        slide.addTarget(self, action: #selector(slid(_:)))
+        rest.minimumPressDuration = 0.25
+        rest.addTarget(self, action: #selector(slid(_:)))
+        strike.addTarget(self, action: #selector(struck(_:)))
+        for gesture in [slide, rest, strike] {
+            gesture.delegate = self
+            view.addGestureRecognizer(gesture)
+        }
     }
 
     // MARK: What is where
@@ -170,15 +188,17 @@ final class LauncherHomeDrag: NSObject {
 
     private func frame(_ mark: LauncherItemMark) -> CGRect { mark.convert(mark.bounds, to: view) }
 
-    /// The item of the front layer under a point, the nearest of several.
-    private func mark(at point: CGPoint) -> LauncherItemMark? {
+    /// The item of the front layer under a point, the nearest of several;
+    /// `close` to its picture, or anywhere in its place.
+    private func mark(at point: CGPoint, close: Bool = false) -> LauncherItemMark? {
         guard let layer = model.frontLayer else { return nil }
         // What scrolled under the search's field is not what the finger is on.
         if layer == .search, model.geometry.searchBar.contains(point) { return nil }
         let onScreen = if case .screen = model.page ?? .screen(0) { true } else { false }
         let near = marks { $0.place.layer == layer && (onScreen || ($0.place != .dock && $0.place != .recent)) }
             .compactMap { mark -> (LauncherItemMark, CGFloat)? in
-                guard let reach = mark.handle?.reach else { return nil }
+                guard var reach = mark.handle?.reach else { return nil }
+                if close { reach = UIEdgeInsets(top: 6, left: 6, bottom: min(reach.bottom, 22), right: 6) }
                 let frame = frame(mark)
                 let reached = frame.inset(by: UIEdgeInsets(top: -reach.top, left: -reach.left, bottom: -reach.bottom,
                                                            right: -reach.right))
@@ -202,13 +222,23 @@ final class LauncherHomeDrag: NSObject {
                 return renderer.uiImage
             }()
         case let .seen(corner):
-            view.picture(of: frame(mark), corner: corner)
+            seen(mark, corner: corner)
         case nil:
             nil
         }
         let picture = UIImageView(image: image)
         picture.frame = CGRect(origin: .zero, size: size)
         return picture
+    }
+
+    /// An item as it is on Home. While Home is edited it holds still for it,
+    /// without its button.
+    private func seen(_ mark: LauncherItemMark, corner: CGFloat) -> UIImage {
+        guard model.editing, let id = mark.handle?.item.id else { return view.picture(of: frame(mark), corner: corner) }
+        model.posing = id
+        view.drawNow()
+        defer { model.posing = nil }
+        return view.picture(of: frame(mark), corner: corner, new: true)
     }
 
     private func bare<Parameters: UIPreviewParameters>(_ parameters: Parameters) -> Parameters {
@@ -234,7 +264,7 @@ final class LauncherHomeDrag: NSObject {
         if model.openFolder == folder.id { return place { $0.id == id && $0.place == .folder(folder.id) } }
         guard let tile = place(where: { $0.id == .folder(folder.id) && $0.place.layer == .home }) else { return nil }
         let index = model.folder(folder.id)?.1.firstIndex { $0.key == key } ?? 0
-        return LauncherFolderIcon.slot(min(index, 8), in: tile)
+        return LauncherFolderTile.slot(min(index, 8), in: tile)
     }
 
     /// Where the marked item is once the pager rests on the page shown, which
@@ -298,6 +328,21 @@ final class LauncherHomeDrag: NSObject {
         }
     }
 
+    /// The finger that had an item let go of it there.
+    private func put(_ item: LauncherLifted, by finger: CGPoint) {
+        // The items it pushes aside glide; its own place is there at once, for the picture to go to.
+        model.drop(item.id, at: model.hit(at: carried(finger)))
+        view.drawNow()
+        settle(into: place(of: item.id))
+    }
+
+    /// The finger lost it: it goes back to where it was.
+    private func giveUp(_ lift: Lift) {
+        model.dragExited()
+        let back = marks { $0 == lift.item }.first.map(frame)
+        settle(into: back.flatMap { view.bounds.intersects($0) ? $0 : nil })
+    }
+
     /// The icon is where the picture came to rest: it takes its place.
     private func land() {
         let picture = lift?.picture
@@ -309,11 +354,95 @@ final class LauncherHomeDrag: NSObject {
     }
 }
 
+// The edit mode's gestures.
+extension LauncherHomeDrag: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let point = touch.location(in: view)
+        if gesture === strike { return struckItem(at: point) != nil }
+        return model.slides && model.carried == nil && mark(at: point, close: true)?.handle?.item.place.keeps == false
+    }
+
+    /// The pager and a scrolling folder wait for a finger on an item, which
+    /// moves that; everything waits for a tap on an item's button, which is
+    /// not one on what is behind it.
+    func gestureRecognizer(
+        _ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        if gesture === strike { return other !== slide && other !== rest }
+        return gesture === slide && other is UIPanGestureRecognizer && other.view is UIScrollView
+    }
+
+    /// The item whose button to take it off Home is at a point.
+    private func struckItem(at point: CGPoint) -> LauncherItemID? {
+        guard model.slides, let layer = model.frontLayer else { return nil }
+        let onScreen = if case .screen = model.page ?? .screen(0) { true } else { false }
+        let near = marks { $0.place.layer == layer && (onScreen || $0.place != .dock) }
+            .compactMap { mark -> (LauncherItemID, CGFloat)? in
+                guard let handle = mark.handle, handle.removes else { return nil }
+                let frame = frame(mark)
+                let corner = if case let .seen(corner) = handle.picture { corner } else { frame.width * 0.2237 }
+                let inset = LauncherMinus.inset(corner: corner)
+                let away = hypot(frame.minX + inset - point.x, frame.minY + inset - point.y)
+                return away <= 22 ? (handle.item.id, away) : nil
+            }
+        return near.min { $0.1 < $1.1 }?.0
+    }
+
+    @objc private func struck(_ tap: UITapGestureRecognizer) {
+        guard tap.state == .ended, let id = struckItem(at: tap.location(in: view)) else { return }
+        model.askToRemove(id)
+    }
+
+    @objc private func slid(_ gesture: UIGestureRecognizer) {
+        let finger = gesture.location(in: view)
+        switch gesture.state {
+        case .began:
+            let way = (gesture as? UIPanGestureRecognizer)?.translation(in: view) ?? .zero
+            take(at: CGPoint(x: finger.x - way.x, y: finger.y - way.y))
+            follow(finger)
+        case .changed:
+            follow(finger)
+        case .ended:
+            guard let lift, model.carried == lift.item.id else { return }
+            put(lift.item, by: finger)
+        case .cancelled, .failed:
+            guard let lift, model.carried == lift.item.id else { return }
+            giveUp(lift)
+        default:
+            break
+        }
+    }
+
+    /// The finger that came down at a point has the item there.
+    private func take(at point: CGPoint) {
+        guard model.slides, model.carried == nil, let mark = mark(at: point, close: true), let handle = mark.handle
+        else { return }
+        let middle = middle(frame(mark))
+        lift?.picture.removeFromSuperview()
+        let lift = Lift(item: handle.item, picture: picture(of: mark),
+                        offset: CGVector(dx: middle.x - point.x, dy: middle.y - point.y))
+        self.lift = lift
+        show(lift, at: middle, scale: 1)
+        model.carry(lift.item)
+        haptics.occur()
+        taken = CACurrentMediaTime()
+    }
+
+    private func follow(_ finger: CGPoint) {
+        guard let lift, model.carried == lift.item.id else { return }
+        let rises = CACurrentMediaTime() - taken < 0.15
+        UIView.animate(withDuration: rises ? 0.12 : 0, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { [self] in
+            show(lift, at: carried(finger), scale: Self.raised)
+        }
+        model.dragMoved(to: carried(finger), finger: finger)
+    }
+}
+
 extension LauncherHomeDrag: UIContextMenuInteractionDelegate {
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let mark = mark(at: location), let handle = mark.handle else { return nil }
+        guard !model.slides, let mark = mark(at: location), let handle = mark.handle else { return nil }
         let actions = handle.actions()
         guard !actions.isEmpty else { return nil }
         let held = Held(handle.item, picture: picture(of: mark))
@@ -390,7 +519,7 @@ extension LauncherHomeDrag: UIDragInteractionDelegate {
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
         let point = session.location(in: view)
         // One at a time: the one before may still be on its way to its cell.
-        guard model.carried == nil, let mark = mark(at: point), let handle = mark.handle else { return [] }
+        guard !model.slides, model.carried == nil, let mark = mark(at: point), let handle = mark.handle else { return [] }
         let middle = middle(frame(mark))
         lift?.picture.removeFromSuperview()
         lift = Lift(item: handle.item, picture: picture(of: mark),
@@ -459,9 +588,7 @@ extension LauncherHomeDrag: UIDragInteractionDelegate {
     ) {
         // Let go off Home it goes back to where it was; the drop has sent it to its cell already.
         guard operation != .move, let lift else { return }
-        model.dragExited()
-        let back = marks { $0 == lift.item }.first.map(frame)
-        settle(into: back.flatMap { view.bounds.intersects($0) ? $0 : nil })
+        giveUp(lift)
     }
 }
 
@@ -490,10 +617,7 @@ extension LauncherHomeDrag: UIDropInteractionDelegate {
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
         guard let item = session.items.first?.localObject as? LauncherLifted else { return }
-        // The items it pushes aside glide; its own place is there at once, for the picture to go to.
-        model.drop(item.id, at: model.hit(at: carried(session.location(in: view))))
-        view.drawNow()
-        settle(into: place(of: item.id))
+        put(item, by: session.location(in: view))
     }
 
     func dropInteraction(

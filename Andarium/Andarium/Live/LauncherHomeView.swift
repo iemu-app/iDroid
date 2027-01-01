@@ -108,7 +108,10 @@ final class LauncherHomeModel {
     }
     /// Whether Home shows, with Andarium in front: the weather is read only then.
     var shown = false {
-        didSet { weather?.shown = shown }
+        didSet {
+            weather?.shown = shown
+            if !shown, editing { endEditing() }
+        }
     }
 
     /// The page the pager shows.
@@ -166,12 +169,47 @@ final class LauncherHomeModel {
     var openLibraryFolder: LauncherLibraryPanel? {
         didSet { if (openLibraryFolder != nil) != (oldValue != nil) { panelChanged() } }
     }
-    /// The widget picker, for a page of Home (its layout page) or the Today page (nil).
+    /// The widget gallery, for a page of Home (its layout page) or the Today page.
     var picker: LauncherWidgetTarget? {
-        didSet { if (picker != nil) != (oldValue != nil) { panelChanged() } }
+        didSet {
+            guard (picker != nil) != (oldValue != nil) else { return }
+            panelChanged()
+            pickerChanged(picker != nil)
+        }
     }
-    /// Whether a panel is over Home's pages.
-    var panelOpen: Bool { searchOpen || openFolder != nil || picker != nil || openLibraryFolder != nil }
+    /// Home is being edited (`startEditing`).
+    var editing = false {
+        didSet {
+            guard editing != oldValue else { return }
+            panelChanged()
+            editingChanged()
+        }
+    }
+    /// What the edit mode's menu opened.
+    var editor: LauncherEditor? {
+        didSet {
+            guard editor != oldValue else { return }
+            if editor == .wallpaper { wallpapers.edit() } else if oldValue == .wallpaper { wallpapers.end(keep: false) }
+            panelChanged()
+            editingChanged()
+        }
+    }
+    /// The item whose picture is taken just now: without the edit mode's button, and still.
+    var posing: LauncherItemID?
+    /// Whether Home's icons are large, without their names.
+    var largeIcons = UserDefaults.standard.bool(forKey: LauncherHomeModel.largeIconsKey) {
+        didSet { UserDefaults.standard.set(largeIcons, forKey: Self.largeIconsKey) }
+    }
+    private static let largeIconsKey = "LauncherLargeIcons"
+    /// What is behind Home's icons.
+    @ObservationIgnored let wallpapers = LauncherWallpaperStore.shared
+    /// Android's own widgets, once something in the guest hosts them.
+    @ObservationIgnored weak var androidWidgets: (any LauncherWidgetHosting)?
+    /// Whether a panel is over Home's pages, or they are being edited:
+    /// Android's Back and Home come to Home first.
+    var panelOpen: Bool {
+        searchOpen || openFolder != nil || picker != nil || openLibraryFolder != nil || editing || editor != nil
+    }
     /// A drag is over Home: a new page follows the last.
     var dragging = false
     /// The dragged app left the open folder, which hides until the drop.
@@ -225,9 +263,17 @@ final class LauncherHomeModel {
     @ObservationIgnored var goHome: () -> Void = {}
     /// An app opened from the dock over an app: the dock goes.
     @ObservationIgnored var launched: () -> Void = {}
-    /// A drag waits at a side for the page there, and that page came.
-    @ObservationIgnored var pageNears: () -> Void = {}
-    @ObservationIgnored var pageTurned: () -> Void = {}
+    /// The haptics: one is near, as a drag waits at a side for the page
+    /// there, and one is felt, as that page came.
+    @ObservationIgnored var impactNears: () -> Void = {}
+    @ObservationIgnored var impact: () -> Void = {}
+    /// The edit mode, or what its menu opened, came or went.
+    @ObservationIgnored var editingChanged: () -> Void = {}
+    /// The widget gallery opens or closes, a question comes, and a photo is
+    /// to be chosen: each a sheet or an alert of the system's.
+    @ObservationIgnored var pickerChanged: (Bool) -> Void = { _ in }
+    @ObservationIgnored var confirm: (LauncherConfirmation) -> Void = { _ in }
+    @ObservationIgnored var pickPhoto: () -> Void = {}
 
     /// Home's shape on this screen.
     var shape: LauncherHomeShape { .of(mode) }
@@ -243,7 +289,7 @@ final class LauncherHomeModel {
 
     /// What takes a long press: the panel in front, else Home's pages and dock.
     var frontLayer: LauncherLayer? {
-        if picker != nil { return nil }
+        if picker != nil || editor != nil { return nil }
         if openFolder != nil { return .folder }
         if openLibraryFolder != nil { return .libraryFolder }
         if searchOpen { return .search }
@@ -255,11 +301,12 @@ final class LauncherHomeModel {
         (carried == id && !place.keeps) || lifted == LauncherLifted(id: id, place: place)
     }
 
-    /// Home's screens on `grid`; while a drag is over Home, an empty one after them.
+    /// Home's screens on `grid`; while Home is edited or a drag is over it,
+    /// an empty one after them.
     func screens(on grid: LauncherGrid) -> [LauncherScreen] {
         var screens = placed ? LauncherPlacement.screens(layout, apps: apps, grid: grid)
             : LauncherArrangement.screens(layout, apps: apps, grid: grid)
-        if dragging, rich, screens.last?.cells.isEmpty == false {
+        if dragging || editing, rich, screens.last?.cells.isEmpty == false {
             screens.append(LauncherScreen(page: layout.pages.count, cells: []))
         }
         return screens
@@ -295,10 +342,12 @@ final class LauncherHomeModel {
         return shown.isEmpty ? nil : (folder, shown)
     }
 
-    /// Whether the app is on Home, alone or in a folder, on a page or in the dock.
+    /// Whether the app is on Home, alone or in a folder, on a page that is not
+    /// left out or in the dock.
     func onHome(_ key: LauncherAppKey) -> Bool {
-        !layout.hidden.contains(key) && (layout.pages.contains { $0.contains { $0.apps.contains(key) } }
-            || layout.dock.contains { $0.apps.contains(key) })
+        !layout.hidden.contains(key) && (layout.pages.enumerated().contains { page, items in
+            !layout.hiddenPages.contains(page) && items.contains { $0.apps.contains(key) }
+        } || layout.dock.contains { $0.apps.contains(key) })
     }
 
     private func updateLibrary() {
@@ -310,6 +359,7 @@ final class LauncherHomeModel {
 
     func launch(_ app: LauncherApp) {
         endDrag()
+        endEditing()
         open(app)
         closePanels()
         launched()
@@ -318,6 +368,7 @@ final class LauncherHomeModel {
     /// Home's search, as Spotlight's, or the App Library's with its list
     /// (`library`); its field takes the keyboard.
     func openSearch(library: Bool = false) {
+        endEditing()
         searchesLibrary = library
         openFolder = nil
         picker = nil
@@ -333,7 +384,16 @@ final class LauncherHomeModel {
         query = ""
     }
 
-    /// A finger has pulled the search out this far.
+    /// A finger sets out downwards: whether it pulls the search of the page
+    /// out, which it does at the page's top with nothing over it.
+    func beginSearchPull() -> Bool {
+        let page = page ?? .screen(0)
+        guard !editing, !panelOpen, !dragging, lifted == nil, carried == nil, !scrolledDown.contains(page) else { return false }
+        searchesLibrary = page == .library
+        return true
+    }
+
+    /// The finger has pulled the search out this far.
     func pullSearch(to distance: CGFloat) {
         var next = pull
         next.move(to: distance)
@@ -393,9 +453,16 @@ final class LauncherHomeModel {
         return open
     }
 
-    /// Home again over Home, as on iOS: the panels close, or with none open
-    /// the first page of apps comes.
+    /// Home again over Home, as on iOS: what the edit mode's menu opened
+    /// closes, the edit mode ends, the panels close, or with none of these the
+    /// first page of apps comes.
     func homeAgain() {
+        if editor != nil { return closeEditor() }
+        if picker != nil {
+            picker = nil
+            return
+        }
+        if editing { return endEditing() }
         guard !closePanels(), page != .screen(0) else { return }
         withAnimation(.spring(duration: 0.4)) { page = .screen(0) }
     }
@@ -404,12 +471,16 @@ final class LauncherHomeModel {
     func closeFrontPanel() -> Bool {
         if picker != nil {
             picker = nil
+        } else if editor != nil {
+            closeEditor()
         } else if openFolder != nil {
             closeFolder()
         } else if openLibraryFolder != nil {
             closeLibraryFolder()
         } else if searchOpen {
             closeSearch()
+        } else if editing {
+            endEditing()
         } else {
             return false
         }
@@ -474,7 +545,7 @@ final class LauncherHomeModel {
         }
     }
 
-    /// The widget picker for the page shown: a page of Home, or the Today page.
+    /// The widget gallery for the page shown: a page of Home, or the Today page.
     func openPicker() {
         guard rich else { return }
         if page == .today {
@@ -482,30 +553,30 @@ final class LauncherHomeModel {
             return
         }
         let screens = screens(on: grid)
-        guard case let .screen(index) = page ?? .screen(0) else { return }
+        let index = if case let .screen(index) = page ?? .screen(0) { index } else { screens.count - 1 }
         picker = .page(screens[min(max(index, 0), screens.count - 1)].page)
     }
 
-    /// A new widget where the picker was opened; the weather widget then
+    /// A new widget where the gallery was opened; the weather widget then
     /// asks for the location.
-    func addWidget(_ kind: LauncherWidgetKind, span: LauncherSpan) {
+    func addWidget(_ offer: LauncherWidgetOffer, span: LauncherSpan) {
         guard let target = picker else { return }
         if placed {
             let shape = shape
             let page: Int? = if case let .page(page) = target { page } else { nil }
             edit { layout in
-                let widget = LauncherWidget(id: layout.newID(), kind: kind, span: span)
+                let widget = offer.widget(id: layout.newID(), span: span)
                 return LauncherPlacement.adding(widget, page: page, in: layout, shape: shape)
             }
         } else if case let .page(page) = target {
             let apps = apps, grid = grid
             edit { layout in
-                let widget = LauncherWidget(id: layout.newID(), kind: kind, span: span)
+                let widget = offer.widget(id: layout.newID(), span: span)
                 return LauncherArrangement.adding(widget, page: page, in: layout, apps: apps, grid: grid)
             }
         }
         picker = nil
-        if kind == .weather { weather?.ask() }
+        if offer.kind == .weather { weather?.ask() }
     }
 
     private func updateWeather() {
@@ -540,6 +611,7 @@ final class LauncherHomeModel {
             })
         }
         if !place.keeps {
+            actions += editAction
             actions.append(removal(of: .app(app.key)))
         } else if !onHome(app.key) {
             actions.append(LauncherItemAction(title: String(localized: "Add to Home Screen"), symbol: "plus.square") {
@@ -552,11 +624,18 @@ final class LauncherHomeModel {
     func actions(on folder: LauncherFolder) -> [LauncherItemAction] {
         [LauncherItemAction(title: String(localized: "Rename"), symbol: "pencil") { [weak self] in
             self?.showFolder(folder.id, renaming: true)
-        }, removal(of: .folder(folder.id))]
+        }] + editAction + [removal(of: .folder(folder.id))]
     }
 
     func actions(on widget: LauncherWidget) -> [LauncherItemAction] {
-        [removal(of: .widget(widget.id), title: String(localized: "Remove Widget"))]
+        editAction + [removal(of: .widget(widget.id), title: String(localized: "Remove Widget"))]
+    }
+
+    /// The edit mode from an item's menu, as on iOS; an open folder stays open.
+    private var editAction: [LauncherItemAction] {
+        guard rich, !editing else { return [] }
+        return [LauncherItemAction(title: String(localized: "Edit Home Screen"),
+                                   symbol: mode == .phone ? "apps.iphone" : "apps.ipad") { [weak self] in self?.editing = true }]
     }
 
     private func removal(
@@ -569,12 +648,13 @@ final class LauncherHomeModel {
 
     // MARK: Drags
 
-    /// A finger took an item with it.
+    /// A finger took an item with it, which starts the edit mode, as on iOS.
     func carry(_ item: LauncherLifted) {
         dragged = item
         carried = item.id
         lifted = nil
         leaveLibrary()
+        if rich { editing = true }
     }
 
     /// An app that a finger took out of the App Library or a search goes onto
@@ -763,7 +843,7 @@ final class LauncherHomeModel {
         flip = Task { [weak self] in
             while true {
                 if let self, neighbour(step) != nil {
-                    pageNears()
+                    impactNears()
                     withAnimation(.timingCurve(0.6, 0.1, 0.9, 0.5, duration: LauncherPageTurn.delay)) {
                         self.peek = CGFloat(-side) * LauncherPageTurn.peek
                     }
@@ -771,7 +851,7 @@ final class LauncherHomeModel {
                 try? await Task.sleep(for: .seconds(LauncherPageTurn.delay))
                 guard let self, !Task.isCancelled else { return }
                 guard dragging, let next = neighbour(step) else { continue }
-                pageTurned()
+                impact()
                 withAnimation(Self.searchSpring) {
                     self.page = next
                     self.peek = 0
@@ -808,35 +888,13 @@ enum LauncherHomeHit {
     case none
 }
 
-/// Home's background, behind Android's transparent HomeActivity, following
-/// the device's appearance as Android's night mode does.
-enum LauncherBackground {
-    private static let light: [(Double, Double, Double)] = [(0.80, 0.87, 0.94), (0.60, 0.72, 0.85)]
-    private static let dark: [(Double, Double, Double)] = [(0.10, 0.14, 0.21), (0.03, 0.05, 0.09)]
-
-    static func colors(dark: Bool) -> [Color] {
-        (dark ? Self.dark : light).map { Color(red: $0.0, green: $0.1, blue: $0.2) }
-    }
-
-    /// Whether the status bar's icons over it are dark.
-    static func darkIcons(for traits: UITraitCollection) -> Bool {
-        let stops = traits.userInterfaceStyle == .dark ? dark : light
-        return LauncherAppearance.darkIcons(luminances: stops.map {
-            LauncherAppearance.luminance(red: $0.0, green: $0.1, blue: $0.2)
-        })
-    }
-
-    static func view(dark: Bool) -> some View {
-        LinearGradient(colors: colors(dark: dark), startPoint: .top, endPoint: .bottom)
-    }
-}
-
 /// The native Home: the Today page of widgets, the screens of the launcher's
 /// apps, folders and widgets on a grid, and the App Library, paged sideways,
 /// with the search button, which is the page dots while the page turns, and
 /// the dock below the screens. The button and a pull down on a screen or the
 /// Today page open the search, over Home blurred, whose field the button
-/// becomes; a long press on an empty place opens the widget picker. An app dragged onto another makes a
+/// becomes; a long press on an empty place starts the edit mode
+/// (`LauncherHomeModel.startEditing`). An app dragged onto another makes a
 /// folder with it (on a screen or in the dock), onto a folder joins it;
 /// anything dragged elsewhere goes to the cell, the dock's place or the
 /// Today page's place it is over; held at a side, the drag turns the page.
@@ -844,10 +902,6 @@ struct LauncherHomeView: View {
     @Bindable var model: LauncherHomeModel
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
-    /// A finger is on the pager, and whether it pulls the search out; nil
-    /// before it is known.
-    @GestureState private var pulling = false
-    @State private var pullTaken: Bool?
 
     var body: some View {
         GeometryReader { geometry in
@@ -861,8 +915,10 @@ struct LauncherHomeView: View {
             // of it onto Home. The App Library's search is on its own page.
             let searching = model.searchOpen && !model.searchesLibrary && !model.leftLibrary
             let out = model.homeBlurred
+            let pages = model.editor == .pages
+            let small = model.editor == .wallpaper
             ZStack(alignment: .topLeading) {
-                LauncherBackground.view(dark: colorScheme == .dark)
+                LauncherBackgroundView(store: model.wallpapers)
                 ZStack(alignment: .topLeading) {
                     pager(screens, grid: grid, area: area, size: size)
                         .blur(radius: 24 * out)
@@ -883,7 +939,9 @@ struct LauncherHomeView: View {
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .scaleEffect(1 - 0.02 * out)
                 .offset(y: model.homeDrop)
-                .allowsHitTesting(!searching)
+                .opacity(pages ? 0 : 1)
+                .allowsHitTesting(!searching && !pages)
+                .accessibilityHidden(pages)
                 (colorScheme == .dark ? Color.black : Color.white)
                     .opacity(0.35 * out)
                     .allowsHitTesting(false)
@@ -893,7 +951,9 @@ struct LauncherHomeView: View {
                         .transition(.opacity)
                 }
                 LauncherHomeSearchBar(model: model, count: screens.count, size: size)
-                    .allowsHitTesting(searching || onScreen)
+                    .opacity(pages ? 0 : 1)
+                    .allowsHitTesting((searching || onScreen) && !pages)
+                    .accessibilityHidden(pages)
                 panels(size: size, grid: grid)
             }
             .animation(.easeInOut(duration: 0.25), value: onScreen)
@@ -907,6 +967,18 @@ struct LauncherHomeView: View {
             .onChange(of: screens.count) {
                 guard case let .screen(index) = model.page, index >= screens.count else { return }
                 withAnimation(.easeInOut(duration: 0.3)) { model.page = .screen(screens.count - 1) }
+            }
+            // The wallpaper's editor shows Home as a picture over its choices.
+            .clipShape(RoundedRectangle(cornerRadius: small ? 54 : 0, style: .continuous))
+            .scaleEffect(small ? 0.7 : 1)
+            .allowsHitTesting(!small)
+            .accessibilityHidden(small)
+            .background { if small { Color.black } }
+            .overlay {
+                if small {
+                    LauncherWallpaperEditor(model: model, size: size)
+                        .transition(.opacity)
+                }
             }
         }
         .ignoresSafeArea()
@@ -924,9 +996,13 @@ struct LauncherHomeView: View {
                 .allowsHitTesting(!model.leftLibrary)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
         }
-        if model.picker != nil {
-            LauncherWidgetPicker(model: model, size: size)
-                .transition(.opacity)
+        if model.editor == .pages {
+            LauncherPagesEditor(model: model, size: size, grid: grid)
+                .transition(.opacity.combined(with: .scale(scale: 1.1)))
+        }
+        if model.editor == .customize {
+            LauncherCustomizePanel(model: model, size: size)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -1002,38 +1078,69 @@ struct LauncherHomeView: View {
         .onChange(of: model.page) { _, page in
             if page != .library, model.searchOpen, model.searchesLibrary, !model.dragging { model.closeSearch() }
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 10)
-            .updating($pulling) { _, pulling, _ in pulling = true }
-            .onChanged { pullSearch(by: $0.translation) }
-            .onEnded { value in
-                pullTaken = nil
-                model.endSearchPull(projected: value.predictedEndTranslation.height)
-            })
-        .onChange(of: pulling) { _, pulling in
-            // A drag that UIKit took away ends without a word.
-            if !pulling, pullTaken != nil {
-                pullTaken = nil
-                model.endSearchPull(projected: 0)
-            }
+        .gesture(LauncherPull(model: model))
+    }
+}
+
+/// A finger that goes down on a page at its top, and more down than sideways
+/// as it sets out, pulls the search out, as it does Spotlight: the App
+/// Library's on its page, Home's on a screen and the Today page. It is UIKit's
+/// pan: the pager holds touches back from SwiftUI's gestures at first, which
+/// leaves a slow finger's first stretch out. For the same reason the way counts
+/// from where the finger came down, and not from where it was known to pull.
+private struct LauncherPull: UIGestureRecognizerRepresentable {
+    let model: LauncherHomeModel
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(model: model) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = false
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let distance = pan.location(in: pan.view).y - context.coordinator.start - Coordinator.slack
+        switch pan.state {
+        case .began, .changed:
+            model.pullSearch(to: distance)
+        case .ended:
+            model.endSearchPull(projected: distance + LauncherProjection.distance(of: pan.velocity(in: pan.view).y))
+        case .cancelled, .failed:
+            model.endSearchPull(projected: 0)
+        default:
+            break
         }
     }
 
-    /// A finger that goes down on a page at its top, and more down than
-    /// sideways as it sets out, pulls the search out, as it does Spotlight: the
-    /// App Library's on its page, Home's on a screen and the Today page.
-    private func pullSearch(by translation: CGSize) {
-        let page = model.page ?? .screen(0)
-        guard !model.panelOpen, !model.dragging, model.lifted == nil, model.carried == nil else {
-            model.endSearchPull(projected: 0)
-            pullTaken = false
-            return
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private let model: LauncherHomeModel
+        /// Where the finger came down.
+        private(set) var start: CGFloat = 0
+        /// A finger that only trembles does not pull yet.
+        static let slack: CGFloat = 10
+
+        init(model: LauncherHomeModel) { self.model = model }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gesture.state == .possible { start = touch.location(in: gesture.view).y }
+            return true
         }
-        if pullTaken == nil {
-            pullTaken = translation.height > abs(translation.width) * 1.5 && !model.scrolledDown.contains(page)
-            if pullTaken == true { model.searchesLibrary = page == .library }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.y > abs(velocity.x) * 1.5 && model.beginSearchPull()
         }
-        guard pullTaken == true else { return }
-        model.pullSearch(to: translation.height - 10)
+
+        /// The page under the finger scrolls along, to bounce.
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
     }
 }
 
@@ -1078,7 +1185,8 @@ enum LauncherHomeMetrics {
     /// An icon's size in a cell of this size.
     static func icon(cell: CGSize, model: LauncherHomeModel) -> CGFloat {
         let largest: CGFloat = model.mode == .phone ? 64 : 80
-        return max(40, min(cell.width * 0.66, cell.height * 0.6, largest))
+        guard model.largeIcons else { return max(40, min(cell.width * 0.66, cell.height * 0.6, largest)) }
+        return max(44, min(cell.width * 0.8, cell.height * 0.78, largest * 1.2))
     }
 }
 
@@ -1103,6 +1211,7 @@ final class LauncherHomeContainer: UIView {
     var floatingBottom: () -> CGFloat = { 0 }
     var floatingDock: LauncherFloatingDock?
     private var drag: LauncherHomeDrag?
+    private var sheets: LauncherHomeSheets?
     /// Where an app dragged out of the floating dock goes.
     weak var dockDrops: LauncherDockDropping?
 
@@ -1127,6 +1236,9 @@ final class LauncherHomeContainer: UIView {
         backdrop.isHidden = true
         addSubview(backdrop)
         drag = LauncherHomeDrag(model: model, view: self)
+        sheets = LauncherHomeSheets(model: model, view: self)
+        // Android's status bar follows what is behind it.
+        model.wallpapers.changed = { [weak self] in self?.laidOut() }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Self, _: UITraitCollection) in
             view.laidOut()
         }
@@ -1157,11 +1269,12 @@ final class LauncherHomeContainer: UIView {
         hosting.view.layoutIfNeeded()
     }
 
-    /// What Home shows within `frame` and these rounded corners.
-    func picture(of frame: CGRect, corner: CGFloat) -> UIImage {
+    /// What Home shows within `frame` and these rounded corners; `new` with
+    /// what changed in it just now.
+    func picture(of frame: CGRect, corner: CGFloat, new: Bool = false) -> UIImage {
         UIGraphicsImageRenderer(size: frame.size).image { _ in
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerRadius: corner).addClip()
-            hosting.view.drawHierarchy(in: bounds.offsetBy(dx: -frame.minX, dy: -frame.minY), afterScreenUpdates: false)
+            hosting.view.drawHierarchy(in: bounds.offsetBy(dx: -frame.minX, dy: -frame.minY), afterScreenUpdates: new)
         }
     }
 

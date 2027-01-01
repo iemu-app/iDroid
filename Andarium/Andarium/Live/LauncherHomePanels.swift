@@ -66,6 +66,9 @@ struct LauncherFolderPanel: View {
             name = folder.name
             if model.renaming { naming = true }
         }
+        .onChange(of: model.editing) {
+            if !model.editing, name != folder.name { model.rename(folder.id, to: name) }
+        }
         .onChange(of: model.renaming) {
             guard model.renaming else { return }
             name = folder.name
@@ -76,7 +79,25 @@ struct LauncherFolderPanel: View {
 
     @ViewBuilder
     private var title: some View {
-        if model.renaming {
+        if model.editing {
+            HStack {
+                TextField(String(localized: "Folder Name"), text: $name)
+                    .font(.title2.weight(.semibold))
+                    .focused($naming)
+                    .submitLabel(.done)
+                    .onSubmit { commit() }
+                if !name.isEmpty {
+                    Button { name = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Clear Text"))
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+            .background(.thinMaterial, in: Capsule())
+        } else if model.renaming {
             TextField(String(localized: "Folder Name"), text: $name)
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
@@ -96,107 +117,12 @@ struct LauncherFolderPanel: View {
     }
 
     private func commit() {
-        if model.renaming, name != folder.name { model.rename(folder.id, to: name) }
+        if model.renaming || model.editing, name != folder.name { model.rename(folder.id, to: name) }
         model.renaming = false
     }
 
     private func finish() {
         commit()
         model.closeFolder()
-    }
-}
-
-/// The built-in widgets to add to the page shown (a screen of Home or the
-/// Today page), each in its sizes.
-struct LauncherWidgetPicker: View {
-    let model: LauncherHomeModel
-    let size: CGSize
-
-    private struct Choice: Identifiable {
-        let kind: LauncherWidgetKind
-        let columns: Int
-        let rows: Int
-        let symbol: String
-        let name: String
-        var id: String { "\(kind.rawValue) \(columns) \(rows)" }
-    }
-
-    private var choices: [Choice] {
-        [
-            Choice(kind: .clock, columns: 2, rows: 2, symbol: "clock", name: String(localized: "Clock")),
-            Choice(kind: .clock, columns: 4, rows: 2, symbol: "clock", name: String(localized: "Clock")),
-            Choice(kind: .search, columns: 4, rows: 1, symbol: "magnifyingglass", name: String(localized: "Search")),
-            Choice(kind: .weather, columns: 2, rows: 2, symbol: "cloud.sun", name: String(localized: "Weather")),
-            Choice(kind: .weather, columns: 4, rows: 2, symbol: "cloud.sun", name: String(localized: "Weather")),
-        ]
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.2)
-                .contentShape(Rectangle())
-                .onTapGesture { model.picker = nil }
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(String(localized: "Add Widget"))
-                        .font(.title3.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button { model.picker = nil } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
-                            .background(.thinMaterial, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Close"))
-                }
-                ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(choices) { choice in
-                            Button { model.addWidget(choice.kind, span: LauncherSpan(columns: choice.columns, rows: choice.rows)) } label: {
-                                row(choice)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: size.height * 0.6)
-                Text(String(localized: "Weather data by Open-Meteo.com"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(20)
-            .frame(width: min(size.width - 32, 420))
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        }
-        .frame(width: size.width, height: size.height)
-    }
-
-    private func row(_ choice: Choice) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: choice.symbol)
-                .font(.title2)
-                .frame(width: 44, height: 44)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(choice.name).font(.body.weight(.medium))
-                Text(verbatim: "\(choice.columns) × \(choice.rows)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Image(systemName: "plus.circle.fill")
-                .font(.title2)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 }

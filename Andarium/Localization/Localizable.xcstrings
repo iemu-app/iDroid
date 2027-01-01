@@ -3027,7 +3027,7 @@
       }
     },
     "Add Widget" : {
-      "comment" : "The title of the widget picker of the native Home, which a long press on an empty place opens.",
+      "comment" : "Adds a widget to the native Home: an entry of the menu while Home is edited, and the button of the widget gallery.",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -6670,6 +6670,41 @@
         }
       }
     },
+    "Blur" : {
+      "comment" : "Puts the photo behind the native Home’s icons out of focus.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ぼかし"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模糊"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模糊"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desenfoque"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تمويه"
+          }
+        }
+      }
+    },
     "Bug report not created" : {
       "localizations" : {
         "ar" : {
@@ -8042,6 +8077,41 @@
         }
       }
     },
+    "Color" : {
+      "comment" : "A choice for the native Home’s background: one colour.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カラー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "颜色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顏色"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Color"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لون"
+          }
+        }
+      }
+    },
     "Computers allowed in the virtual machine’s “Allow USB debugging?” prompt are listed here too." : {
       "localizations" : {
         "es" : {
@@ -8891,6 +8961,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前的資料將由%@的此快照取代，不在快照中的內容都會被刪除。部分應用程式可能會要求你重新登入。"
+          }
+        }
+      }
+    },
+    "Customize" : {
+      "comment" : "The size of the native Home’s icons: an entry of the menu while Home is edited, and the panel’s title.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カスタマイズ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personalizar"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تخصيص"
           }
         }
       }
@@ -10167,6 +10272,76 @@
         }
       }
     },
+    "Edit Home Screen" : {
+      "comment" : "An entry of an item’s menu on the native Home: starts moving and removing icons.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホーム画面を編集"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑主屏幕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯主畫面"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar pantalla de inicio"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعديل الشاشة الرئيسية"
+          }
+        }
+      }
+    },
+    "Edit Pages" : {
+      "comment" : "An entry of the menu while the native Home is edited: shows every page small, to leave out, move or remove.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページを編集"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑页面"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯頁面"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar páginas"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعديل الصفحات"
+          }
+        }
+      }
+    },
     "Edit system" : {
       "comment" : "VoiceOver name of the Edit button of the CPU and memory row.",
       "localizations" : {
@@ -10198,6 +10373,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "編輯系統"
+          }
+        }
+      }
+    },
+    "Edit Wallpaper" : {
+      "comment" : "An entry of the menu while the native Home is edited: what is behind the icons.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "壁紙を編集"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑墙纸"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯背景圖片"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar fondo de pantalla"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعديل الخلفية"
           }
         }
       }
@@ -10920,6 +11130,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檔案瀏覽器"
+          }
+        }
+      }
+    },
+    "Find an app or search the web." : {
+      "comment" : "What the search widget does, in the widget gallery.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリを探したり、ウェブを検索したりできます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找App或搜索网页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尋找App或搜尋網頁。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca una app o en la web."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العثور على تطبيق أو البحث في الويب."
           }
         }
       }
@@ -11787,6 +12032,41 @@
         }
       }
     },
+    "Gradient" : {
+      "comment" : "A choice for the native Home’s background: a gradient made from a colour.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グラデーション"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "渐变"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "漸層"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Degradado"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تدرّج"
+          }
+        }
+      }
+    },
     "Graphics" : {
       "comment" : "Heading of the group of Acknowledgements with the graphics software.",
       "localizations" : {
@@ -12197,6 +12477,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快照如何佔用空間"
+          }
+        }
+      }
+    },
+    "icons.large" : {
+      "comment" : "The size of the native Home’s icons without their names.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Large"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grandes"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كبيرة"
+          }
+        }
+      }
+    },
+    "icons.small" : {
+      "comment" : "The size of the native Home’s icons with their names.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Small"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pequeños"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صغيرة"
           }
         }
       }
@@ -13330,6 +13692,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "هي من إصدار أحدث من الإصدار ⁨%1$@⁩ لهذا التطبيق. يمكن تحديث ⁨%2$@⁩ لاستعادتها."
+          }
+        }
+      }
+    },
+    "Its apps stay in the App Library. Its widgets are removed." : {
+      "comment" : "Explains the question before a page of the native Home is taken away.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページ内のアプリはアプリライブラリに残ります。ウィジェットは取り除かれます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "页面中的App会保留在App资源库中，小组件会被移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "頁面中的App會保留於App資料庫中，小工具會被移除。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sus apps se conservan en la biblioteca de apps. Sus widgets se quitan."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تبقى تطبيقاتها في مكتبة التطبيقات، وتُزال الودجات الموجودة فيها."
           }
         }
       }
@@ -16440,6 +16837,41 @@
         }
       }
     },
+    "Not shown" : {
+      "comment" : "VoiceOver: a page of the native Home is left out.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已隐藏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已隱藏"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مخفية"
+          }
+        }
+      }
+    },
     "Not while the system image update is unfinished. Finish it or use Restore on Home." : {
       "localizations" : {
         "ar" : {
@@ -17331,6 +17763,41 @@
         }
       }
     },
+    "Page %lld" : {
+      "comment" : "VoiceOver’s name of a page of the native Home while the pages are edited.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページ%lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第%lld页"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第%lld頁"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Página %lld"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الصفحة ⁨%lld⁩"
+          }
+        }
+      }
+    },
     "opens 127.0.0.1:8080" : {
       "localizations" : {
         "ar" : {
@@ -17912,6 +18379,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "الأذونات"
+          }
+        }
+      }
+    },
+    "Photo" : {
+      "comment" : "A choice for the native Home’s background: a photo.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صورة"
           }
         }
       }
@@ -19031,6 +19533,41 @@
         }
       }
     },
+    "Remove “%@”?" : {
+      "comment" : "The title of a question before an app leaves the native Home. The argument is the app’s name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」を取り除きますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除“%@”吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除「%@」嗎？"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar “%@”?"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد إزالة «⁨%@⁩»؟"
+          }
+        }
+      }
+    },
     "Reinstall" : {
       "comment" : "Button on the Magisk app row on Home: starts Android and installs the official Magisk app.",
       "localizations" : {
@@ -19170,6 +19707,76 @@
         }
       }
     },
+    "Removing it from the Home Screen keeps the app in the App Library." : {
+      "comment" : "Explains, in the question before an app leaves the native Home, that the app is not deleted.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホーム画面から取り除いても、アプリはアプリライブラリに残ります。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从主屏幕移除后，App仍会保留在App资源库中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從主畫面移除會將App保留於App資料庫中。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si la quitas de la pantalla de inicio, la app se conserva en la biblioteca de apps."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند إزالته من الشاشة الرئيسية، يبقى التطبيق في مكتبة التطبيقات."
+          }
+        }
+      }
+    },
+    "Removing this widget deletes no apps or data." : {
+      "comment" : "Explains the question before a widget leaves the native Home.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このウィジェットを取り除いても、アプリやデータは削除されません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除此小组件不会删除任何App或数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除此小工具不會刪除任何App或資料。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al quitar este widget no se elimina ninguna app ni ningún dato."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لن تؤدي إزالة هذا الودجت إلى حذف أي تطبيقات أو بيانات."
+          }
+        }
+      }
+    },
     "Remove from Folder" : {
       "comment" : "A command in the menu of an app in a folder on the native Home: takes it out of the folder onto Home.",
       "localizations" : {
@@ -19236,6 +19843,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "إزالة من الشاشة الرئيسية"
+          }
+        }
+      }
+    },
+    "Remove the “%@” widget?" : {
+      "comment" : "The title of a question before a widget leaves the native Home. The argument is the widget’s name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウィジェット「%@」を取り除きますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除“%@”小组件吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除「%@」小工具嗎？"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar el widget “%@”?"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد إزالة ودجت «⁨%@⁩»؟"
+          }
+        }
+      }
+    },
+    "Remove this page?" : {
+      "comment" : "The title of a question before a page of the native Home is taken away.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このページを取り除きますか？"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除此页面吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除此頁面嗎？"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar esta página?"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد إزالة هذه الصفحة؟"
           }
         }
       }
@@ -20305,6 +20982,41 @@
         }
       }
     },
+    "Search Widgets" : {
+      "comment" : "The field of the widget gallery.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウィジェットを検索"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索小组件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜尋小工具"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar widgets"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث في الودجات"
+          }
+        }
+      }
+    },
     "Security patch" : {
       "comment" : "Android's security patch level (a date).",
       "localizations" : {
@@ -20336,6 +21048,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安全性修補程式"
+          }
+        }
+      }
+    },
+    "See the time and the date." : {
+      "comment" : "What the clock widget shows, in the widget gallery.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "時刻と日付を確認できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看时间和日期。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看時間和日期。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consulta la hora y la fecha."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اطّلاع على الوقت والتاريخ."
+          }
+        }
+      }
+    },
+    "See the weather where you are." : {
+      "comment" : "What the weather widget shows, in the widget gallery.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在地の天気を確認できます。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看你所在位置的天气。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看你所在位置的天氣。"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consulta el tiempo de donde estás."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اطّلاع على حالة الطقس في موقعك."
           }
         }
       }
@@ -21024,6 +21806,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在螢幕上顯示"
+          }
+        }
+      }
+    },
+    "Shown" : {
+      "comment" : "VoiceOver: a page of the native Home shows.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已显示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已顯示"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visible"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ظاهرة"
           }
         }
       }

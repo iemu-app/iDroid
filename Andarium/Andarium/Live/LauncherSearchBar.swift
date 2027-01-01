@@ -8,8 +8,9 @@ import UIKit
 /// one capsule, as on iOS: it comes down a little with a pull on Home, widens
 /// into the field once the pull is far enough, goes up with the keyboard, and
 /// closing shrinks back into the button. The button is the dots of Home's
-/// screens, the one shown bright, for a moment after the page turned and
-/// while a drag is over Home.
+/// screens, the one shown bright, for a moment after the page turned, while a
+/// drag is over Home and while Home is edited, when a tap on them shows every
+/// page to edit.
 struct LauncherHomeSearchBar: View {
     let model: LauncherHomeModel
     let count: Int
@@ -25,7 +26,7 @@ struct LauncherHomeSearchBar: View {
     var body: some View {
         let current = if case let .screen(index) = model.page ?? .screen(0) { index } else { -1 }
         let wide = model.searchWide
-        let showsDots = count > 1 && (turned || model.dragging) && !wide
+        let showsDots = count > 1 && (turned || model.dragging || model.editing) && !wide
         ZStack {
             HStack(spacing: 8) {
                 ForEach(0..<count, id: \.self) { index in
@@ -37,6 +38,10 @@ struct LauncherHomeSearchBar: View {
             .padding(.horizontal, 12)
             .fixedSize()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dots = $0 }
+            .frame(height: LauncherHomeMetrics.dots)
+            .contentShape(Rectangle().inset(by: -8))
+            .onTapGesture { if model.editing, model.placed { model.open(.pages) } }
+            .allowsHitTesting(model.editing)
             .opacity(showsDots ? 1 : 0)
             .accessibilityHidden(true)
             Button { model.openSearch() } label: {
@@ -220,7 +225,7 @@ private struct LauncherSearchField: View {
     }
 
     private var field: some View {
-        TextField("", text: $model.query)
+        TextField(text: $model.query) { Text(verbatim: "") }
             .focused(searching)
             .submitLabel(.search)
             .autocorrectionDisabled()

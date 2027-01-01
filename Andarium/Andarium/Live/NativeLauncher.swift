@@ -374,7 +374,7 @@ final class NativeLauncher {
     /// Holds Home until its region is on the display (`layOutAhead`).
     private var aheadView: UIView?
     private let dataFolder: URL?
-    private let homeModel = LauncherHomeModel()
+    let homeModel = LauncherHomeModel()
     private lazy var homeContainer = LauncherHomeContainer(model: homeModel) { [weak self] in self?.homeLaidOut() }
     private lazy var overlay = LauncherOverlayView(launcher: self)
     /// Holds the overlay over the display, turned as Android's picture is.
@@ -553,6 +553,7 @@ final class NativeLauncher {
             self?.send(.search(query: LauncherArrangement.clip(query, utf16: LauncherMessage.longestQuery)))
         }
         homeModel.panelChanged = { [weak self] in self?.updateHeldBack() }
+        homeModel.editingChanged = { [weak self] in self?.overlay.editingChanged() }
         homeContainer.floatingHost = { [weak self] in self?.screen }
         homeContainer.dockDrops = self
         homeContainer.floatingBottom = { [weak self] in
@@ -987,7 +988,7 @@ final class NativeLauncher {
         // Home's own look, which is not its window's while that is dark for the boot screen.
         let traits = homeContainer.window == nil ? screen?.traitCollection ?? UITraitCollection.current
             : homeContainer.traitCollection
-        let dark = LauncherBackground.darkIcons(for: traits)
+        let dark = homeModel.wallpapers.darkIcons(dark: traits.userInterfaceStyle == .dark)
         guard dark != sentDarkIcons else { return }
         sentDarkIcons = dark
         send(.appearance(darkIcons: dark))

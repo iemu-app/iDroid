@@ -166,10 +166,13 @@ public struct LauncherLayout: Equatable, Sendable {
     public var dock: [LauncherItem]
     /// Version 3: the Today page's widgets, from the top.
     public var today: [LauncherWidget]
+    /// Version 3: the pages (by their place in `pages`) the person left out of
+    /// Home. They keep their items, and their place among the others.
+    public var hiddenPages: Set<Int>
 
     public init(version: Int = Self.version, pages: [[LauncherItem]] = [], hidden: [LauncherAppKey] = [],
                 grid: LauncherGrid? = nil, places: [LauncherItemID: LauncherSlot] = [:], dock: [LauncherItem] = [],
-                today: [LauncherWidget] = []) {
+                today: [LauncherWidget] = [], hiddenPages: Set<Int> = []) {
         self.version = version
         self.pages = pages
         self.hidden = hidden
@@ -177,6 +180,7 @@ public struct LauncherLayout: Equatable, Sendable {
         self.places = places
         self.dock = dock
         self.today = today
+        self.hiddenPages = hiddenPages
     }
 
     /// A version 1 layout: one page of apps.
@@ -187,7 +191,7 @@ public struct LauncherLayout: Equatable, Sendable {
     /// Whether the two hold the same Home, whatever their versions.
     public func arranges(like other: LauncherLayout) -> Bool {
         pages == other.pages && hidden == other.hidden && grid == other.grid && places == other.places
-            && dock == other.dock && today == other.today
+            && dock == other.dock && today == other.today && hiddenPages == other.hiddenPages
     }
 
     /// Every item: the pages', the dock's and the Today page's.
@@ -265,8 +269,14 @@ public struct LauncherLayout: Equatable, Sendable {
                 guard case let .widget(widget) = try reader.item(value) else { throw LauncherFileError.malformed }
                 return widget
             }
+            let hiddenPages = try reader.list(fields["hiddenPages"]).map { value -> Int in
+                guard let page = LauncherJSON.int(value), pages.indices.contains(page) else {
+                    throw LauncherFileError.malformed
+                }
+                return page
+            }
             return LauncherLayout(version: 3, pages: pages, hidden: try reader.keys(fields["hidden"]), grid: grid,
-                                  places: places, dock: dock, today: today)
+                                  places: places, dock: dock, today: today, hiddenPages: Set(hiddenPages))
         default:
             throw LauncherFileError.unsupportedVersion
         }
@@ -397,6 +407,8 @@ public struct LauncherLayout: Equatable, Sendable {
             }
             fields["dock"] = dock.map(item)
             fields["today"] = today.map { item(.widget($0)) }
+            // One that does not know the field shows every page.
+            if !hiddenPages.isEmpty { fields["hiddenPages"] = hiddenPages.sorted() }
         }
         return (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data()
     }

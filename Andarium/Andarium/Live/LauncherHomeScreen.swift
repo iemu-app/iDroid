@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// One screen of Home: its items at their cells, over a background whose
-/// long press opens the widget picker.
+/// long press starts the edit mode, and a tap ends it.
 struct LauncherScreenView: View {
     let model: LauncherHomeModel
     let screen: LauncherScreen
@@ -21,7 +21,7 @@ struct LauncherScreenView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
                 .contentShape(Rectangle())
-                .onLongPressGesture(minimumDuration: 0.5) { model.openPicker() }
+                .launcherEmptyPlace(of: model)
             ForEach(screen.cells) { cell in
                 LauncherCellView(model: model, cell: cell, anchor: .screen(index, cell.id), icon: icon)
                     .frame(width: width * CGFloat(cell.span.columns), height: height * CGFloat(cell.span.rows))
@@ -43,10 +43,11 @@ private struct LauncherCellView: View {
         let target = model.hover == .combine(cell.id)
         switch cell.item {
         case let .app(app):
-            LauncherAppIcon(model: model, app: app, place: .home, target: target, size: icon, anchor: anchor)
+            LauncherAppIcon(model: model, app: app, place: .home, target: target, size: icon, anchor: anchor,
+                            labeled: !model.largeIcons)
         case let .folder(folder, apps):
             LauncherFolderIcon(model: model, folder: folder, apps: apps, place: .home, target: target, size: icon,
-                               anchor: anchor)
+                               anchor: anchor, labeled: !model.largeIcons)
         case let .widget(widget):
             LauncherWidgetView(model: model, widget: widget)
                 .padding(6)
@@ -55,6 +56,13 @@ private struct LauncherCellView: View {
 }
 
 extension View {
+    /// A place of Home with nothing on it: a long press there starts the edit
+    /// mode, and a tap ends it.
+    func launcherEmptyPlace(of model: LauncherHomeModel) -> some View {
+        onTapGesture { if model.editing { model.endEditing() } }
+            .onLongPressGesture(minimumDuration: 0.5) { model.startEditing() }
+    }
+
     /// Goes to its place at once, and leaves the one before, whatever glides
     /// around it.
     func launcherStill(_ still: Bool) -> some View {
@@ -108,19 +116,26 @@ struct LauncherAppIcon: View {
     var anchor: LauncherAnchor?
     var labeled = true
     static let size: CGFloat = 60
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// On Home's background the name's colour follows that.
+    private var names: LauncherNameStyle {
+        place == .home ? model.wallpapers.names(dark: colorScheme == .dark) : LauncherNameStyle()
+    }
 
     private var handle: LauncherItemHandle {
         LauncherItemHandle(item: LauncherLifted(id: .app(app.key), place: place),
                            reach: labeled ? LauncherItemHandle.named : LauncherItemHandle.bare,
                            picture: .drawn { LauncherIconImage(image: model.icons[app.component.identifier], app: app,
-                                                               size: size) }) {
+                                                               size: size) }, removes: !place.keeps) {
             model.actions(on: app, at: place)
         }
     }
 
     var body: some View {
         let away = model.isAway(.app(app.key), from: place)
-        Button { model.launch(app) } label: {
+        // While Home is edited a tap on an icon does nothing, as on iOS.
+        Button { if !model.editing || place.keeps { model.launch(app) } } label: {
             VStack(spacing: 6) {
                 LauncherIconImage(image: model.icons[app.component.identifier], app: app, size: size)
                     .overlay(alignment: .topTrailing) { badge }
@@ -133,6 +148,7 @@ struct LauncherAppIcon: View {
                     }
                     .scaleEffect(target ? 1.08 : 1)
                     .animation(.spring(duration: 0.2), value: target)
+                    .launcherEdited(.app(app.key), in: model, at: place, size: size, corner: size * 0.2237)
                     .opacity(away || anchor != nil && model.leftOut == anchor ? 0 : 1)
                     .launcherAnchor(anchor, in: model)
                     .launcherMarked(handle, in: model)
@@ -140,7 +156,8 @@ struct LauncherAppIcon: View {
                     Text(app.label)
                         .font(size > 64 ? .footnote : .caption)
                         .lineLimit(1)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(names.color)
+                        .shadow(color: .black.opacity(names.shadow), radius: 2, y: 0.5)
                         .frame(maxWidth: .infinity)
                         .opacity(away ? 0 : 1)
                         .animation(.easeOut(duration: 0.2), value: away)
@@ -182,6 +199,9 @@ struct LauncherFolderIcon: View {
     var size: CGFloat = LauncherAppIcon.size
     var anchor: LauncherAnchor?
     var labeled = true
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var names: LauncherNameStyle { model.wallpapers.names(dark: colorScheme == .dark) }
 
     private var handle: LauncherItemHandle {
         LauncherItemHandle(item: LauncherLifted(id: .folder(folder.id), place: place),
@@ -193,9 +213,12 @@ struct LauncherFolderIcon: View {
         let away = model.isAway(.folder(folder.id), from: place)
         Button { model.showFolder(folder.id) } label: {
             VStack(spacing: 6) {
-                tile
+                LauncherFolderTile(model: model, apps: apps, size: size)
                     .scaleEffect(target ? 1.12 : 1)
                     .animation(.spring(duration: 0.2), value: target)
+                    // iOS has no button on a folder either: its menu takes it off Home.
+                    .launcherEdited(.folder(folder.id), in: model, at: place, size: size, corner: size * 0.2237,
+                                    removes: false)
                     .opacity(away ? 0 : 1)
                     .launcherAnchor(anchor, in: model)
                     .launcherMarked(handle, in: model)
@@ -203,7 +226,8 @@ struct LauncherFolderIcon: View {
                     Text(LauncherFolderPanel.name(of: folder))
                         .font(size > 64 ? .footnote : .caption)
                         .lineLimit(1)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(names.color)
+                        .shadow(color: .black.opacity(names.shadow), radius: 2, y: 0.5)
                         .frame(maxWidth: .infinity)
                         .opacity(away ? 0 : 1)
                         .animation(.easeOut(duration: 0.2), value: away)
@@ -217,9 +241,15 @@ struct LauncherFolderIcon: View {
         .accessibilityValue(String(localized: "Folder"))
         .launcherActions(handle)
     }
+}
 
-    /// The tile: the first nine apps, three by three, as iOS draws a folder.
-    private var tile: some View {
+/// A folder's tile: its first nine apps, three by three, as iOS draws a folder.
+struct LauncherFolderTile: View {
+    let model: LauncherHomeModel
+    let apps: [LauncherApp]
+    let size: CGFloat
+
+    var body: some View {
         let (spacing, small) = Self.measures(size)
         let column = GridItem(.fixed(small), spacing: spacing)
         return LazyVGrid(columns: [column, column, column], spacing: spacing) {

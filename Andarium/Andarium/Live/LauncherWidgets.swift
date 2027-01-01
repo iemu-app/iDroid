@@ -5,33 +5,48 @@ import CoreLocation
 import SwiftUI
 import UIKit
 
-/// A widget on Home or the Today page: the built-in kinds drawn here (clock,
-/// search, weather), an Android widget's placeholder (nothing hosts Android's
-/// widgets), or an empty slot for a kind this version does not know. A long
-/// press removes it.
+/// A widget on Home or the Today page. A long press offers to remove it, and
+/// while Home is edited it takes no touch of its own.
 struct LauncherWidgetView: View {
     let model: LauncherHomeModel
     let widget: LauncherWidget
+    @State private var longer: CGFloat = 160
 
     var body: some View {
-        let handle = LauncherItemHandle(item: LauncherLifted(id: .widget(widget.id), place: .home),
-                                        reach: .zero, picture: .seen(corner: 22)) { model.actions(on: widget) }
-        tile
-            .contentShape(shape)
-            .opacity(model.isAway(.widget(widget.id), from: .home) ? 0 : 1)
+        let id = LauncherItemID.widget(widget.id)
+        let corner = LauncherWidgetFace.corner
+        let handle = LauncherItemHandle(item: LauncherLifted(id: id, place: .home), reach: .zero,
+                                        picture: .seen(corner: corner), removes: true) { model.actions(on: widget) }
+        LauncherWidgetFace(model: model, widget: widget)
+            .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay {
+                if model.editing { Color.clear.contentShape(Rectangle()).onTapGesture {} }
+            }
+            .onGeometryChange(for: CGFloat.self) { max($0.size.width, $0.size.height) } action: { longer = $0 }
+            .launcherEdited(id, in: model, at: .home, size: longer, corner: corner)
+            .opacity(model.isAway(id, from: .home) ? 0 : 1)
             .launcherMarked(handle, in: model)
             .launcherActions(handle)
     }
+}
 
-    private var tile: some View {
+/// What a widget shows: the built-in kinds drawn here (clock, search,
+/// weather), an Android widget's own view or its placeholder
+/// (`LauncherWidgetHosting`), or an empty slot for a kind this version does
+/// not know.
+struct LauncherWidgetFace: View {
+    let model: LauncherHomeModel
+    let widget: LauncherWidget
+    /// For the gallery, which shows a widget that has nothing of its own yet.
+    var sample = false
+    static let corner: CGFloat = 22
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.regularMaterial, in: shape)
             .clipShape(shape)
-    }
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
     }
 
     @ViewBuilder
@@ -42,9 +57,13 @@ struct LauncherWidgetView: View {
         case .search:
             LauncherSearchWidget(model: model)
         case .weather:
-            LauncherWeatherWidget(source: model.weather, span: widget.span)
+            LauncherWeatherWidget(source: model.weather, span: widget.span, sample: sample)
         case .android:
-            LauncherAndroidWidget(model: model, widget: widget)
+            if let view = model.androidWidgets?.view(for: widget) {
+                LauncherHostedWidget(view: view)
+            } else {
+                LauncherAndroidWidget(model: model, widget: widget)
+            }
         default:
             Image(systemName: "square.dashed")
                 .font(.largeTitle)
@@ -108,10 +127,17 @@ private struct LauncherSearchWidget: View {
 private struct LauncherWeatherWidget: View {
     let source: LauncherWeatherSource?
     let span: LauncherSpan
+    let sample: Bool
+
+    private var state: LauncherWeatherSource.State {
+        if case let .ready(report) = source?.state { return .ready(report) }
+        return sample ? .ready(LauncherWeatherReport(celsius: 23, condition: .partlyCloudy, day: true))
+            : source?.state ?? .waiting
+    }
 
     var body: some View {
         Group {
-            switch source?.state ?? .waiting {
+            switch state {
             case .waiting:
                 ProgressView()
             case .needsAccess:
@@ -215,6 +241,13 @@ private struct LauncherWeatherWidget: View {
         case .thunderstormHail: "cloud.bolt.rain.fill"
         }
     }
+}
+
+/// An Android widget's own view, in its slot.
+private struct LauncherHostedWidget: UIViewRepresentable {
+    let view: UIView
+    func makeUIView(context: Context) -> UIView { view }
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// An Android widget's slot: its app's icon where the launcher lists the
