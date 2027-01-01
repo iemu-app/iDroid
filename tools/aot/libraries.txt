@@ -153,6 +153,23 @@ library /apex/com.android.media.swcodec/lib64/android.hardware.media.c2-V2-ndk.s
 library /apex/com.android.media.swcodec/lib64/libcodec2_vndk.so
 library /apex/com.android.hardware.graphics.composer/lib64/android.hardware.graphics.composer3-V5-ndk.so
 
+# What a boot still ran outside rewritten code most, by the lookups that found
+# no native code: the keyboards' character maps the system server's input
+# reader parses (the boot waits for the first), ART's copy of the logging
+# library, and what the system server, its services and the audio service load.
+library /system/lib64/libinput.so
+library /apex/com.android.art/lib64/libbase.so
+library /system/framework/oat/arm64/apex@com.android.crashrecovery@javalib@service-crashrecovery.jar@classes.odex
+library /system/lib64/libprotobuf-cpp-lite-6.33.5.so
+library /system/lib64/libhidlbase.so
+library /system/lib64/libsensorservice.so
+library /system/lib64/libaudiopolicyenginedefault.so
+library /system/lib64/android.media.audio.common.types-V5-ndk.so
+library /system/lib64/libvulkan.so
+library /system/lib64/libexpat.so
+library /system/lib64/libziparchive.so
+library /system/lib64/libnetd_client.so
+
 # The compiled Java of the system server, the system UI and the framework's
 # boot image, rewritten for the methods a boot ran in the engine only
 # (coverage/<file name>.txt, made by coverage.py): rewritten whole, each
