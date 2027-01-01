@@ -130,6 +130,16 @@ uml_add_tooling_test(
     TIMEOUT 60
 )
 
+# The files every start uses, which a build stores uncompressed and the guest uses
+# in place (darwin/device/block/README.md).
+uml_add_tooling_test(
+    NAME lineage24-uncompressed-files
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_uncompressed_files.py
+    LABELS android;audit
+    TIMEOUT 60
+)
+
 # The seeds a release places in /data (docs/android-seeds.md): seeds.json's form
 # and versions, the package and file layouts, the labels of the image's
 # file_contexts, the odex checks, and the seed builder with stand-in tools.

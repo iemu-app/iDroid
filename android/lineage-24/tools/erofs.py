@@ -197,6 +197,21 @@ class Erofs:
             return _CompressedFile(self, inode).read()
         raise ErofsError(f"{self.label} node {inode.nid} has data layout {inode.layout}")
 
+    def extents(self, inode: Inode) -> list[tuple[int, int, int]]:
+        """Where a file's data is stored: for each part its position in the
+        buffer, its stored length and the length of the data it gives."""
+        if inode.layout == LAYOUT_FLAT_PLAIN:
+            return [(self.offset + inode.block_address * self.block_size, inode.size, inode.size)]
+        if inode.layout == LAYOUT_FLAT_INLINE:
+            head = inode.size // self.block_size * self.block_size
+            tail = self.offset + inode.location + inode.inode_size + inode.xattr_size
+            parts = [(self.offset + inode.block_address * self.block_size, head, head)]
+            parts.append((tail, inode.size - head, inode.size - head))
+            return [part for part in parts if part[1]]
+        if inode.layout in (LAYOUT_COMPRESSED_FULL, LAYOUT_COMPRESSED_COMPACT):
+            return _CompressedFile(self, inode).extents()
+        raise ErofsError(f"{self.label} node {inode.nid} has data layout {inode.layout}")
+
     def walk(self, path: str = "/"):
         """(path, inode) of every regular file under a directory, without
         following symbolic links."""
@@ -379,9 +394,9 @@ class _CompressedFile:
             raise ErofsError(f"{self.label} has no block count after lcluster {head.lcn}")
         return following.compressed_blocks << self.image.block_bits
 
-    def read(self) -> bytes:
+    def _heads(self) -> list[tuple[_Lcluster, int, int]]:
+        """Each physical cluster's head with the range of the file it gives."""
         size = self.inode.size
-        out = bytearray(size)
         heads = []
         lcn = 0
         while lcn < self.lclusters:
@@ -393,14 +408,30 @@ class _CompressedFile:
             lcn += 1
         if not heads or heads[0].lcn != 0 or heads[0].clusterofs != 0:
             raise ErofsError(f"{self.label} does not begin with a head lcluster")
+        ranges = []
         for index, head in enumerate(heads):
             start = (head.lcn << self.cluster_bits) | head.clusterofs
             end = size
             if index + 1 < len(heads):
                 following = heads[index + 1]
                 end = min(size, (following.lcn << self.cluster_bits) | following.clusterofs)
-            if end <= start:
-                continue
+            if end > start:
+                ranges.append((head, start, end))
+        return ranges
+
+    def extents(self) -> list[tuple[int, int, int]]:
+        return [
+            (
+                self.image.offset + (head.pblk << self.image.block_bits),
+                self._compressed_length(head),
+                end - start,
+            )
+            for head, start, end in self._heads()
+        ]
+
+    def read(self) -> bytes:
+        out = bytearray(self.inode.size)
+        for head, start, end in self._heads():
             physical = head.pblk << self.image.block_bits
             stored = self.image._bytes(physical, self._compressed_length(head))
             length = end - start

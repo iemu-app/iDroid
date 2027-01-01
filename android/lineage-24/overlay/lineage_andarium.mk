@@ -281,11 +281,10 @@ PRODUCT_COPY_FILES_EXCLUDE += \
 # Every APEX carries an EROFS payload compressed like the partitions are: the
 # same compressor and cluster size, not apexer's lz4hc and 4 KiB. The .apex
 # files themselves are stored uncompressed in the partitions (config/
-# erofs_compress_hints.txt), so apexd's loop devices read them with direct I/O
-# and their pages are cached once. The Cuttlefish base already sets
+# erofs_compress_hints.txt), and so is what a start uses of a payload: the guest
+# uses both in place. The Cuttlefish base already sets
 # OVERRIDE_PRODUCT_COMPRESSED_APEX to false, which keeps the payloads out of a
-# compressed container. The hints keep the init scripts and VINTF fragments
-# uncompressed.
+# compressed container.
 PRODUCT_DEFAULT_APEX_PAYLOAD_TYPE := erofs
 PRODUCT_DEFAULT_APEX_PAYLOAD_EROFS_COMPRESSOR := $(UML_ANDROID_EROFS_COMPRESSOR)
 PRODUCT_DEFAULT_APEX_PAYLOAD_EROFS_PCLUSTER_SIZE := $(UML_ANDROID_EROFS_PCLUSTER_SIZE)

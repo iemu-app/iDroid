@@ -99,8 +99,8 @@ BOARD_USES_SYSTEM_OTHER_ODEX :=
 # cluster size are the product's two parameters (lineage_andarium.mk), applied to
 # every partition alike: no per-partition override, no extended option
 # (ztailpacking, fragments, dedupe) and no block size other than the default
-# 4 KiB, which the guest's 4 KiB pages require. The compress hints keep the
-# .apex files uncompressed, so apexd's loop devices read them directly.
+# 4 KiB, which the guest's 4 KiB pages require. The compress hints store the
+# .apex files and what a start uses uncompressed, which the guest uses in place.
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_SYSTEM_EXTIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := erofs

@@ -14853,21 +14853,37 @@ def verify_erofs_board(android_root: Path) -> None:
             expected = f"/dev/block/by-name/{partition} /{partition} erofs ro {flags}\n"
             if text.count(expected) != 1:
                 fail(f"{name} does not mount {partition} as '{expected.strip()}'")
+    chooser = load_tool(android_root / "tools/uncompressed-files.py")
+    for name, written in (
+        ("erofs_compress_hints.txt", ["0 .*\\.apex$"]),
+        ("erofs_apex_payload_hints.txt", ["0 .*\\.rc$", "0 .*\\.xml$", "0 .*bin/adbd$"]),
+    ):
+        text = (android_root / "overlay/config" / name).read_text()
+        head, marker, generated = text.partition(chooser.MARKER)
+        if not marker:
+            fail(f"{name} has no part that uncompressed-files.py makes")
+        if [line for line in head.splitlines() if line and not line.startswith("#")] != written:
+            fail(f"{name} does not begin with the rules {written}")
+        rules = generated.splitlines()
+        if not rules or not all(re.fullmatch(r"0 \^.*\$", rule) for rule in rules):
+            fail(f"{name} has a generated rule that is not for files stored uncompressed")
+    # The largest files a start uses, whatever the last recording was.
     hints = (android_root / "overlay/config/erofs_compress_hints.txt").read_text()
-    if [line for line in hints.splitlines() if line and not line.startswith("#")] != [
-        "0 .*\\.apex$"
-    ]:
-        fail("erofs_compress_hints.txt is not the single rule that stores .apex uncompressed")
-    payload_hints = (android_root / "overlay/config/erofs_apex_payload_hints.txt").read_text()
-    if [line for line in payload_hints.splitlines() if line and not line.startswith("#")] != [
-        "0 .*\\.rc$",
-        "0 .*\\.xml$",
-        "0 .*bin/adbd$",
-    ]:
-        fail(
-            "erofs_apex_payload_hints.txt is not the rules that store init scripts, VINTF "
-            "fragments and the adb daemon uncompressed"
-        )
+    for path in (
+        "system/framework/arm64/boot-framework.oat",
+        "system/framework/arm64/boot-framework.art",
+        "system/framework/oat/arm64/services.odex",
+        "system/framework/framework.jar",
+        "system/lib64/libhwui.so",
+        "system/bin/surfaceflinger",
+        "priv-app/SystemUI/SystemUI.apk",
+    ):
+        if not any(
+            re.search(line.removeprefix("0 "), path)
+            for line in hints.splitlines()
+            if line.startswith("0 ")
+        ):
+            fail(f"erofs_compress_hints.txt leaves {path} compressed")
 
 
 def verify_folder_storage(android_root: Path) -> None:

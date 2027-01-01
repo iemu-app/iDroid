@@ -977,8 +977,13 @@ no `super`, dynamic partition, Virtual A/B, AVB, OTA slot, DLKM or recovery
 partition.
 
 The five read-only partitions are compressed EROFS (Zstandard level 15, 16 KiB
-physical clusters on 4 KiB blocks), and so is every APEX payload. The
-parameters are written once as
+physical clusters on 4 KiB blocks), and so is every APEX payload. What nearly
+every start uses is stored uncompressed in both (`config/erofs_compress_hints.txt`,
+`config/erofs_apex_payload_hints.txt`), because the guest uses the pages of such
+a file in place
+([`darwin/device/block`](../../darwin/device/block/README.md#files-used-in-place)).
+`tools/uncompressed-files.py` chooses those files from the recording of a start.
+The parameters are written once as
 `UML_ANDROID_EROFS_COMPRESSOR` and `UML_ANDROID_EROFS_PCLUSTER_SIZE` in
 `overlay/lineage_andarium.mk`, and routes `p0023` and `p0013` give AOSP's EROFS
 tools Zstandard support.

@@ -59,6 +59,7 @@ excluded	android/lineage-24/tools/camera_layouts.py	regenerates the camera layou
 excluded	android/lineage-24/tools/erofs.py	reads EROFS images for the tools that read a published release
 excluded	android/lineage-24/tools/extract-release-files.py	reads guest files out of a published release
 excluded	android/lineage-24/tools/readahead-list.py	makes the accepted release's readahead list from a recorded start
+excluded	android/lineage-24/tools/uncompressed-files.py	writes the compress hints, which are the input
 excluded	android/lineage-24/tools/generate-wide-render-targets-spirv.py	regenerates the SPIR-V header, which is the input
 excluded	android/lineage-24/tools/generate-mesa-venus-port.py	regenerates the Mesa port series, which is the input
 excluded	android/lineage-24/tools/install-release.py	verifies and installs a published release
