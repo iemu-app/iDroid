@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:28:09 +0800
+Subject: [PATCH] init: let the zygote go on as soon as what it reads is there
+
+A zygote started ahead waited for the class path to be derived and for the
+steps in between, 40 ms after it had its libraries. The class path it was
+started with is compared with the derived one either way, and the system server
+still waits for a prepared /data. What the zygote does read, the persistent
+properties, the mainline flags and its two directories, now comes first. It also
+starts at the beginning of the stage, not at its end.
+---
+ init/builtins.cpp |  9 +++++++++
+ rootdir/init.rc   | 39 +++++++++++++++++++++------------------
+ 2 files changed, 30 insertions(+), 18 deletions(-)
+
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index 5e3dfdf584cd4c93b6b33a0c0159d639576b3972..d3850533539d686202eed8121f57f69b6e112ab0 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -392,6 +392,14 @@ static Result<void> do_start_zygote_ahead(const BuiltinArguments& args) {
+     return started;
+ }
+ 
++// Lets a zygote that was started ahead make its runtime.
++static Result<void> do_release_zygote_ahead(const BuiltinArguments& args) {
++    if (!ahead_exports.empty()) {
++        SetProperty("sys.init.data_ready", "0");
++    }
++    return {};
++}
++
+ static Result<void> do_hostname(const BuiltinArguments& args) {
+     if (auto result = WriteFile("/proc/sys/kernel/hostname", args[1]); !result.ok()) {
+         return Error() << "Unable to write to /proc/sys/kernel/hostname: " << result.error();
+@@ -1515,6 +1523,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
+         {"umount",                  {1,     1,    {false,  do_umount}}},
+         {"umount_all",              {0,     1,    {false,  do_umount_all}}},
+         {"readahead",               {1,     2,    {true,   do_readahead}}},
++        {"release_zygote_ahead",    {0,     0,    {false,  do_release_zygote_ahead}}},
+         {"restart",                 {1,     2,    {false,  do_restart}}},
+         {"restorecon",              {1,     kMax, {true,   do_restorecon}}},
+         {"restorecon_recursive",    {1,     kMax, {true,   do_restorecon_recursive}}},
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index 12fb6ae3e283aa3b675dbfcfa4710753f7a3c405..ee15d78c6659fc7fc6023e3fffb214c7daea198b 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -132,6 +132,10 @@ on init
+     # The mainline flags' files, which need the APEXes and /metadata: the zygote waits for them.
+     start mainline_aconfigd_init
+ 
++    # The zygote loads its libraries while the partitions, the HALs and /data get ready.
++    export DOWNLOAD_CACHE /data/cache
++    start_zygote_ahead
++
+     # Mix device-specific information into the entropy pool
+     copy /proc/cmdline /dev/urandom
+     copy /proc/bootconfig /dev/urandom
+@@ -493,11 +497,6 @@ on init
+     # expecting it to point to /proc/self/fd
+     symlink /proc/self/fd /dev/fd
+ 
+-    export DOWNLOAD_CACHE /data/cache
+-
+-    # The zygote loads its libraries while the partitions, the HALs and /data get ready.
+-    start_zygote_ahead
+-
+     # This allows the ledtrig-transient properties to be created here so
+     # that they can be chown'd to system:system later on boot
+     write /sys/class/leds/vibrator/trigger "transient"
+@@ -741,6 +740,21 @@ on post-fs-data
+     restorecon /data/system/environ
+     start derive_classpath
+ 
++    # Multi-installed APEXes are selected using persist props.
++    # Load persist properties and override properties (if enabled) from /data,
++    # before starting apexd.
++    # /data/property should be created before `load_persist_props`
++    mkdir /data/property 0700 root root encryption=Require
++    load_persist_props
++
++    # A zygote started ahead (on init) goes on from here, with what it reads itself: the
++    # persistent properties (the locale), the mainline flags and its two directories. The class
++    # path it was given is compared below with the one derived now (load_exports).
++    mkdir /data/dalvik-cache 0771 root root encryption=Require
++    mkdir /data/resource-cache 0771 system system encryption=Require
++    wait_for_prop init.svc.mainline_aconfigd_init stopped
++    release_zygote_ahead
++
+     # Start bootcharting as soon as possible after the data partition is
+     # mounted to collect more data.
+     mkdir /data/bootchart 0755 shell shell encryption=Require
+@@ -781,24 +795,13 @@ on post-fs-data
+     # use of MAX_BOOT_LEVEL keys.
+     exec_background - system system -- /system/bin/vdc keymaster earlyBootEnded
+ 
+-    # Multi-installed APEXes are selected using persist props.
+-    # Load persist properties and override properties (if enabled) from /data,
+-    # before starting apexd.
+-    # /data/property should be created before `load_persist_props`
+-    mkdir /data/property 0700 root root encryption=Require
+-    load_persist_props
+-
+     # The zygote takes longer to be ready for its first fork than init takes to finish with
+-    # /data, so it starts here, beside that work, with what it reads itself: the persistent
+-    # properties (the locale), its class path, the mainline flags and its two directories.
++    # /data, so it starts here, beside that work, where it was not started ahead: what it reads
++    # itself is there, its class path the last of it.
+     # It forks the system server once sys.init.data_ready is 1 (zygote-start).
+-    mkdir /data/dalvik-cache 0771 root root encryption=Require
+-    mkdir /data/resource-cache 0771 system system encryption=Require
+     wait_for_prop init.svc.derive_classpath stopped
+     load_exports /data/system/environ/classpath
+-    wait_for_prop init.svc.mainline_aconfigd_init stopped
+     wait_for_prop odsign.verification.done 1
+-    # A zygote started ahead (on init) goes on from here.
+     setprop sys.init.data_ready 0
+     start zygote
+ 

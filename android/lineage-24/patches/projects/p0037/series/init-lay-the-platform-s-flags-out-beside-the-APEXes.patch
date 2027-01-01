@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:28:00 +0800
+Subject: [PATCH] init: lay the platform's flags out beside the APEXes
+
+early_system_aconfigd_platform_init held init for 23 ms after apexd-bootstrap had
+held it for 50. Neither needs the other.
+---
+ init/README.md    |  5 +++++
+ init/builtins.cpp | 14 ++++++++++++++
+ init/service.cpp  | 18 +++++++++++++++++-
+ init/service.h    |  4 ++++
+ rootdir/init.rc   |  8 ++++++++
+ 5 files changed, 48 insertions(+), 1 deletion(-)
+
+diff --git a/init/README.md b/init/README.md
+index 53e6cb4bb8408391c452afa6b6ff830a19bf88d5..1dc3dc5446589f93faade88f5d1e0f3da2acc6d4 100644
+--- a/init/README.md
++++ b/init/README.md
+@@ -771,6 +771,11 @@ provides the `aidl_lazy_test_1` interface.
+   that the resource enum corresponds to.
+   _cur_ and _max_ can be 'unlimited' or '-1' to indicate an infinite rlimit.
+ 
++`start_beside <service>`
++> Start a service that a later `exec_start` names, beside the commands in
++  between. That `exec_start` waits for this run, or goes on at once when it has
++  ended, and does not start the service again.
++
+ `start <service>`
+ > Start a service running if it is not already running.
+   Note that this is _not_ synchronous, and even if it were, there is
+diff --git a/init/builtins.cpp b/init/builtins.cpp
+index 1a1079886cb4797c6d191344b182f3cfb202efd0..5e3dfdf584cd4c93b6b33a0c0159d639576b3972 100644
+--- a/init/builtins.cpp
++++ b/init/builtins.cpp
+@@ -286,6 +286,19 @@ static Result<void> do_exec_start(const BuiltinArguments& args) {
+     return {};
+ }
+ 
++static Result<void> do_start_beside(const BuiltinArguments& args) {
++    Service* service = ServiceList::GetInstance().FindService(args[1]);
++    if (!service) {
++        return Error() << "Service not found";
++    }
++
++    if (auto result = service->StartBeside(); !result.ok()) {
++        return Error() << "Could not start service: " << result.error();
++    }
++
++    return {};
++}
++
+ static Result<void> do_export(const BuiltinArguments& args) {
+     if (setenv(args[1].c_str(), args[2].c_str(), 1) == -1) {
+         return ErrnoError() << "setenv() failed";
+@@ -1510,6 +1523,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
+         {"setprop",                 {2,     2,    {true,   do_setprop}}},
+         {"setrlimit",               {3,     3,    {false,  do_setrlimit}}},
+         {"start",                   {1,     1,    {false,  do_start}}},
++        {"start_beside",            {1,     1,    {false,  do_start_beside}}},
+         {"start_zygote_ahead",      {0,     0,    {false,  do_start_zygote_ahead}}},
+         {"stop",                    {1,     1,    {false,  do_stop}}},
+         {"swapon_all",              {0,     1,    {false,  do_swapon_all}}},
+diff --git a/init/service.cpp b/init/service.cpp
+index e761285644ece20d726d83439a8492ea9a905612..aa43d16b2922df818622853f6b806f4c34e2a70a 100644
+--- a/init/service.cpp
++++ b/init/service.cpp
+@@ -42,6 +42,7 @@
+ #include <sys/signalfd.h>
+ 
+ #include <string>
++#include <utility>
+ 
+ #include <com_android_init_flags.h>
+ 
+@@ -461,7 +462,13 @@ Result<void> Service::ExecStart() {
+ 
+     flags_ |= SVC_ONESHOT;
+ 
+-    if (auto result = Start(); !result.ok()) {
++    if (std::exchange(started_beside_, false)) {
++        // This is the run that start_beside began: it is waited for, or has ended.
++        if (!IsRunning()) {
++            reboot_on_failure.Disable();
++            return {};
++        }
++    } else if (auto result = Start(); !result.ok()) {
+         return result;
+     }
+ 
+@@ -476,6 +483,15 @@ Result<void> Service::ExecStart() {
+     return {};
+ }
+ 
++Result<void> Service::StartBeside() {
++    flags_ |= SVC_ONESHOT;
++    if (auto result = Start(); !result.ok()) {
++        return result;
++    }
++    started_beside_ = true;
++    return {};
++}
++
+ Result<void> Service::CheckConsole() {
+     if (!(flags_ & SVC_CONSOLE)) {
+         return {};
+diff --git a/init/service.h b/init/service.h
+index 0095c827062a32260cf7c285973594c9a9b6f33f..c4bb8a25c0b29b412d78ccbd3421a77e0567dc73 100644
+--- a/init/service.h
++++ b/init/service.h
+@@ -85,6 +85,8 @@ class Service {
+     bool IsRunning() { return (flags_ & SVC_RUNNING) != 0; }
+     bool IsEnabled() { return (flags_ & SVC_DISABLED) == 0; }
+     Result<void> ExecStart();
++    // Starts a service that ExecStart() runs later, which then waits for this run.
++    Result<void> StartBeside();
+     Result<void> Start();
+     Result<void> StartIfNotDisabled();
+     Result<void> Enable();
+@@ -229,6 +231,8 @@ class Service {
+ 
+     bool override_ = false;
+ 
++    bool started_beside_ = false;  // StartBeside() ran it, and ExecStart() has not waited for it
++
+     unsigned long start_order_;
+ 
+     bool sigstop_ = false;
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index d318c4ef80ad13ad971c1476fbb1e2a05ae0c654..12fb6ae3e283aa3b675dbfcfa4710753f7a3c405 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -90,6 +90,14 @@ on early-init
+     # Fix permissions before apexd reads /metadata
+     restorecon /metadata
+ 
++    # The flags this boot reads are laid out beside the activation of the APEXes, which takes
++    # longer and needs none of them. The exec_start in aconfigd.rc waits for it.
++    mkdir /metadata/aconfig 0775 root system
++    mkdir /metadata/aconfig/flags 0770 root system
++    mkdir /metadata/aconfig/maps 0775 root system
++    mkdir /metadata/aconfig/boot 0775 root system
++    start_beside early_system_aconfigd_platform_init
++
+     # Run apexd-bootstrap so that APEXes that provide critical libraries
+     # become available. Note that this is executed as exec_start to ensure that
+     # the libraries are available to the processes started after this statement.
