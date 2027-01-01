@@ -2831,6 +2831,10 @@ void cross_library_branches(const LibraryImage &image,
 	aot::reset_stats();
 	std::size_t compared = 0;
 	std::size_t i8mm_excluded = 0;
+	/* Cases that asked the host for a target it knew, and what they and
+	 * their repeats asked. */
+	std::size_t repeated = 0;
+	std::uint64_t asked_first = 0, asked_again = 0;
 	for (std::size_t round = 0; round < 3; ++round)
 		for (std::size_t i = 0; i < functions.size(); ++i) {
 			/* Some cases start in the other library, so that its
@@ -2854,11 +2858,24 @@ void cross_library_branches(const LibraryImage &image,
 			}
 			const I8MMProof checked{got.executor};
 			aot::set_enabled(true);
+			const auto known = [] { return aot::stats().cross_hits; };
+			const auto before = known();
 			const auto have = drive_on(got.executor, got.memory,
 				got.generation, at, got_arena, c, aot_max_blocks);
-			aot::set_enabled(false);
 			require(same(want, have, c));
 			++compared;
+			/* The same case again takes the answers the table kept. */
+			const auto first = known() - before;
+			for (int again = 0; again < 3 && first != 0; ++again) {
+				const auto from = known();
+				const auto repeat = drive_on(got.executor, got.memory,
+					got.generation, at, got_arena, c, aot_max_blocks);
+				require(same(want, repeat, c));
+				asked_first += first;
+				asked_again += known() - from;
+				++repeated;
+			}
+			aot::set_enabled(false);
 		}
 	g_cross_targets.clear();
 	if (ref.executor.needs_i8mm_check())
@@ -2871,7 +2888,13 @@ void cross_library_branches(const LibraryImage &image,
 		static_cast<unsigned long long>(st.steps),
 		static_cast<unsigned long long>(st.cross_hits),
 		static_cast<unsigned long long>(st.cross_misses));
+	std::fprintf(stderr, "cross-library: %zu repeats; known targets asked for "
+		"%llu times at first, %llu again\n", repeated,
+		static_cast<unsigned long long>(asked_first),
+		static_cast<unsigned long long>(asked_again));
 	require(compared > 20);
+	/* A slot two targets share is asked for again, and nothing else is. */
+	require(repeated == 0 || asked_again < asked_first);
 	/* A branch into the other library stays in rewritten code only where
 	 * the binder holds both instances. */
 	require(st.cross_hits > 0 || aot::instance_capacity() < 2);
