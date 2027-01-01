@@ -315,6 +315,12 @@ fi
 if [ "$KERNELSU" -eq 1 ]; then
 	set -- "$@" "$CONFIG_DIR/android-kernelsu.fragment"
 fi
+if [ "$PRODUCT" = android ]; then
+	# CONFIG_BOOT_CONFIG_EMBED_FILE names it relative to the build directory.
+	cmp -s "$CONFIG_DIR/android.bootconfig" "$BUILD_DIR/android.bootconfig" ||
+		cp "$CONFIG_DIR/android.bootconfig" "$BUILD_DIR/android.bootconfig" ||
+		fail "cannot copy the embedded boot configuration"
+fi
 uml_kernel_config_compose "$SOURCE_DIR" "$BUILD_DIR/.config" "$@" ||
 	fail "cannot compose the kernel configuration"
 run_make olddefconfig

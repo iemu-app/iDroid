@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# What every start of the Android product asks of its kernel and of Android's
+# init. It is part of the kernel (CONFIG_BOOT_CONFIG_EMBED), so that the command
+# line holds only what a launch decides or a launcher reads
+# (android/lineage-24/support/boot/kernel-command-line.txt). init takes an
+# androidboot property from here before it looks at the command line, so a property
+# that a launch may state must not be here.
+
+kernel {
+	printk.devkmsg = on
+	audit = 1
+	panic = -1
+	rcupdate.rcu_expedited = 1
+	firmware_class.path = /vendor/etc/
+	cgroup_disable = pressure
+
+	# Devices that Android does not use, and fewer of those it does.
+	8250.nr_uarts = 4
+	loop.max_part = 7
+	nbd.nbds_max = 0
+	brd.rd_nr = 1
+
+	# No text console on the display.
+	vt.global_cursor_default = 0
+	drm_client_lib.active = ""
+
+	virtio_snd.pcm_period_ms_min = 5
+	virtio_snd.pcm_buffer_ms = 320
+
+	sysctl.vm.compaction_proactiveness = 0
+	sysctl.vm.stat_interval = 10
+}
+
+androidboot {
+	hardware = cutf_cvm
+	selinux = enforcing
+	verifiedbootstate = orange
+	vbmeta.device_state = unlocked
+	flash.locked = 0
+
+	serialconsole = 1
+	console = hvc0
+	setupwizard_mode = OPTIONAL
+	enable_bootanimation = 0
+	uml_bpf_interpreter = 1
+
+	hypervisor.vm.supported = 0
+	hypervisor.protected_vm.supported = 0
+
+	vendor.apex.com.android.hardware.graphics.composer = com.android.hardware.graphics.composer.drm_hwcomposer
+	vendor.apex.com.google.emulated.camera.provider.hal = none
+
+	hardware.gralloc = minigbm
+	hardware.hwcomposer = drm_hwcomposer
+	hardware.hwcomposer.display_finder_mode = drm
+	hardware.hwcomposer.display_framebuffer_format = rgba
+	hardware.egl = kernarium
+	hardware.vulkan = virtio
+	hardware.guest_disable_renderer_preload = false
+	opengles.version = 196610
+	cpuvulkan.version = 0
+}

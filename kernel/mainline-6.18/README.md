@@ -142,6 +142,16 @@ The LineageOS 24 (Android 17) kernel is this line's arm64 tree with
 `armeabi-v7a`) and rejects
 [`config/android-forbidden-options.txt`](config/android-forbidden-options.txt).
 The Android product keeps NT synchronization disabled.
+
+What is the same at every start of Android, kernel arguments and `androidboot`
+properties, is built in from
+[`config/android.bootconfig`](config/android.bootconfig). The kernel puts the
+former before its command line, and Android's init reads the latter from
+`/proc/bootconfig`, before the command line: a property that a launch states itself
+must not be in the file. The release's
+[`kernel-command-line.txt`](../../android/lineage-24/support/boot/kernel-command-line.txt)
+keeps what a launcher reads or replaces.
+
 The rootfs product is independently owned by
 [`../../android/lineage-24`](../../android/lineage-24/README.md).
 

@@ -312,3 +312,12 @@ CONFIG_KERNARIUM_VIRTIO_BATTERY=y
 # built, and the upstream help text states plainly that this is required for
 # Android.
 CONFIG_TRACE_GPU_MEM=y
+
+# --- Boot configuration -----------------------------------------------------
+# What is the same at every start comes with the kernel (android.bootconfig),
+# which the build copies into its directory. Android's init reads the
+# androidboot part from /proc/bootconfig.
+CONFIG_BOOT_CONFIG=y
+CONFIG_BOOT_CONFIG_EMBED=y
+CONFIG_BOOT_CONFIG_EMBED_FILE="android.bootconfig"
+CONFIG_BOOT_CONFIG_FORCE=y

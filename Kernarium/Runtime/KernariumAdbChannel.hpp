@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -73,14 +75,26 @@ inline constexpr std::size_t maximumKeyLength = 1024;
  * exits the process when they do not fit. */
 inline constexpr std::size_t kernelCommandLineSize = 4096;
 
-/* The length of the kernel command line made of `arguments`: the arguments
- * after the program name, one space between each. */
+/* What the kernel takes from its arguments before it makes the line (the
+ * __uml_setup handlers that clear `add`), the long paths of the ramdisk and of the
+ * windows behind the guest's memory among them. */
+inline constexpr std::array<std::string_view, 9> keptOffCommandLine {
+    "mem=", "ncpus=", "uml_dir=", "umid=", "initrd", "dtb=",
+    "image_window=", "unpacked_window=", "files_window="};
+
+/* The length of the kernel command line made of `arguments`: what the kernel
+ * puts on it of those after the program name, one space between each. */
 [[nodiscard]] inline std::size_t kernelCommandLineLength(
     const std::vector<std::string>& arguments) noexcept
 {
     std::size_t length = 0;
-    for (std::size_t index = 1; index < arguments.size(); ++index)
-        length += arguments[index].size() + (index > 1 ? 1U : 0U);
+    for (std::size_t index = 1; index < arguments.size(); ++index) {
+        const std::string_view argument {arguments[index]};
+        if (std::any_of(keptOffCommandLine.begin(), keptOffCommandLine.end(),
+                [argument](auto prefix) { return argument.starts_with(prefix); }))
+            continue;
+        length += argument.size() + (length > 0 ? 1U : 0U);
+    }
     return length;
 }
 

@@ -20291,11 +20291,46 @@ def verify_adb_secure_and_lunch_topics(android_root: Path) -> None:
             fail(f"the lunch topic check accepts {label}")
 
 
+def boot_configuration(path: Path) -> list[str]:
+    """The arguments and properties of a bootconfig file, as a command line has them."""
+    tokens, groups = [], []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.split("#", 1)[0].strip()
+        if text.endswith("{"):
+            groups.append(text[:-1].strip())
+        elif text == "}":
+            groups.pop()
+        elif text:
+            name, value = (part.strip() for part in text.split("=", 1))
+            full = ".".join([*groups, name]).removeprefix("kernel.")
+            value = value.strip('"')
+            tokens.append(f"{full}={value}")
+    return tokens
+
+
 def verify_hal_selections(android_root: Path) -> None:
     # The boot command line is the one writer of each graphics HAL selection,
     # so it must name the modules the target-files verifier expects.
     verifier = load_tool(android_root / "tools/verify-target-files.py")
-    command_line = (android_root / "support/boot/kernel-command-line.txt").read_text().split()
+    # What a launch's line has of the release, and what the kernel brings along.
+    release_line = (android_root / "support/boot/kernel-command-line.txt").read_text().split()
+    embedded = boot_configuration(
+        android_root.parents[1] / "kernel/mainline-6.18/config/android.bootconfig"
+    )
+    command_line = release_line + embedded
+    names = [token.split("=", 1)[0] for token in command_line]
+    if len(names) != len(set(names)):
+        fail("the release's command line repeats the kernel's embedded boot configuration")
+    # init prefers the embedded value, so what a launch replaces must not be there.
+    for name in (
+        "androidboot.serialno",
+        "androidboot.hardware.guest_hwui_renderer",
+        "androidboot.kernarium.camera_cover",
+        "androidboot.boot_devices",
+        "androidboot.fstab_suffix",
+    ):
+        if name not in [token.split("=", 1)[0] for token in release_line]:
+            fail(f"the release's command line does not state {name}")
     for name, expected in verifier.BOOT_HAL_SELECTIONS.items():
         values = [
             token.partition("=")[2]

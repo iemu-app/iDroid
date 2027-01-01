@@ -50,8 +50,11 @@ void theCommandLineIsTheArgumentsAfterTheProgramNameJoinedBySpaces()
 {
     require(kernelCommandLineLength({}) == 0);
     require(kernelCommandLineLength({"uml"}) == 0);
-    require(kernelCommandLineLength({"uml", "mem=512M"}) == 8);
+    require(kernelCommandLineLength({"uml", "panic=-1"}) == 8);
     require(kernelCommandLineLength({"uml", "a", "bc", "def"}) == 1 + 1 + 2 + 1 + 3);
+    /* What the kernel takes before it makes the line is not on it. */
+    require(kernelCommandLineLength({"uml", "mem=512M", "a", "image_window=8M,/disk",
+                "initrd=/disk", "initrd_size=5", "files_window=8M", "bc"}) == 4);
 }
 
 void aCommandLineMustLeaveRoomForTheTerminator()
