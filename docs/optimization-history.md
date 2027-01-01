@@ -1229,3 +1229,25 @@ Cache single-slot direct verdicts by mapping epoch and reuse the native space
 on each thread to avoid shared lock contention. Accepted, with larger copy and
 signal gains on the phone than on the Mac. Cache only locally owned direct
 slots so that one writer guard can invalidate verdicts before slot changes.
+
+## System image used in place
+
+The guest read its system image through a block device into its own memory, and
+decompressed most of it there. Mapping the image's file behind the guest's memory
+and giving the pages of uncompressed files to user space saves the copy, the
+decompression and the memory. Accepted. Six interleaved starts on a busy Mac,
+medians: system server ready 1.89 s with LZ4, 1.85 s uncompressed, 1.67 s in
+place; 20 s after the start the guest's page cache is 410 MB instead of 968 MB and
+the process 1,476 MB instead of 1,928 MB. The image is 352 MB larger. Two things
+it needs: the host must be told that these pages do not change, or ahead-of-time
+code is not used for them, and it must be told which of them a start uses, or the
+next cold start does not read them ahead.
+
+## Start of the kernel
+
+On an iPad the kernel took 0.25 s from its entry to Android's init, of 2.1 s to
+the home screen. 0.12 s went to a hash record for each 16 KiB of guest memory in
+three tables, and the growth of the tables; one record for the whole range,
+unfolded 2 MiB at a time where a slot changes, leaves 0.1 ms, and some 60 MB less
+memory. 0.04 s went to a text console that Android's first frame replaces, and to
+RAM disks. Accepted: on a Mac 0.162 s became 0.053 s.

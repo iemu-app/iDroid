@@ -634,6 +634,29 @@ uml::emulator::EmulatorOptions prepared_for(std::size_t guest_mib,
 	return options;
 }
 
+/* The disk mapped behind the guest's memory is addresses: the layout holds it,
+ * and what a budget derives from the guest's memory does not change. */
+void test_the_image_window_is_no_guest_memory()
+{
+	constexpr std::size_t mib = 1024U * 1024U;
+	const auto plain = prepared_for(2048, 4);
+	require(plain.image_window_bytes == 0,
+		"a launch without a mapped disk has a window");
+	const char *const arguments[]{"uml-test", "mem=2048M", "ncpus=4",
+		"image_window=1320M,/tmp/a, b/system.img"};
+	const auto options = uml::emulator::prepare_emulator_options(
+		4, arguments, "/tmp/rootfs.erofs");
+	require(options.valid && options.image_window_bytes == 1320U * mib &&
+		options.guest_memory_bytes == 2048U * mib &&
+		options.jit_cache_budget == plain.jit_cache_budget,
+		"a mapped disk counts as guest memory");
+	const char *const bytes[]{"uml-test", "mem=2048M",
+		"image_window=1384120320,/tmp/system.img"};
+	require(uml::emulator::prepare_emulator_options(
+			3, bytes, "/tmp/rootfs.erofs").image_window_bytes ==
+			1384120320U, "a window in bytes is not read");
+}
+
 /* The JIT cache budget a launch of `guest_mib` MiB and `cpus` vCPUs prepares
  * by default. */
 std::size_t default_jit_budget(std::size_t guest_mib, unsigned cpus,
@@ -1527,6 +1550,7 @@ int main()
 		test_guest_cpu_count_matches_kernel_policy();
 		test_application_default_cpu_count_is_the_physical_cores_at_most_eight();
 		test_launch_guest_cpu_count_is_the_count_the_launch_boots_with();
+		test_the_image_window_is_no_guest_memory();
 		test_invalid_and_informational_inputs();
 		return EXIT_SUCCESS;
 	} catch (const std::exception &error) {

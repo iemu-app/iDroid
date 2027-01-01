@@ -241,8 +241,9 @@ never be attached. The library therefore refuses:
 
 - an argument from the host's command line or from the release's
   `kernel-command-line.txt` that names a block device or a ramdisk (`ubd*`,
-  `initrd*`, `root=`, `rootfstype=`), a share of the folders' or the shared
-  storage's tags, or `androidboot.kernarium.host_media=`;
+  `initrd*`, `root=`, `rootfstype=`), the disk's mapping (`image_window=`), a
+  share of the folders' or the shared storage's tags, or
+  `androidboot.kernarium.host_media=`;
 - a host argument that sets the boot devices or the fstab suffix: the
   release's own fstab is the guest's;
 - a release command line without exactly
@@ -252,6 +253,26 @@ never be attached. The library therefore refuses:
 
 The disk and the folders are checked again at each boot, because a guest that
 restarts boots on whatever they are by then.
+
+## Files used in place
+
+The system disk is attached as `ubd0` and, with `image_window=SIZE,PATH`, its
+file is also mapped once more, shared and read-only, behind the guest's memory.
+The kernel makes those pages look like memory of its own that is reserved
+(`arch/um/kernel/physmem.c`), and EROFS gives the pages of an uncompressed file
+to user space and reads from them, without its page cache
+(`fs/erofs/window.c`). So such a file costs the guest neither memory nor a copy,
+the host may drop its pages at any time, and every guest of the release shares
+them. Compressed files, directories and the last part of a file that EROFS keeps
+beside its inode are read through `ubd0` as before.
+
+`SIZE` is the file's, in whole 4 MiB, the largest block of the guest's page
+allocator. It is an addition to `mem=`: the layout of the guest's addresses holds
+both, and no budget and nothing the guest sees counts it as memory. The release
+decides which files are uncompressed (`config/erofs_compress_hints.txt`).
+
+There is no read for the host to see where a file is used in place, so the
+kernel names the parts it uses, 64 KiB at a time, for the recording below.
 
 ## Boot selection
 
