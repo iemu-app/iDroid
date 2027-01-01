@@ -70,3 +70,6 @@ patch	SystemUI-keep-the-status-bar-s-window-as-high-as-its-display-needs.patch
 patch	shell-let-an-application-show-as-soon-as-it-has-drawn.patch
 patch	am-finish-the-boot-without-the-home-screen-s-first-frame.patch
 patch	am-let-the-first-application-start-before-the-boot-s-receivers.patch
+patch	am-start-the-home-screen-s-process-while-the-system-gets-ready.patch
+patch	am-ask-for-the-home-screen-before-the-last-boot-phases.patch
+patch	SystemServer-load-the-native-services-beside-the-system-s-context.patch

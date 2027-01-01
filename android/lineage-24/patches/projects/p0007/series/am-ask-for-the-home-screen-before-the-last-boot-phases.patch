@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:12:53 +0800
+Subject: [PATCH] am: ask for the home screen before the last boot phases
+
+The two phases after the system is ready prepare the network, the input method,
+the wallpaper and the web view, one after another on the main thread, and the
+home screen was asked for after them. Where its process was started ahead, its
+activity now starts first and draws while they go on. The boot still finishes
+after them.
+---
+ .../server/am/ActivityManagerService.java      | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 2777f5e593af9e6e32a3720ec80491154b36cf4b..277b1d21ef2ab4fb01e538693cacbd5464f7d4f6 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -9830,6 +9830,16 @@ public class ActivityManagerService extends IActivityManager.Stub
+         }
+         t.traceEnd();
+ 
++        // The home screen needs none of the phases that follow, and draws on threads of its own
++        // while they go on.
++        boolean homeStarted = false;
++        if (mHomeAhead != null && isHomeAheadOfBoot()) {
++            t.traceBegin("startHomeAhead");
++            homeStarted = mAtmInternal.startHomeOnAllDisplays(UserHandle.USER_SYSTEM,
++                    "systemReadyAhead");
++            t.traceEnd();
++        }
++
+         if (goingCallback != null) goingCallback.run();
+ 
+         t.traceBegin("getCurrentUser"); // should be fast, but these methods acquire locks
+@@ -9891,9 +9901,11 @@ public class ActivityManagerService extends IActivityManager.Stub
+             // TODO(b/266158156): this workaround shouldn't be necessary once we move
+             // the headless-user start logic to UserManager-land.
+             if (isBootingSystemUser && !UserManager.isHeadlessSystemUserMode()) {
+-                t.traceBegin("startHomeOnAllDisplays");
+-                mAtmInternal.startHomeOnAllDisplays(currentUserId, "systemReady");
+-                t.traceEnd();
++                if (!homeStarted) {
++                    t.traceBegin("startHomeOnAllDisplays");
++                    mAtmInternal.startHomeOnAllDisplays(currentUserId, "systemReady");
++                    t.traceEnd();
++                }
+                 // An application opens once the user is unlocked, which is the end of the boot, and
+                 // the home screen's first frame is no condition for it. A first boot and an
+                 // update, which show their progress, end as they did.
