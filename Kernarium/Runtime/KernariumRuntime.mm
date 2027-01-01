@@ -82,6 +82,7 @@
 #include "input/virtio/touchscreen.hpp"
 #include "block/android_boot.hpp"
 #include "block/boot_readahead.hpp"
+#include "block/unpacked_files.hpp"
 #include "block/boot_initramfs.hpp"
 #include "block/image_data_disk.hpp"
 #include "block/ubd_path.hpp"
@@ -1868,6 +1869,8 @@ struct GuestRequest final {
     /* The guest's storage: the release's system disk and the instance's
      * folders. */
     std::optional<uml::android::Storage> androidStorage;
+    /* Maps what earlier guests decompressed of the system disk. */
+    std::vector<std::string> unpackedArguments;
     /* Whether the guest boots the release's root ramdisk (android_root). */
     uml::android::RootMode androidRoot {};
     /* The KernelSU switch of every boot of the run (android_kernelsu). */
@@ -2624,6 +2627,8 @@ private:
         for (auto& argument :
              request_.androidStorage->launchArguments(androidBoot_))
             arguments.push_back(std::move(argument));
+        arguments.insert(arguments.end(), request_.unpackedArguments.begin(),
+                         request_.unpackedArguments.end());
         /* The release the guest boots, as its files state it: the
          * ahead-of-time component runs only with the release it was made
          * from. A release that states none gets no such code, and neither
@@ -2889,6 +2894,21 @@ int runtimePlanGpuBudget(
 {
     const char* const value = std::getenv(name);
     return value == nullptr || std::string_view {value} != "0";
+}
+
+/* Where all instances keep what their guests decompress of the system disk
+ * (block/unpacked_files.hpp): the caches folder, which iOS may empty while the
+ * application does not run and leaves out of backups. */
+[[nodiscard]] std::filesystem::path unpackedFilesFolder()
+{
+    @autoreleasepool {
+        NSString* const caches = NSSearchPathForDirectoriesInDomains(
+            NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+        if (caches == nil)
+            return {};
+        return [caches stringByAppendingPathComponent:@"unpacked-files"]
+            .fileSystemRepresentation;
+    }
 }
 
 /* The caller's absolute path, at most PATH_MAX - 1 bytes, read no further. */
@@ -3237,6 +3257,8 @@ int runtimeRun(
         }
         /* Records and reads ahead for as long as the guest runs. */
         std::optional<uml::android::BootReadahead> readahead;
+        /* Keeps what this guest decompresses of the system disk. */
+        std::optional<uml::android::UnpackedFiles> unpacked;
         std::string dataFolder;
         std::string metadataFolder;
         if (boot->android_release_path == nullptr ||
@@ -3309,6 +3331,14 @@ int runtimeRun(
             request.identity = kernarium::identity::guestIdentity(resolved);
             request.androidStorage.emplace(
                 release, folders, request.hostMediaPath);
+            if (switchedOn("KERNARIUM_UNPACKED_FILES")) {
+                auto pieces = uml::android::unpackedRequest(
+                    *request.androidStorage, unpackedFilesFolder());
+                /* The application carries one release. */
+                pieces.onlyRelease = true;
+                unpacked.emplace(pieces);
+                request.unpackedArguments = unpacked->launchArguments();
+            }
             /* As early as the paths are known: the storage has the rest of the
              * preparation and the kernel's start to get ahead. */
             auto ahead = uml::android::readaheadRequest(
@@ -3316,6 +3346,8 @@ int runtimeRun(
                 uml::android::identityFile(folders.data));
             ahead.prefetch = switchedOn("KERNARIUM_READAHEAD");
             ahead.record = switchedOn("KERNARIUM_READAHEAD_RECORD");
+            if (unpacked)
+                ahead.unpackedPieces = unpacked->piecesFile();
             ahead.unfinished = [] {
                 return uml::runtime::console_init_observed() &&
                     !uml::runtime::console_boot_completed();

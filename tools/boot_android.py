@@ -44,6 +44,11 @@ if _TOOLS not in sys.path:
 import android_instance  # noqa: E402
 import android_provision  # noqa: E402
 
+_ANDROID_TOOLS = str(REPO_ROOT / "android/lineage-24/tools")
+if _ANDROID_TOOLS not in sys.path:
+    sys.path.append(_ANDROID_TOOLS)
+import unpacked_digests  # noqa: E402
+
 _GUEST_SUPPORT = str(REPO_ROOT / "tests/integration/support")
 if _GUEST_SUPPORT not in sys.path:
     sys.path.insert(0, _GUEST_SUPPORT)
@@ -52,6 +57,7 @@ from guest import remove_emulator_run_directories  # noqa: E402
 ACCEPTED_RELEASE = REPO_ROOT / "android/lineage-24/metadata/accepted-release.env"
 RELEASES_ROOT = REPO_ROOT / ".build/android/releases"
 INSTANCES_ROOT = REPO_ROOT / ".build/android/instances"
+UNPACKED_ROOT = REPO_ROOT / ".build/android/unpacked-files"
 DEFAULT_EMULATOR = REPO_ROOT / ".build/presets/macos-android17/bin/uml-darwin-android17"
 DEFAULT_ADB_PORT = 5555
 DEFAULT_DISPLAY_WIDTH = 720
@@ -366,6 +372,20 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         help="do not read ahead what the instance's last start used of the storage",
     )
     parser.add_argument(
+        "--unpacked-folder",
+        type=Path,
+        default=UNPACKED_ROOT,
+        help=(
+            "where all instances keep what their guests decompress of the system "
+            "disk (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
+        "--no-unpacked-files",
+        action="store_true",
+        help="decompress the system disk's compressed files in each start",
+    )
+    parser.add_argument(
         "--no-readahead-record",
         action="store_true",
         help="do not record what this start uses for the next to read ahead",
@@ -569,6 +589,31 @@ def release_carries_kernelsu(release: Path) -> bool:
     return isinstance(root, dict) and "kernelsu" in root
 
 
+def unpacked_arguments(options: argparse.Namespace, release: Path) -> list[str]:
+    """Where the guest's kernel finds and leaves decompressed files of the system
+    disk, and the digests it is held to. A published release has no digests, so
+    they are made once for its disk and stay in the folder."""
+    folder = getattr(options, "unpacked_folder", None)
+    layout_file = release / "guest/partition-layout.json"
+    if folder is None or getattr(options, "no_unpacked_files", False) or not layout_file.is_file():
+        return []
+    folder = folder.resolve()
+    layout = json.loads(layout_file.read_text(encoding="utf-8"))
+    digests = folder / f"{layout['system_disk']['sha256']}.digests"
+    if not digests.is_file():
+        table = unpacked_digests.make_digests(release / "guest/system.img", layout_file)
+        if table is None:
+            return []
+        folder.mkdir(parents=True, exist_ok=True)
+        scratch = digests.with_suffix(f".{os.getpid()}")
+        scratch.write_bytes(table)
+        scratch.replace(digests)
+    return [
+        f"--android-unpacked-folder={folder}",
+        f"--android-unpacked-digests={digests}",
+    ]
+
+
 def root_arguments(options: argparse.Namespace, release: Path) -> list[str]:
     """The emulator's root arguments: KernelSU's switch for a release with
     KernelSU, stated whether on or off, or the Magisk ramdisk for --root."""
@@ -594,6 +639,7 @@ def emulator_command(
         *identity_arguments(options, instance),
         *(["--android-rescue-erase"] if getattr(options, "rescue_erase", False) else []),
         *(["--android-readahead=off"] if getattr(options, "no_readahead", False) else []),
+        *unpacked_arguments(options, release),
         *(
             ["--android-readahead-record=off"]
             if getattr(options, "no_readahead_record", False)

@@ -34,8 +34,8 @@ constexpr std::size_t bootImageHeaderSize = 1584;
  * may not state another (the emulator's --aot-release=). The folders' shares,
  * read-only or not, are the launcher's too, and so is the argument that tells
  * the guest a shared storage folder is attached. */
-constexpr std::array<std::string_view, 13> storagePrefixes {
-	"ubd", "image_window=", "initrd", "root=", "rootfstype=", "--aot-release=",
+constexpr std::array<std::string_view, 14> storagePrefixes {
+	"ubd", "image_window=", "unpacked_window=", "initrd", "root=", "rootfstype=", "--aot-release=",
 	"--host-directory=hostdata=", "--host-directory=hostmeta=",
 	"--host-directory=media=", "--host-directory-read-only=hostdata=",
 	"--host-directory-read-only=hostmeta=",

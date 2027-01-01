@@ -250,6 +250,33 @@ class BootAndroidTests(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(SystemExit):
                 boot_android.parse_arguments(arguments)
 
+    def test_the_unpacked_files_folder_gets_the_disks_digests_once(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            release = Path(scratch).resolve() / "release"
+            folder = release.parent / "unpacked"
+            (release / "guest").mkdir(parents=True)
+            (release / "guest/system.img").write_bytes(b"disk")
+            (release / "guest/partition-layout.json").write_text(
+                '{"system_disk": {"sha256": "ab", "partitions": []}}', encoding="utf-8"
+            )
+            options = boot_android.parse_arguments(["--unpacked-folder", str(folder)])
+            expected = [
+                f"--android-unpacked-folder={folder}",
+                f"--android-unpacked-digests={folder / 'ab.digests'}",
+            ]
+            with mock.patch.object(
+                boot_android.unpacked_digests, "make_digests", return_value=b"table"
+            ) as made:
+                self.assertEqual(boot_android.unpacked_arguments(options, release), expected)
+                self.assertEqual(boot_android.unpacked_arguments(options, release), expected)
+                made.assert_called_once()
+            self.assertEqual((folder / "ab.digests").read_bytes(), b"table")
+            # A disk without images has none, and a start can go without.
+            (folder / "ab.digests").unlink()
+            self.assertEqual(boot_android.unpacked_arguments(options, release), [])
+            off = boot_android.parse_arguments(["--no-unpacked-files"])
+            self.assertEqual(boot_android.unpacked_arguments(off, release), [])
+
     def test_launcher_arguments_come_last_in_the_order_given(self) -> None:
         plain = boot_android.emulator_command(
             boot_android.parse_arguments([]), Path("/r"), Path("/i"), Path("/e")

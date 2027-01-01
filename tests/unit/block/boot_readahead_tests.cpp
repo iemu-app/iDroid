@@ -13,6 +13,7 @@
 #include "scratch_directory.hpp"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach/mach.h>
@@ -318,6 +319,37 @@ void testLimits()
 		"the limits are not kept");
 }
 
+/* What the guest uses of the kept pieces, which its kernel reports as it does the
+ * disk's pages: whole, however much, and only while the store is the same file. */
+void testUnpackedPieces()
+{
+	Guest guest;
+	auto &request = guest.request;
+	request.unpackedPieces = guest.root / "pieces/data";
+	request.fileLimit = 4 * readaheadPage;
+	writeFile(request.unpackedPieces, 30 * readaheadPage);
+	const auto record = [&] {
+		const android::BootReadahead start{request};
+		guestReads(request.unpackedPieces, 0, 20 * readaheadPage, true);
+		guestReads(guest.disk, 3 * readaheadPage, 10, true);
+		return waitFor(start, 2);
+	};
+	require(record().requests == 0, "a first start read pieces ahead");
+	struct stat status{};
+	require(stat(request.unpackedPieces.c_str(), &status) == 0, "no pieces");
+	require(readFile(request.list) ==
+			std::string{head} + "s 0 3 1\nf 0 0 20 unpacked-pieces:" +
+				std::to_string(status.st_ino) + "\nend\n",
+		"the pieces' recording is another one");
+	require(record().bytes == 21 * readaheadPage,
+		"the next start did not ask for the pieces");
+	/* A store that began anew has other pieces there. */
+	const auto other = guest.root / "pieces/new";
+	writeFile(other, 30 * readaheadPage);
+	fs::rename(other, request.unpackedPieces);
+	require(record().bytes == readaheadPage, "an old store's pages were asked for");
+}
+
 void testReleaseList()
 {
 	Guest guest;
@@ -460,6 +492,7 @@ int main()
 		testPlan();
 		testStarts();
 		testLimits();
+		testUnpackedPieces();
 		testReleaseList();
 		testCode();
 		testStays();

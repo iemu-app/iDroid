@@ -140,6 +140,16 @@ uml_add_tooling_test(
     TIMEOUT 60
 )
 
+# The digests of the system disk's compressed files, by which the host keeps what
+# guests decompress of them (darwin/device/block/unpacked_files.hpp).
+uml_add_tooling_test(
+    NAME lineage24-unpacked-digests
+    COMMAND ${Python3_EXECUTABLE} -B
+        ${PROJECT_SOURCE_DIR}/tests/tooling/android/test_unpacked_digests.py
+    LABELS android;audit
+    TIMEOUT 60
+)
+
 # The seeds a release places in /data (docs/android-seeds.md): seeds.json's form
 # and versions, the package and file layouts, the labels of the image's
 # file_contexts, the odex checks, and the seed builder with stand-in tools.

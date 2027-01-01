@@ -20,13 +20,10 @@ whose installation has settled: a first start also uses what no later one does.
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import mmap
 import re
-import struct
 import sys
-import zipfile
 from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
@@ -36,13 +33,13 @@ sys.dont_write_bytecode = True
 ANDROID_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ANDROID_ROOT / "tools"))
 import erofs  # noqa: E402
+from system_images import ImageError, system_images  # noqa: E402
 
 CONFIG = ANDROID_ROOT / "overlay/config"
 PARTITION_HINTS = CONFIG / "erofs_compress_hints.txt"
 PAYLOAD_HINTS = CONFIG / "erofs_apex_payload_hints.txt"
 MARKER = "# tools/uncompressed-files.py makes the rest from a recorded start.\n"
 HEADING = "uml-readahead 1"
-PARTITIONS = ("system", "system_ext", "product", "vendor", "odm")
 PAGE = 16384
 # A start uses at least this share of a chosen file, and this much of it.
 SHARE = 0.5
@@ -73,18 +70,6 @@ def recorded_pages(text: str, disk_sha256: str) -> set[int]:
     if not pages:
         raise ChoiceError("the recording names no page of the system disk")
     return pages
-
-
-def payload_offset(disk, position: int, size: int) -> int | None:
-    """Where the EROFS payload of the APEX at `position` starts on the disk."""
-    with zipfile.ZipFile(io.BytesIO(disk[position : position + size])) as apex:
-        info = apex.getinfo("apex_payload.img")
-    if info.compress_type != zipfile.ZIP_STORED:
-        return None
-    name, extra = struct.unpack_from("<HH", disk, position + info.header_offset + 26)
-    start = position + info.header_offset + 30 + name + extra
-    magic = start + erofs.SUPERBLOCK_OFFSET
-    return start if disk[magic : magic + 4] == erofs.MAGIC else None
 
 
 def used_share(image: erofs.Erofs, inode: erofs.Inode, pages: set[int]) -> float:
@@ -121,22 +106,12 @@ def choose(release: Path, recording: str) -> tuple[dict[str, int], dict[str, int
     payloads: dict[str, int] = {}
     with (release / "guest/system.img").open("rb") as source:
         disk = mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ)
-        for partition in layout["partitions"]:
-            if partition["name"] not in PARTITIONS:
-                continue
-            image = erofs.Erofs(disk, partition["start_bytes"], partition["name"])
+        for name, apex, image in system_images(disk, layout["partitions"]):
             for path, size in chosen(image, pages).items():
-                partitions[f"{partition['name']}:{path}"] = size
-            for path, inode in image.walk():
-                if not path.endswith(".apex"):
-                    continue
-                if inode.layout not in (erofs.LAYOUT_FLAT_PLAIN, erofs.LAYOUT_FLAT_INLINE):
-                    raise ChoiceError(f"{partition['name']}{path} is stored compressed")
-                position = partition["start_bytes"] + inode.block_address * image.block_size
-                start = payload_offset(disk, position, inode.size)
-                if start is not None:
-                    for file, size in chosen(erofs.Erofs(disk, start, path), pages).items():
-                        payloads[f"{path}:{file}"] = size
+                if apex:
+                    payloads[f"{apex}:{path}"] = size
+                else:
+                    partitions[f"{name}:{path}"] = size
     return partitions, payloads
 
 
@@ -188,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         partitions, payloads = choose(arguments.release, arguments.recording.read_text())
         rewrite(PARTITION_HINTS, rules(partitions))
         rewrite(PAYLOAD_HINTS, rules(payloads))
-    except (OSError, ValueError, KeyError, ChoiceError, erofs.ErofsError) as error:
+    except (OSError, ValueError, KeyError, ChoiceError, ImageError, erofs.ErofsError) as error:
         print(f"uncompressed-files: {error}", file=sys.stderr)
         return 1
     for name, files in (("partitions", partitions), ("APEX payloads", payloads)):

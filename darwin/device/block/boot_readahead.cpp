@@ -43,6 +43,15 @@ using platform::UniqueDescriptor;
 /* A list the host wrote is far smaller. */
 constexpr off_t listBytes = 16 << 20;
 
+/* The name the list has for the store of unpacked pieces, among the data folder's
+ * files, none of which is called so. A store that begins anew is another file. */
+[[nodiscard]] std::optional<std::string> unpackedName(const struct stat &status)
+{
+	if (!S_ISREG(status.st_mode))
+		return std::nullopt;
+	return "unpacked-pieces:" + std::to_string(status.st_ino);
+}
+
 /*
  * The recording under way. It is never destroyed: a thread that took the
  * observer before it was taken back may still report.
@@ -63,6 +72,13 @@ public:
 		struct stat status{};
 		if (stat(request.systemDisk.c_str(), &status) == 0)
 			disk_ = Identity{status.st_dev, status.st_ino};
+		unpacked_.reset();
+		unpackedName_.reset();
+		if (!request.unpackedPieces.empty() &&
+		    stat(request.unpackedPieces.c_str(), &status) == 0) {
+			unpacked_ = Identity{status.st_dev, status.st_ino};
+			unpackedName_ = unpackedName(status);
+		}
 		/* As the system spells it, which is how it names the files. */
 		folder_.clear();
 		const UniqueDescriptor folder{open(request.dataFolder.c_str(),
@@ -91,9 +107,15 @@ public:
 		struct stat status{};
 		if (fstat(descriptor, &status) != 0)
 			return;
+		const Identity identity{status.st_dev, status.st_ino};
 		const std::lock_guard lock{mutex_};
-		if (active_ && disk_ == Identity{status.st_dev, status.st_ino})
+		if (!active_)
+			return;
+		if (disk_ == identity)
 			count(used_.system.addRange(offset, length, phase()));
+		else if (unpacked_ == identity && unpackedName_)
+			count(used_.files[*unpackedName_].addRange(offset, length,
+								   phase()));
 	}
 
 	/* Adds the pages of `code` that were run by now, as far as the system
@@ -191,6 +213,8 @@ private:
 	std::size_t totalLimit_{};
 	std::size_t fileLimit_{};
 	std::optional<Identity> disk_;
+	std::optional<Identity> unpacked_;
+	std::optional<std::string> unpackedName_;
 	std::string folder_;
 	/* The pages of each file that was read, or null for one the list leaves
 	 * out. */
@@ -370,8 +394,14 @@ public:
 		  code_(request.code.file.empty()
 				? -1
 				: opened(AT_FDCWD, request.code.file, 0)),
-		  folder_(opened(AT_FDCWD, request.dataFolder, O_DIRECTORY))
+		  folder_(opened(AT_FDCWD, request.dataFolder, O_DIRECTORY)),
+		  unpacked_(request.unpackedPieces.empty()
+				    ? -1
+				    : opened(AT_FDCWD, request.unpackedPieces, 0))
 	{
+		struct stat status{};
+		if (unpacked_.get() >= 0 && fstat(unpacked_.get(), &status) == 0)
+			unpackedName_ = unpackedName(status);
 	}
 
 	[[nodiscard]] Place find(const ReadaheadSpan &span)
@@ -385,6 +415,8 @@ public:
 			return {code_.get(),
 				offset + static_cast<off_t>(code_offset_)};
 		case Source::file:
+			if (unpackedName_ && *span.path == *unpackedName_)
+				return {unpacked_.get(), offset};
 			if (path_ != span.path) {
 				path_ = span.path;
 				file_ = UniqueDescriptor{opened(
@@ -410,6 +442,8 @@ private:
 	UniqueDescriptor system_;
 	UniqueDescriptor code_;
 	UniqueDescriptor folder_;
+	UniqueDescriptor unpacked_;
+	std::optional<std::string> unpackedName_;
 	UniqueDescriptor file_;
 	const std::string *path_{};
 };

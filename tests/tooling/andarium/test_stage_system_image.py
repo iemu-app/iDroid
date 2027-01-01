@@ -224,6 +224,9 @@ def make_checkout(
         "android/lineage-24/tools/android_image.py",
         "android/lineage-24/tools/kernelsu_root.py",
         "android/lineage-24/tools/seeds.py",
+        "android/lineage-24/tools/unpacked_digests.py",
+        "android/lineage-24/tools/system_images.py",
+        "android/lineage-24/tools/erofs.py",
     ):
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPOSITORY / relative, root / relative)

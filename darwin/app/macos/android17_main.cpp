@@ -4,6 +4,7 @@
 #include "block/android_boot.hpp"
 #include "block/android_identity.hpp"
 #include "block/boot_readahead.hpp"
+#include "block/unpacked_files.hpp"
 #include "camera/camera_layout.hpp"
 #include "options.hpp"
 #include "runtime/session_record.hpp"
@@ -51,6 +52,8 @@ constexpr std::string_view root_option{"--android-root"};
  * file for it turns into Android's own safe mode. */
 constexpr std::string_view safe_mode_option{"--android-safe-mode"};
 constexpr std::string_view identity_option{"--android-identity="};
+constexpr std::string_view unpacked_folder_option{"--android-unpacked-folder="};
+constexpr std::string_view unpacked_digests_option{"--android-unpacked-digests="};
 constexpr std::string_view readahead_off_option{"--android-readahead=off"};
 constexpr std::string_view readahead_record_off_option{
 	"--android-readahead-record=off"};
@@ -129,6 +132,12 @@ struct AndroidOptions {
 	 * recorded for the next (boot_readahead.hpp). */
 	bool readahead = true;
 	bool readahead_record = true;
+	/* --android-unpacked-folder=: where the pieces of the system disk's
+	 * compressed files that guests use are kept (block/unpacked_files.hpp). */
+	std::filesystem::path unpacked_folder;
+	/* --android-unpacked-digests=: what stands for the release's own digests of
+	 * them, which a published release does not carry. */
+	std::filesystem::path unpacked_digests;
 	/* --android-serialno= and --net-mac=: values a run states for itself, which
 	 * exclude the identity file. */
 	std::optional<std::string> serial;
@@ -263,6 +272,19 @@ AndroidOptions parse_options(int argc, char *const argv[])
 		}
 		if (argument == readahead_off_option) {
 			options.readahead = false;
+			continue;
+		}
+		if (argument.starts_with(unpacked_folder_option)) {
+			options.unpacked_folder =
+				argument.substr(unpacked_folder_option.size());
+			if (!options.unpacked_folder.is_absolute())
+				throw std::invalid_argument(
+					"the folder for unpacked files must be absolute");
+			continue;
+		}
+		if (argument.starts_with(unpacked_digests_option)) {
+			options.unpacked_digests =
+				argument.substr(unpacked_digests_option.size());
 			continue;
 		}
 		if (argument == readahead_record_off_option) {
@@ -425,6 +447,8 @@ void print_usage()
 			"  --android-safe-mode (the first boot of the run, never a restart,\n"
 			"      starts in Android's safe mode; a release whose image has the init\n"
 			"      file for it)\n"
+			"  --android-unpacked-folder=PATH (keep what guests decompress of the system disk)\n"
+			"  --android-unpacked-digests=FILE (the digests that decide what is kept)\n"
 			"  --android-readahead=off (do not read ahead what the last start used)\n"
 			"  --android-readahead-record=off (do not record what this start uses for\n"
 			"      the next)\n"
@@ -675,6 +699,7 @@ int main(int argc, char *argv[], char *envp[])
 		auto options = parse_options(argc, argv);
 		bool normal_boot = false;
 		std::optional<uml::android::BootReadahead> readahead;
+		std::optional<uml::android::UnpackedFiles> unpacked;
 		uml::app::LaunchConfiguration configuration{
 			.rootfs_path = nullptr,
 			.default_guest_memory = android_default_guest_memory,
@@ -733,6 +758,15 @@ int main(int argc, char *argv[], char *envp[])
 			const auto serial = resolved.identity.serial;
 			const uml::android::Storage storage{release, folders,
 							     options.media_folder};
+			if (!options.unpacked_folder.empty()) {
+				auto pieces = uml::android::unpackedRequest(
+					storage, options.unpacked_folder);
+				if (!options.unpacked_digests.empty())
+					pieces.digests = options.unpacked_digests;
+				unpacked.emplace(pieces);
+				for (auto &argument : unpacked->launchArguments())
+					options.forwarded.push_back(std::move(argument));
+			}
 			/* As early as the paths are known: the storage has the rest of
 			 * the preparation and the kernel's start to get ahead. */
 			if (!options.identity_file.empty() &&
@@ -741,6 +775,8 @@ int main(int argc, char *argv[], char *envp[])
 					storage, options.identity_file);
 				request.prefetch = options.readahead;
 				request.record = options.readahead_record;
+				if (unpacked)
+					request.unpackedPieces = unpacked->piecesFile();
 				request.unfinished = [] {
 					return uml::runtime::console_init_observed() &&
 						!uml::runtime::console_boot_completed();

@@ -27,6 +27,7 @@ add_library(
     boot_readahead.cpp
     readahead_list.cpp
     sparse_gpt_disk.cpp
+    unpacked_files.cpp
 )
 add_library(UML::AndroidBoot ALIAS uml_android_boot)
 uml_declare_architecture_target(uml_android_boot device)

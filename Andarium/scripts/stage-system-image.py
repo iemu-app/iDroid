@@ -16,7 +16,8 @@ with seeds (docs/android-seeds.md) carries `seeds/`: `seeds/seeds.json` and
 `seeds/files` the first declares, each checked for its size and SHA-256, which
 the host places in the guest's /data. Beside them comes `readahead.txt`, the
 tracked list of what a first start reads (android/lineage-24/tools/readahead-list.py),
-when it is of the disk being staged. The runtime
+when it is of the disk being staged, and `unpacked-digests.bin`, which is made here
+of the disk's compressed files (android/lineage-24/tools/unpacked_digests.py). The runtime
 boots from that directory and keeps the guest's /data and /metadata in folders
 of their own. The staged files are copies of
 an accepted release, which is checked against its own manifest and layout; this
@@ -79,6 +80,7 @@ import kernelsu_root  # noqa: E402
 import magisk_image  # noqa: E402
 import runtime_release_identity  # noqa: E402
 import seeds  # noqa: E402
+import unpacked_digests  # noqa: E402
 
 MANIFEST = "release-manifest.json"
 COMMAND_LINE = "boot/kernel-command-line.txt"
@@ -87,6 +89,9 @@ SYSTEM_DISK = "guest/system.img"
 SYSTEM_DISK_ROLE = "system-disk"
 # The release's list of darwin/device/block/boot_readahead.hpp.
 READAHEAD = "readahead.txt"
+# The digests of the disk's compressed files, which darwin/device/block/
+# unpacked_files.hpp keeps decompressed only if they match.
+UNPACKED_DIGESTS = "unpacked-digests.bin"
 FILES = (MANIFEST, COMMAND_LINE, PARTITION_LAYOUT, SYSTEM_DISK)
 ROOT_DIRECTORY = "root"
 ROOT_RECORD = "root"
@@ -627,6 +632,15 @@ def proof_notes(manifest: dict, staged: dict) -> list[str]:
     return notes
 
 
+def digests_of_compressed_files(release: Path) -> bytes | None:
+    """The digests of what the release's system disk holds compressed, or None for
+    a disk whose partitions are no EROFS images."""
+    try:
+        return unpacked_digests.make_digests(release / SYSTEM_DISK, release / PARTITION_LAYOUT)
+    except (OSError, ValueError, KeyError, *unpacked_digests.ERRORS) as error:
+        raise StageError(f"cannot make the digests of the system disk's files: {error}") from error
+
+
 def readahead_list(tracked: Path, release: Path) -> str | None:
     """The tracked readahead list, or None when it is not of the release's system
     disk: a start without one reads what it needs as it goes."""
@@ -660,6 +674,7 @@ def stage(
     check=None,
     seal=None,
     readahead: str | None = None,
+    digests: bytes | None = None,
 ) -> None:
     """Stages the release's files, the `extra` ones (its root files, only at their
     two canonical paths) and its seeds (`seed_files`, below seeds/, which
@@ -668,7 +683,8 @@ def stage(
     verify, `seal`, given the staged directory, returns the manifest's final
     bytes (it verifies the staged files first, so what is verified is what is
     published), and `check`, given the staged directory, does not raise.
-    `readahead` is the text of the release's readahead list, if it has one."""
+    `readahead` is the text of the release's readahead list, if it has one, and
+    `digests` those of its disk's compressed files."""
     for relative in extra:
         if not is_root_destination(relative):
             raise StageError(f"{relative} is not a root file destination")
@@ -697,6 +713,8 @@ def stage(
                 raise StageError(f"the staged seeds do not verify: {error}") from error
         if readahead is not None:
             (scratch / READAHEAD).write_text(readahead, encoding="utf-8")
+        if digests is not None:
+            (scratch / UNPACKED_DIGESTS).write_bytes(digests)
         if seal is not None:
             (scratch / MANIFEST).write_bytes(seal(scratch))
         if check is not None:
@@ -841,6 +859,7 @@ def main(argv: list[str] | None = None) -> int:
         root_record = manifest.get(ROOT_RECORD)
         seed_files = check_seeds(release, manifest)
         readahead = readahead_list(arguments.readahead, release)
+        digests = digests_of_compressed_files(release)
         check = None
         if arguments.aot_artifact is not None:
 
@@ -857,6 +876,7 @@ def main(argv: list[str] | None = None) -> int:
             check=check,
             seal=seal,
             readahead=readahead,
+            digests=digests,
         )
         if seal is not None:
             notes = proof_notes(manifest, staged)
@@ -886,6 +906,11 @@ def main(argv: list[str] | None = None) -> int:
     if readahead is None:
         print(
             f"no readahead list: {arguments.readahead.name} is not of this system disk",
+            file=sys.stderr,
+        )
+    if digests is None:
+        print(
+            "no unpacked digests: the system disk's partitions are no EROFS images",
             file=sys.stderr,
         )
     return 0

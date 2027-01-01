@@ -650,6 +650,11 @@ void test_the_image_window_is_no_guest_memory()
 		options.guest_memory_bytes == 2048U * mib &&
 		options.jit_cache_budget == plain.jit_cache_budget,
 		"a mapped disk counts as guest memory");
+	const char *const both[]{"uml-test", "mem=2048M",
+		"image_window=1320M,/tmp/system.img", "unpacked_window=64M,/tmp/u"};
+	require(uml::emulator::prepare_emulator_options(
+			4, both, "/tmp/rootfs.erofs").image_window_bytes ==
+			1384U * mib, "the second window is not counted");
 	const char *const bytes[]{"uml-test", "mem=2048M",
 		"image_window=1384120320,/tmp/system.img"};
 	require(uml::emulator::prepare_emulator_options(

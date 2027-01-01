@@ -83,6 +83,14 @@ uml_add_unit_test(NAME android-boot-readahead
     LABELS android;device
 )
 
+add_executable(uml_unpacked_files_tests unpacked_files_tests.cpp)
+target_link_libraries(uml_unpacked_files_tests PRIVATE UML::AndroidBoot)
+target_include_directories(uml_unpacked_files_tests PRIVATE ${PROJECT_SOURCE_DIR}/darwin)
+uml_add_unit_test(NAME android-unpacked-files
+    COMMAND uml_unpacked_files_tests
+    LABELS android;device
+)
+
 # The data disk of an image boot, which the runtime makes: its tables against
 # the golden files that tools/rootfs/steam-x86_64/boot.py's writer made (the
 # tooling test rootfs-steam-data-disk-golden keeps them true), its marker,

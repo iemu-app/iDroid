@@ -447,14 +447,18 @@ std::size_t configured_guest_memory_bytes(
 std::size_t configured_image_window_bytes(
 	const std::vector<std::string> &arguments)
 {
-	constexpr std::string_view prefix{"image_window="};
 	std::size_t bytes = 0;
-	for (const auto &argument : arguments)
-		if (argument.starts_with(prefix)) {
-			const auto value = std::string_view{argument}.substr(prefix.size());
-			bytes = parse_guest_memory_quantity(
-				value.substr(0, value.find(',')));
-		}
+	for (const std::string_view prefix : {"image_window=", "unpacked_window="}) {
+		std::size_t window = 0;
+		for (const auto &argument : arguments)
+			if (argument.starts_with(prefix)) {
+				const auto value =
+					std::string_view{argument}.substr(prefix.size());
+				window = parse_guest_memory_quantity(
+					value.substr(0, value.find(',')));
+			}
+		bytes += window;
+	}
 	return bytes;
 }
 

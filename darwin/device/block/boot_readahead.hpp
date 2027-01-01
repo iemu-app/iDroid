@@ -75,6 +75,9 @@ struct ReadaheadRequest {
 	/* What the system disk's pages belong to: its digest. */
 	std::string systemKey;
 	std::filesystem::path dataFolder;
+	/* The pieces of the disk's compressed files that the guest uses in place
+	 * (UnpackedFiles::piecesFile), or empty. */
+	std::filesystem::path unpackedPieces;
 	/* The installation's list, and the release's, which need not exist. */
 	std::filesystem::path list;
 	std::filesystem::path releaseList;

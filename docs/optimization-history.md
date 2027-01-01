@@ -1243,6 +1243,18 @@ it needs: the host must be told that these pages do not change, or ahead-of-time
 code is not used for them, and it must be told which of them a start uses, or the
 next cold start does not read them ahead.
 
+## Decompressed files kept by the host
+
+What is left compressed in the system image, and what the APEXes hold, cost each
+start its decompression and memory. The guest's kernel now offers what it
+decompressed to the host, which keeps the pieces that the release vouches for, and
+the next start uses them in place. Accepted. Six interleaved starts on a Mac with
+other work, medians, with what two starts had left (350 MB): the home screen after
+1.57 s instead of 1.68, and after 1.66 s instead of 1.92 with nothing in the host's
+file cache. Decompressing on the host instead would have needed a Zstandard library
+and an image parser there, for the same result; letting the guest write the store
+without digests would have let one instance change what another one runs.
+
 ## Start of the kernel
 
 On an iPad the kernel took 0.25 s from its entry to Android's init, of 2.1 s to

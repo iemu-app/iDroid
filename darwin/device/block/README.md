@@ -164,7 +164,8 @@ without each other. A start does both; `--android-readahead=off` and
   into the start, once the guest is up. So an application a person opens at once is in it, and what
   the start did not use is not: an application that was replaced or removed is
   gone after one start. The kernel's block device and the shared directories
-  report each read, whether or not the host had the page in memory. The
+  report each read, whether or not the host had the page in memory, and the kernel
+  names what it uses in place, of the disk and of the kept pieces. The
   ahead-of-time code is mapped, not read; there a page counts when the system
   has checked its signature, which it does as the page is first run and not as
   it is read ahead. That mark lasts as long as the page stays in memory, so the
@@ -241,8 +242,8 @@ never be attached. The library therefore refuses:
 
 - an argument from the host's command line or from the release's
   `kernel-command-line.txt` that names a block device or a ramdisk (`ubd*`,
-  `initrd*`, `root=`, `rootfstype=`), the disk's mapping (`image_window=`), a
-  share of the folders' or the shared storage's tags, or
+  `initrd*`, `root=`, `rootfstype=`), the disk's mappings (`image_window=`,
+  `unpacked_window=`), a share of the folders' or the shared storage's tags, or
   `androidboot.kernarium.host_media=`;
 - a host argument that sets the boot devices or the fstab suffix: the
   release's own fstab is the guest's;
@@ -273,6 +274,35 @@ decides which files are uncompressed (`config/erofs_compress_hints.txt`).
 
 There is no read for the host to see where a file is used in place, so the
 kernel names the parts it uses, 64 KiB at a time, for the recording below.
+
+## Files kept unpacked
+
+Of the compressed files each person uses a part: an application, a service only
+some of them need. `UnpackedFiles` (`unpacked_files.hpp`) keeps what guests have
+decompressed of them, in pieces of 64 KiB, and the next start uses a kept piece in
+place like an uncompressed file's pages (`fs/erofs/unpacked.c`).
+
+- Ten seconds after a guest first decompresses a piece of a file of 16 KiB or
+  more, its kernel offers the piece to the host, with the position of the file's
+  inode on the system disk and the piece's place in the file.
+- The host copies it and keeps the copy only if its SHA-256 begins as the release
+  says (`unpacked-digests.bin` in the release root, which Andarium's staging and
+  `tools/boot_android.py` make with `android/lineage-24/tools/unpacked_digests.py`).
+  So all instances can share one store: a guest whose kernel an attacker controls
+  cannot change what another one runs.
+- The store is a folder for each release's system disk, with `data`, the pieces one
+  behind the other, and `index`, which names them and is written last. The launch
+  maps `data` behind `image_window=` with `unpacked_window=SIZE,FOLDER`, and the
+  kernel reads `index`. What a guest adds serves the next start.
+- It holds 1 GiB at most, and adds nothing on a volume with less than 2 GiB left. A
+  start that finds it full begins anew, in new files: a guest may still use the
+  old. One guest at a time adds to it. The folder of another release goes at once in
+  Andarium, which has one release, and after a week without use on a Mac.
+
+Andarium keeps it in the application's caches folder, which iOS may empty while the
+application does not run. `tools/boot_android.py` keeps it in
+`.build/android/unpacked-files` (`--unpacked-folder`, `--no-unpacked-files`); in the
+runtime `KERNARIUM_UNPACKED_FILES=0` turns it off for a measurement.
 
 ## Boot selection
 
