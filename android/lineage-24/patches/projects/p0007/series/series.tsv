@@ -72,6 +72,12 @@ patch	am-finish-the-boot-without-the-home-screen-s-first-frame.patch
 patch	am-let-the-first-application-start-before-the-boot-s-receivers.patch
 patch	am-start-the-home-screen-s-process-while-the-system-gets-ready.patch
 patch	am-ask-for-the-home-screen-before-the-last-boot-phases.patch
-patch	SystemServer-load-the-native-services-beside-the-system-s-context.patch
 patch	om-keep-what-idmap2-answered-for-the-immutable-overlays.patch
 patch	app_process-wait-for-init-when-it-started-the-zygote-ahead.patch
+patch	permission-look-declared-permissions-up-by-name-when-trimming-them.patch
+patch	SystemServer-start-services-the-home-screen-does-not-use-behind-it.patch
+patch	am-give-the-home-screen-half-a-second-before-the-boot-ends.patch
+patch	app_process-link-the-native-services-while-waiting-for-init.patch
+patch	SettingsProvider-do-not-read-every-flag-s-default-on-a-user-build.patch
+patch	am-let-the-home-screen-show-before-the-last-boot-phases.patch
+patch	AndroidRuntime-leave-profiles-out-where-nothing-reads-them.patch

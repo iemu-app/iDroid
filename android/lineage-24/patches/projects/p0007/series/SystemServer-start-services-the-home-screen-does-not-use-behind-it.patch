@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:29:44 +0800
+Subject: [PATCH] SystemServer: start services the home screen does not use
+ behind it
+
+The crash recovery module, Safety Center, AppSearch, the media communication
+service, Health Connect and their neighbours took 35 ms between the system's
+services being ready and the activity manager, which starts the home screen.
+They now start at the beginning of its callback, before the phases that let
+any other application run.
+---
+ .../java/com/android/server/SystemServer.java | 124 ++++++++++--------
+ 1 file changed, 66 insertions(+), 58 deletions(-)
+
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index 9de4e90db3c8cd19b8a6556740732a81c347b629..aa48eb6474091a1263eb3840aa54fb0a011e4e34 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -3306,10 +3306,6 @@ public final class SystemServer implements Dumpable {
+         mPackageManagerService.systemReady();
+         t.traceEnd();
+ 
+-        t.traceBegin("StartCrashRecoveryModule");
+-        mSystemServiceManager.startService(CRASHRECOVERY_MODULE_LIFECYCLE_CLASS);
+-        t.traceEnd();
+-
+         t.traceBegin("MakeDisplayManagerServiceReady");
+         try {
+             // TODO: use boot phase and communicate this flag some other way
+@@ -3368,60 +3364,6 @@ public final class SystemServer implements Dumpable {
+         mSystemServiceManager.startBootPhase(t, SystemService.PHASE_DEVICE_SPECIFIC_SERVICES_READY);
+         t.traceEnd();
+ 
+-        t.traceBegin("StartSafetyCenterService");
+-        mSystemServiceManager.startService(SAFETY_CENTER_SERVICE_CLASS);
+-        t.traceEnd();
+-
+-        t.traceBegin("AppSearchModule");
+-        mSystemServiceManager.startService(APPSEARCH_MODULE_LIFECYCLE_CLASS);
+-        t.traceEnd();
+-
+-        if (SystemProperties.getBoolean("ro.config.isolated_compilation_enabled", false)) {
+-            t.traceBegin("IsolatedCompilationService");
+-            mSystemServiceManager.startService(ISOLATED_COMPILATION_SERVICE_CLASS);
+-            t.traceEnd();
+-        }
+-
+-        t.traceBegin("StartMediaCommunicationService");
+-        mSystemServiceManager.startService(MEDIA_COMMUNICATION_SERVICE_CLASS);
+-        t.traceEnd();
+-
+-        t.traceBegin("AppCompatOverridesService");
+-        mSystemServiceManager.startService(AppCompatOverridesService.Lifecycle.class);
+-        t.traceEnd();
+-
+-        t.traceBegin("HealthConnectManagerService");
+-        mSystemServiceManager.startService(HEALTHCONNECT_MANAGER_SERVICE_CLASS);
+-        t.traceEnd();
+-
+-        if (mPackageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_LOCK)) {
+-            t.traceBegin("DeviceLockService");
+-            mSystemServiceManager.startServiceFromJar(DEVICE_LOCK_SERVICE_CLASS,
+-                    DEVICE_LOCK_APEX_PATH);
+-            t.traceEnd();
+-        }
+-
+-        if (android.permission.flags.Flags.sensitiveNotificationAppProtection()
+-                || android.view.flags.Flags.sensitiveContentAppProtection()) {
+-            t.traceBegin("StartSensitiveContentProtectionManager");
+-            mSystemServiceManager.startService(SensitiveContentProtectionManagerService.class);
+-            t.traceEnd();
+-        }
+-
+-        if (android.bettertogether.flags.Flags.enableD2dConnectivityService()) {
+-            t.traceBegin("DeviceToDeviceService");
+-            // Avoid crashing the system if the aconfig flag is enabled but the build flag is
+-            // disabled (the services classes are not present in that case).
+-            // TODO: b/466104217 - Remove this try catch once flag is cleaned up.
+-            try {
+-                mSystemServiceManager.startServiceFromJar(DEVICE_TO_DEVICE_SERVICE_CLASS,
+-                        DEVICE_TO_DEVICE_APEX_SERVICE_JAR_PATH);
+-            } catch (Throwable e) {
+-                Slog.e(TAG, "Failed to start DeviceToDeviceService", e);
+-            }
+-            t.traceEnd();
+-        }
+-
+         // These are needed to propagate to the runnable below.
+         final NetworkManagementService networkManagementF = networkManagement;
+         final NetworkPolicyManagerService networkPolicyF = networkPolicy;
+@@ -3443,6 +3385,7 @@ public final class SystemServer implements Dumpable {
+         // initialization.
+         mActivityManagerService.systemReady(() -> {
+             Slog.i(TAG, "Making services ready");
++            startServicesBehindHome(t);
+             t.traceBegin("StartActivityManagerReadyPhase");
+             mSystemServiceManager.startBootPhase(t, SystemService.PHASE_ACTIVITY_MANAGER_READY);
+             t.traceEnd();
+@@ -3725,6 +3668,71 @@ public final class SystemServer implements Dumpable {
+         t.traceEnd();
+     }
+ 
++    /**
++     * Starts the services that neither a phase before PHASE_ACTIVITY_MANAGER_READY nor the home
++     * screen asks for. The activity manager may have started the home screen by now, whose first
++     * frame then does not wait for them. Every other application still finds them running.
++     */
++    private void startServicesBehindHome(@NonNull TimingsTraceAndSlog t) {
++        t.traceBegin("StartCrashRecoveryModule");
++        mSystemServiceManager.startService(CRASHRECOVERY_MODULE_LIFECYCLE_CLASS);
++        t.traceEnd();
++
++        t.traceBegin("StartSafetyCenterService");
++        mSystemServiceManager.startService(SAFETY_CENTER_SERVICE_CLASS);
++        t.traceEnd();
++
++        t.traceBegin("AppSearchModule");
++        mSystemServiceManager.startService(APPSEARCH_MODULE_LIFECYCLE_CLASS);
++        t.traceEnd();
++
++        if (SystemProperties.getBoolean("ro.config.isolated_compilation_enabled", false)) {
++            t.traceBegin("IsolatedCompilationService");
++            mSystemServiceManager.startService(ISOLATED_COMPILATION_SERVICE_CLASS);
++            t.traceEnd();
++        }
++
++        t.traceBegin("StartMediaCommunicationService");
++        mSystemServiceManager.startService(MEDIA_COMMUNICATION_SERVICE_CLASS);
++        t.traceEnd();
++
++        t.traceBegin("AppCompatOverridesService");
++        mSystemServiceManager.startService(AppCompatOverridesService.Lifecycle.class);
++        t.traceEnd();
++
++        t.traceBegin("HealthConnectManagerService");
++        mSystemServiceManager.startService(HEALTHCONNECT_MANAGER_SERVICE_CLASS);
++        t.traceEnd();
++
++        if (mPackageManager.hasSystemFeature(PackageManager.FEATURE_DEVICE_LOCK)) {
++            t.traceBegin("DeviceLockService");
++            mSystemServiceManager.startServiceFromJar(DEVICE_LOCK_SERVICE_CLASS,
++                    DEVICE_LOCK_APEX_PATH);
++            t.traceEnd();
++        }
++
++        if (android.permission.flags.Flags.sensitiveNotificationAppProtection()
++                || android.view.flags.Flags.sensitiveContentAppProtection()) {
++            t.traceBegin("StartSensitiveContentProtectionManager");
++            mSystemServiceManager.startService(SensitiveContentProtectionManagerService.class);
++            t.traceEnd();
++        }
++
++        if (android.bettertogether.flags.Flags.enableD2dConnectivityService()) {
++            t.traceBegin("DeviceToDeviceService");
++            // Avoid crashing the system if the aconfig flag is enabled but the build flag is
++            // disabled (the services classes are not present in that case).
++            // TODO: b/466104217 - Remove this try catch once flag is cleaned up.
++            try {
++                mSystemServiceManager.startServiceFromJar(DEVICE_TO_DEVICE_SERVICE_CLASS,
++                        DEVICE_TO_DEVICE_APEX_SERVICE_JAR_PATH);
++            } catch (Throwable e) {
++                Slog.e(TAG, "Failed to start DeviceToDeviceService", e);
++            }
++            t.traceEnd();
++        }
++    }
++
+     /**
+      * Starts system services defined in apexes.
+      *

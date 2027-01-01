@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:38:32 +0800
+Subject: [PATCH] app_process: link the native services while waiting for init
+
+libandroid_servers.so and the libraries it brings took the system server 35 ms
+of its start, most of it looking symbols up. The zygote that init started ahead
+waits for /data at that time.
+---
+ cmds/app_process/app_main.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/cmds/app_process/app_main.cpp b/cmds/app_process/app_main.cpp
+index d89009c30af94f5045a63023eaa3c5b732d58faa..b060328ecf47d39e77d9c72e69bcbdb960502e4c 100644
+--- a/cmds/app_process/app_main.cpp
++++ b/cmds/app_process/app_main.cpp
+@@ -7,6 +7,7 @@
+ 
+ #define LOG_TAG "appproc"
+ 
++#include <dlfcn.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <sys/prctl.h>
+@@ -174,12 +175,19 @@ static const char ZYGOTE_NICE_NAME[] = "zygote";
+ // Init starts the zygote ahead of /data, to have its libraries loaded by the time the rest it needs is
+ // there: the persistent properties, the flags and the directories in /data. Init then gives
+ // sys.init.data_ready a value.
++//
++// While there is nothing else to do, the zygote also links the library of the native services with
++// the dozens it brings: the system server, its first child, finds it there.
+ static void waitForInit()
+ {
+     if (getenv("ANDROID_ZYGOTE_AHEAD") == nullptr) {
+         return;
+     }
+     unsetenv("ANDROID_ZYGOTE_AHEAD");
++    if (__system_property_find("sys.init.data_ready") == nullptr &&
++            dlopen("libandroid_servers.so", RTLD_NOW) == nullptr) {
++        ALOGW("the native services are not loaded ahead: %s", dlerror());
++    }
+     uint32_t serial = 0;
+     while (__system_property_find("sys.init.data_ready") == nullptr) {
+         __system_property_wait(nullptr, serial, &serial, nullptr);

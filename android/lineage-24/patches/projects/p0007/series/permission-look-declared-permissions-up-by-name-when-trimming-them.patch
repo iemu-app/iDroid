@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:11:56 +0800
+Subject: [PATCH] permission: look declared permissions up by name when
+ trimming them
+
+trimPermissions() runs for every package at each boot, and compared each of the
+platform's permissions with its list of some 800 declared ones until it found it:
+a third of the time the package manager takes after its scan. The names now go
+into a set first. An entry is only put back where a dynamic permission changed
+it, as the others are the same object.
+---
+ .../permission/AppIdPermissionPolicy.kt       | 38 +++++++++++++------
+ 1 file changed, 27 insertions(+), 11 deletions(-)
+
+diff --git a/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt b/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
+index 7b5dd9e462b2f250a3ab29e2aed7307a041ce3f9..1a7825cd76adfcadb5d6fe650e3a2a04e8101adb 100644
+--- a/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
++++ b/services/permission/java/com/android/server/permission/access/permission/AppIdPermissionPolicy.kt
+@@ -636,6 +636,10 @@ class AppIdPermissionPolicy : SchemePolicy() {
+         }
+         val disabledSystemPackage =
+             newState.externalState.disabledSystemPackageStates[packageName]?.androidPackage
++        // The platform declares most of the permissions: looking each of them up in its list would
++        // compare every one with every other, at each boot.
++        val declaredPermissionNames = getDeclaredPermissionNames(androidPackage)
++        val disabledSystemPermissionNames = getDeclaredPermissionNames(disabledSystemPackage)
+         // Unlike in the previous implementation, we now also retain permission trees defined by
+         // disabled system packages for consistency with permissions.
+         newState.systemState.permissionTrees.forEachReversedIndexed {
+@@ -661,19 +665,16 @@ class AppIdPermissionPolicy : SchemePolicy() {
+             permissionName,
+             permission ->
+             val updatedPermission = updatePermissionIfDynamic(permission)
+-            newState
+-                .mutateSystemState()
+-                .mutatePermissions()
+-                .putAt(permissionIndex, updatedPermission)
++            if (updatedPermission !== permission) {
++                newState
++                    .mutateSystemState()
++                    .mutatePermissions()
++                    .putAt(permissionIndex, updatedPermission)
++            }
+             if (
+                 updatedPermission.packageName == packageName &&
+-                    (packageState == null ||
+-                        androidPackage!!.permissions.noneIndexed { _, it ->
+-                            !it.isTree && it.name == permissionName
+-                        }) &&
+-                    (disabledSystemPackage?.permissions?.anyIndexed { _, it ->
+-                        !it.isTree && it.name == permissionName
+-                    } != true)
++                    (packageState == null || permissionName !in declaredPermissionNames) &&
++                    permissionName !in disabledSystemPermissionNames
+             ) {
+                 // Different from the old implementation where we keep the permission state if the
+                 // permission is declared by a disabled system package (ag/15189282), we now
+@@ -707,6 +708,21 @@ class AppIdPermissionPolicy : SchemePolicy() {
+         )
+     }
+ 
++    /** The names of the permissions, other than trees, that a package declares. */
++    private fun getDeclaredPermissionNames(androidPackage: AndroidPackage?): Set<String> {
++        val permissions = androidPackage?.permissions
++        if (permissions.isNullOrEmpty()) {
++            return emptySet()
++        }
++        val names = HashSet<String>(permissions.size * 2)
++        permissions.forEachIndexed { _, it ->
++            if (!it.isTree) {
++                names += it.name
++            }
++        }
++        return names
++    }
++
+     private fun MutateStateScope.trimPermissionStates(appId: Int) {
+         val requestedPermissions = MutableIndexedSet<String>()
+         forEachPackageInAppId(appId) {

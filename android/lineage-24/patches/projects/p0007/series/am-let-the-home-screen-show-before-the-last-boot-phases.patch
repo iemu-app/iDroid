@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:18:45 +0800
+Subject: [PATCH] am: let the home screen show before the last boot phases
+
+The home screen asked for ahead of the last two boot phases found its process
+ready, and was not resumed until they had passed, 0.12 s later: no activity
+resumes before the boot has come to its initial activity. It is that activity.
+Should it be idle first, which finishes the boot, the end of the boot now waits
+for the phases.
+---
+ .../server/am/ActivityManagerService.java      | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index e93fabbbf69a93e07fce0465fcf059e5490d5839..9f3826429a9c32c6c3d46ed0f08d0ac8c251663f 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -1489,6 +1489,13 @@ public class ActivityManagerService extends IActivityManager.Stub
+      * null. It runs before the system is ready, as a persistent application's does.
+      */
+     private volatile ProcessRecord mHomeAhead;
++
++    /**
++     * Set while the home screen runs ahead of the last boot phases: the boot, which its first
++     * frame would finish, has to wait for them.
++     */
++    @GuardedBy("mGlobalLock")
++    private boolean mBootPhasesPending;
+     volatile boolean mSystemReady = false;
+     volatile boolean mOnBattery = false;
+     final int mFactoryTest;
+@@ -5967,7 +5974,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+         t.traceBegin("FinishBooting");
+ 
+         synchronized (mGlobalLock) {
+-            if (!mBootAnimationComplete) {
++            if (!mBootAnimationComplete || mBootPhasesPending) {
+                 mCallFinishBooting = true;
+                 return;
+             }
+@@ -9835,6 +9842,11 @@ public class ActivityManagerService extends IActivityManager.Stub
+         boolean homeStarted = false;
+         if (mHomeAhead != null && isHomeAheadOfBoot()) {
+             t.traceBegin("startHomeAhead");
++            synchronized (mGlobalLock) {
++                // No activity resumes before the boot has come to the initial one.
++                mBootPhasesPending = true;
++                mBooting = true;
++            }
+             homeStarted = mAtmInternal.startHomeOnAllDisplays(UserHandle.USER_SYSTEM,
+                     "systemReadyAhead");
+             t.traceEnd();
+@@ -9876,8 +9888,10 @@ public class ActivityManagerService extends IActivityManager.Stub
+             startPersistentApps(PackageManager.MATCH_DIRECT_BOOT_AWARE);
+             t.traceEnd();
+ 
+-            // Start up initial activity.
++            // Start up initial activity. One that was ahead may have been idle already, which
++            // finishes the boot below (finishBootingSoon).
+             mBooting = true;
++            mBootPhasesPending = false;
+             // Enable home activity for system user, so that the system can always boot. We don't
+             // do this when the system user is not setup since the setup wizard should be the one
+             // to handle home activity in this case.

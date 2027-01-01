@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:35:14 +0800
+Subject: [PATCH] am: give the home screen half a second before the boot ends
+
+The end of the boot starts the media services, the boot receivers and the last
+phase of every system service. Since it no longer waited for the home screen,
+the home screen was drawn among all that, 0.3 s later than it could be, and an
+application is opened from there. The boot waits for the first frame again, but
+for half a second at most. A home screen that was idle before the system was
+ready to finish does not hold it at all.
+---
+ .../server/am/ActivityManagerService.java     |  9 ++++----
+ .../wm/ActivityTaskManagerInternal.java       |  7 ++++---
+ .../server/wm/ActivityTaskManagerService.java | 21 +++++++++++++++----
+ 3 files changed, 26 insertions(+), 11 deletions(-)
+
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+index 277b1d21ef2ab4fb01e538693cacbd5464f7d4f6..e93fabbbf69a93e07fce0465fcf059e5490d5839 100644
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -9906,13 +9906,14 @@ public class ActivityManagerService extends IActivityManager.Stub
+                     mAtmInternal.startHomeOnAllDisplays(currentUserId, "systemReady");
+                     t.traceEnd();
+                 }
+-                // An application opens once the user is unlocked, which is the end of the boot, and
+-                // the home screen's first frame is no condition for it. A first boot and an
+-                // update, which show their progress, end as they did.
++                // An application opens once the user is unlocked, which is the end of the boot. That
++                // end starts much at once, so it comes after the home screen's first frame, but
++                // does not wait long for it. A first boot and an update, which show their
++                // progress, end as they did.
+                 if (!mContext.getResources().getBoolean(
+                                 com.android.internal.R.bool.config_bootWaitsForSystemDecorWindows)
+                         && !mUserController.isFirstBootOrUpgrade()) {
+-                    mAtmInternal.finishBootingBeforeHome();
++                    mAtmInternal.finishBootingSoon();
+                 }
+             }
+ 
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java b/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
+index 2617ef42f9171e4487b6df5223979f89bafb75f1..7ef1fac68ca55a2a33bbe8558033f35d0cfc54e7 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
+@@ -506,10 +506,11 @@ public abstract class ActivityTaskManagerInternal implements ActiveUids.Observer
+     @Nullable
+     public abstract ActivityInfo resolveHomeActivity(int userId);
+     /**
+-     * Finishes the boot without the home screen's first frame, for a product whose boot waits for
+-     * no window of the system either (config_bootWaitsForSystemDecorWindows).
++     * Finishes the boot even without the home screen's first frame when that takes longer than
++     * half a second, for a product whose boot waits for no window of the system either
++     * (config_bootWaitsForSystemDecorWindows).
+      */
+-    public abstract void finishBootingBeforeHome();
++    public abstract void finishBootingSoon();
+     public abstract void updateTopComponentForFactoryTest();
+     public abstract void handleAppDied(WindowProcessController wpc, boolean restarting,
+             Runnable finishInstrumentationCallback);
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+index dede044f9eb8a51470b630245c580f00d334fc71..8ec053de31424c166c790a8b7405e55c9570236f 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -6005,7 +6005,10 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+         return mAmInternal.isBooted();
+     }
+ 
+-    /** Whether the boot finishes without waiting for the home screen's first frame. */
++    /** How long the end of the boot waits for the home screen's first frame (finishBootingSoon). */
++    private static final long BOOT_HOME_FRAME_TIMEOUT_MS = 500;
++
++    /** Whether the boot finishes without waiting for the home screen's first frame any longer. */
+     @GuardedBy("mGlobalLock")
+     boolean mBootsBeforeHome;
+ 
+@@ -7447,11 +7450,21 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+         }
+ 
+         @Override
+-        public void finishBootingBeforeHome() {
++        public void finishBootingSoon() {
+             synchronized (mGlobalLock) {
+-                mBootsBeforeHome = true;
+-                mTaskSupervisor.checkFinishBootingLocked();
++                if (isBooted()) {
++                    // The home screen was idle before the system was ready to finish.
++                    mTaskSupervisor.checkFinishBootingLocked();
++                }
+             }
++            mH.postDelayed(() -> {
++                synchronized (mGlobalLock) {
++                    // Without its frame the screen is not enabled, nor the boot finished.
++                    mBootsBeforeHome = true;
++                    mTaskSupervisor.checkFinishBootingLocked();
++                    mWindowManager.enableScreenIfNeededLocked();
++                }
++            }, BOOT_HOME_FRAME_TIMEOUT_MS);
+         }
+ 
+         @Override

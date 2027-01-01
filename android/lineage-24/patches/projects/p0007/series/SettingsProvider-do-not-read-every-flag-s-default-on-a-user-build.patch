@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:40:09 +0800
+Subject: [PATCH] SettingsProvider: do not read every flag's default on a user
+ build
+
+The provider parsed the flag declarations of the system and of every APEX,
+840 KB, to know the defaults of flags that DeviceConfig may be told to change:
+40 ms of each boot for a server this product does not have. Flags are read from
+the aconfig storage. Upstream has the same step behind a flag of its own,
+stop_loading_flag_default_value.
+---
+ .../src/com/android/providers/settings/SettingsState.java    | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsState.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsState.java
+index 1196d8df0797f8080a98bdd8e2ab5b1667f0bbd1..3af5e94355467169a81f9cad9f946a9e5edb2315 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsState.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsState.java
+@@ -378,7 +378,10 @@ public class SettingsState {
+         synchronized (mLock) {
+             readStateSyncLocked();
+ 
+-            if (stopLoadingFlagDefaultValue()) {
++            // Who asks for a flag asks the aconfig storage. The defaults are kept here for flags that
++            // are set through DeviceConfig, by a server or a test, and reading some thousand of
++            // them took most of this provider's start, at every boot.
++            if (stopLoadingFlagDefaultValue() || !Build.IS_DEBUGGABLE) {
+                 return;
+             }
+ 

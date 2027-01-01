@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HuJK <15907444+HuJK@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:21:53 +0800
+Subject: [PATCH] AndroidRuntime: leave profiles out where nothing reads them
+
+dalvik.vm.usejitprofiles says so again, as it did before the option was always
+given.
+---
+ core/jni/AndroidRuntime.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/core/jni/AndroidRuntime.cpp b/core/jni/AndroidRuntime.cpp
+index 504db0ecb7e8b64b8f6414fb53935d25a42a0a67..b21b5dc3c53c047ad1f4f2f404be80f574ec5e54 100644
+--- a/core/jni/AndroidRuntime.cpp
++++ b/core/jni/AndroidRuntime.cpp
+@@ -902,7 +902,12 @@ int AndroidRuntime::startVm(JavaVM** pJavaVM, JNIEnv** pEnv, bool zygote, bool p
+     parseRuntimeOption("dalvik.vm.jitpthreadpriority",
+                        jitpthreadpriorityOptsBuf,
+                        "-Xjitpthreadpriority:");
+-    addOption("-Xjitsaveprofilinginfo");
++    // Profiles are written for a JIT and for a compiler that reads them. Without either ART makes
++    // no JIT at all, and the zygote does not wait, at its first fork, for the verification of the
++    // boot classes that comes with it.
++    if (GetBoolProperty("dalvik.vm.usejitprofiles", /*default_value=*/true)) {
++        addOption("-Xjitsaveprofilinginfo");
++    }
+ 
+     parseRuntimeOption("dalvik.vm.jitprithreadweight",
+                        jitprithreadweightOptBuf,
