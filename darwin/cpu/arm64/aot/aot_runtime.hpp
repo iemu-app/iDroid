@@ -143,8 +143,7 @@ struct BinderTables final {
 }
 /* What one executor's entry loop holds besides its binder's tables: the
  * binder object, 32 KiB of it kept answers, and the table of short entries
- * (aot_entry_loop.hpp holds the
- * loop's state to it). */
+ * (aot_entry_loop.hpp holds the loop's state to it). */
 inline constexpr std::size_t entry_state_allowance = 112U * 1024U;
 /* What one more executor that enters rewritten code holds (its binder's
  * tables for the capacity and ring this build was made with, and its entry
@@ -254,8 +253,7 @@ static_assert(sizeof(CrossAnswer) == 64 &&
  * without leaving: the instances of the entered address space. The first
  * four members are called by the generated refill, lookup, MOPS and
  * page-crossing thunks (tools/aot/rewrite.py: XTAB_*), and the cross-library
- * thunk reads `stamp` and `answers`; `count` and `entries` follow, and
- * everything after `answers` is the host's alone.
+ * thunk reads `stamp` and `answers`; everything else is the host's alone.
  *
  * One table belongs to one binder and so to one executor, and one thread uses
  * that executor at a time: it rebuilds the table (Binder::cross) and the
@@ -308,19 +306,6 @@ struct CrossTable final {
 	std::uint64_t (*cross)(void *tlb, std::uint64_t address,
 		std::uint64_t code, std::uint64_t pc,
 		std::uint64_t *extra) noexcept;
-	/* Which answers hold: those given while the table had this stamp. Never
-	 * 0, the stamp of a record no answer was written to. */
-	std::uint64_t stamp{1};
-	/* The last answer for each value of an address's low word bits. lookup()
-	 * writes them, and the thunk takes one without a host call. */
-	static constexpr unsigned answer_bits = 9;
-	[[nodiscard]] static constexpr std::size_t answer_slot(
-		std::uint64_t address) noexcept
-	{
-		return static_cast<std::size_t>(address >> 2U) &
-			((std::size_t{1} << answer_bits) - 1);
-	}
-	mutable std::array<CrossAnswer, std::size_t{1} << answer_bits> answers{};
 	std::uint64_t count{};
 	std::array<Entry, capacity> entries{};
 
@@ -346,14 +331,27 @@ struct CrossTable final {
 	 * left in a slot cannot change an answer, and it learns a slot only
 	 * from the answer of the search that found it. */
 	mutable std::array<std::uint8_t, hint_slots> hint{};
+	/* Which answers hold: those given while the table had this stamp. Never
+	 * 0, the stamp of a record no answer was written to. */
+	std::uint64_t stamp{1};
+	/* The last answer for each value of an address's low word bits. lookup()
+	 * writes them, and the thunk takes one without a host call. */
+	static constexpr unsigned answer_bits = 9;
+	[[nodiscard]] static constexpr std::size_t answer_slot(
+		std::uint64_t address) noexcept
+	{
+		return static_cast<std::size_t>(address >> 2U) &
+			((std::size_t{1} << answer_bits) - 1);
+	}
+	mutable std::array<CrossAnswer, std::size_t{1} << answer_bits> answers{};
 };
 static_assert(std::is_standard_layout_v<CrossTable>);
 /* The generated thunks read the first four members, and the entry the host
  * answers with, by these offsets (tools/aot/rewrite.py). */
 static_assert(offsetof(CrossTable, refill) == 0 &&
 	offsetof(CrossTable, lookup) == 8 && offsetof(CrossTable, mops) == 16 &&
-	offsetof(CrossTable, cross) == 24 && offsetof(CrossTable, stamp) == 32 &&
-	offsetof(CrossTable, answers) == 64);
+	offsetof(CrossTable, cross) == 24 && offsetof(CrossTable, stamp) == 5680 &&
+	offsetof(CrossTable, answers) == 5696);
 
 /* What the table's `lookup` answers when it scans every entry, the answer it
  * must give whatever the hint holds (a diagnostics build only, for tests). */
@@ -426,6 +424,12 @@ public:
 	 * states then are zero. For tests that fill the binder. */
 	[[nodiscard]] bool bind_for_test(unsigned long generation,
 		std::uint32_t library, std::uint64_t bias) noexcept;
+	/* As find() does before it answers for `code_changes`. */
+	void sync_for_test(unsigned long generation,
+		std::uint64_t code_changes) noexcept
+	{
+		sync(nullptr, generation, code_changes);
+	}
 	[[nodiscard]] bool holds_for_test(unsigned long generation,
 		std::uint32_t library, std::uint64_t bias) noexcept;
 	/* The library of the blob with the most text pages, and how many. */

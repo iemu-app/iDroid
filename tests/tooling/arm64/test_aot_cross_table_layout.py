@@ -40,8 +40,8 @@ PINNED = {
     ("CrossTable", "lookup"): 8,
     ("CrossTable", "mops"): 16,
     ("CrossTable", "cross"): 24,
-    ("CrossTable", "stamp"): 32,
-    ("CrossTable", "answers"): 64,
+    ("CrossTable", "stamp"): 5680,
+    ("CrossTable", "answers"): 5696,
     ("CrossAnswer", "address"): 0,
     ("CrossAnswer", "stamp"): 8,
     ("CrossAnswer", "native"): 16,
@@ -195,7 +195,7 @@ class CrossTableLayoutTests(unittest.TestCase):
             "  offsetof(CrossTable, lookup) == 8 &&\n"
             "  offsetof(CrossTable, mops) == 16 &&\n"
             "  offsetof(CrossTable, cross) == %s &&\n"
-            "  offsetof(CrossTable, stamp) == 32 && offsetof(CrossTable, answers) == 64);\n"
+            "  offsetof(CrossTable, stamp) == 5680 && offsetof(CrossTable, answers) == 5696);\n"
             "static_assert(offsetof(CrossAnswer, address) == 0 &&\n"
             "  offsetof(CrossAnswer, stamp) == 8 && offsetof(CrossAnswer, native) == 16 &&\n"
             "  offsetof(CrossAnswer, bias) == 24 && offsetof(CrossAnswer, pages) == 32 &&\n"

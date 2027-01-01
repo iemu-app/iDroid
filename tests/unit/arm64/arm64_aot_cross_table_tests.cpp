@@ -52,7 +52,8 @@ static_assert(offsetof(Table, refill) == 0 && offsetof(Table, lookup) == 8 &&
 static_assert(offsetof(Table, count) == 32 && offsetof(Table, entries) == 40);
 static_assert(Table::capacity == 128);
 static_assert(Table::hint_slots == 512);
-static_assert(sizeof(Table) == 5680);
+static_assert(offsetof(Table, stamp) == 5680 && offsetof(Table, answers) == 5696);
+static_assert(sizeof(Table) == 5696 + 512 * 64);
 
 constexpr std::uint64_t max_address = ~std::uint64_t{0};
 
@@ -612,6 +613,32 @@ bool binder_tables_answer_like_the_scan()
 		require(after_find.cross_misses == after_scan.cross_misses);
 		require(after_find.cross_hits == native);
 		require(after_find.cross_misses == none);
+		/* What the table kept is what a lookup answers now, in the slot the
+		 * generated thunk looks in. */
+		std::size_t kept = 0;
+		for (std::size_t slot = 0; slot < table.answers.size(); ++slot) {
+			const auto &answer = table.answers[slot];
+			if (answer.stamp != table.stamp)
+				continue;
+			const auto want = aot::lookup_by_scan(&table, answer.address);
+			require(want.native != nullptr && want.native == answer.native);
+			require(want.entry->bias == answer.bias &&
+				want.entry->pages == answer.pages && *answer.page != 0);
+			require(aot::CrossTable::answer_slot(answer.address) == slot);
+			++kept;
+		}
+		require(kept > 0);
+		/* Another address space's answers are told apart, this one's are
+		 * found again, and a new instance ends them. */
+		binder.sync_for_test(generation, 0);
+		(void)binder.cross(generation + 1, 0);
+		const auto stamp = binder.cross(generation, 0).stamp;
+		require(stamp != 0);
+		require(binder.cross(generation + 1, 0).stamp != stamp);
+		require(binder.cross(generation, 0).stamp == stamp);
+		require(binder.bind_for_test(generation, libraries[0],
+			std::uint64_t{0x70} << 40));
+		require(binder.cross(generation, 0).stamp != stamp);
 		hits += native;
 		for (const auto address : asks)
 			if (table.find_by_scan(address) == nullptr)

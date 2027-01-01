@@ -79,7 +79,7 @@ XTAB_REFILL, XTAB_LOOKUP, XTAB_MOPS, XTAB_CROSS = 0, 8, 16, 24
 # The answers of earlier lookups, and the stamp that says which of them hold:
 # 2^ANSWER_BITS records of 2^ANSWER_SHIFT bytes (CrossAnswer in
 # aot_runtime.hpp), one for each value of the target's low word bits.
-XTAB_STAMP, XTAB_ANSWERS = 32, 64
+XTAB_STAMP, XTAB_ANSWERS = 5680, 5696
 ANSWER_BITS, ANSWER_SHIFT = 9, 6
 ANSWER_ADDRESS, ANSWER_STAMP, ANSWER_NATIVE = 0, 8, 16
 ANSWER_BIAS, ANSWER_PAGES, ANSWER_PAGE = 24, 32, 40
