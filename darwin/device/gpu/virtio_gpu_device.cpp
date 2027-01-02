@@ -2231,7 +2231,11 @@ VirtioGpuDevice::HeldAnswer VirtioGpuDevice::processHeld(
     switch (static_cast<protocol::GpuCommand>(header.type)) {
     case protocol::GpuCommand::getCapsetInfo:
     case protocol::GpuCommand::getCapset:
-        if (!capsetReadyWithoutRenderer(request, header))
+        /* The guest's driver asks for the sets as the guest starts, waits five
+         * seconds for each and otherwise goes without the GPU for good. There
+         * is no context yet then, so nothing is on its way to the host's GPU,
+         * and the renderer fills a set from what it knows of it. */
+        if (!contexts_.empty() && !capsetReadyWithoutRenderer(request, header))
             return waits;
         [[fallthrough]];
     case protocol::GpuCommand::getDisplayInfo:

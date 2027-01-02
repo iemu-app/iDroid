@@ -132,6 +132,38 @@ void aCachedCapsetIsAnsweredAndAnUncachedOneWaits()
     }, setup);
 }
 
+/* The driver of a guest that starts asks for the capability sets before
+ * anything else, waits five seconds for each and then goes without the GPU for
+ * good, so it is answered behind a closed gate too (the person left the
+ * application as it opened): there is no context, and so no work that could be
+ * on its way to the host's GPU. The renderer is asked for the sets once.
+ * Mutant: a starting guest's query waits as any other does. */
+void aStartingGuestsCapsetsAreAnsweredWhileHeld()
+{
+    HeldSetup setup;
+    setup.starting = true;
+    withClosedGate([](Held& held) {
+        constexpr std::size_t room = sizeof(protocol::GpuCapsetInfo);
+        const auto answers = [&](std::size_t count) {
+            held.guest.kickControl();
+            awaitCondition([&] { return held.answered() >= count; });
+        };
+        const auto first = send(held, capsetInfoQuery(protocol::virglCapsetIndex), room);
+        const auto second = send(held, capsetInfoQuery(protocol::virgl2CapsetIndex), room);
+        answers(2);
+        require(held.guest.responseType(first) == GpuResponse::okCapsetInfo &&
+                    held.guest.responseType(second) == GpuResponse::okCapsetInfo,
+                "a starting guest was refused its capability sets while the gate was closed");
+        const auto again = send(held, capsetInfoQuery(protocol::virglCapsetIndex), room);
+        answers(3);
+        require(held.guest.responseType(again) == GpuResponse::okCapsetInfo);
+        require((held.events() == Events {
+                     "capset " + std::to_string(protocol::virglCapsetId),
+                     "capset " + std::to_string(protocol::virgl2CapsetId)}),
+                "the renderer was asked for something other than each set, once");
+    }, setup);
+}
+
 /* A submission of mixed commands, with a fence, is answered with the fence,
  * kept, and run when the gate opens without it.
  * Mutant: the submission's commands are not checked, so any is kept (the
@@ -1097,6 +1129,7 @@ int main(int argc, char** argv)
     const std::vector<Case> cases {
         {"queries", queriesAreAnsweredFromTheDevicesOwnFigures},
         {"cached-capset", aCachedCapsetIsAnsweredAndAnUncachedOneWaits},
+        {"starting-capset", aStartingGuestsCapsetsAreAnsweredWhileHeld},
         {"mixed-submission", aMixedFencedSubmissionIsKeptAndAnswered},
         {"number-reuse", aNumberReusedWhileHeldIsAnsweredAsItWillBe},
         {"number-in-use", aCreationOfANumberInUseWaitsToBeRefused},

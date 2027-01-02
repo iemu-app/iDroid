@@ -382,7 +382,8 @@ inline std::string captureStdout(const std::function<void()>& body)
     return text;
 }
 
-/* A connection whose guest created a context while the gate was open. */
+/* A connection whose guest created a context while the gate was open, unless
+ * it is only starting (HeldSetup::starting). */
 struct OpenGate {
     FenceHoldingRenderer& renderer;
     GpuGuest& guest;
@@ -395,6 +396,8 @@ struct OpenGate {
 struct HeldSetup {
     std::function<void(FenceHoldingRenderer&)> renderer;
     std::function<void(OpenGate&)> beforeHold;
+    /* The guest is only starting: it has asked for nothing yet. */
+    bool starting {};
 };
 
 /* Sends `request` to the open gate, waits for its answer and returns its
@@ -423,10 +426,12 @@ inline void withOpenGate(
     server->setRequestGate(gate);
     withServerConnection(*server, [&](int socket) {
         GpuGuest guest(socket, true);
-        const auto create = guest.post(contextCreate(heldContextId));
-        guest.kickControl();
-        awaitCondition([&] { return guest.controlUsed() == 1; });
-        require(guest.responseType(create) == GpuResponse::okNoData);
+        if (!setup.starting) {
+            const auto create = guest.post(contextCreate(heldContextId));
+            guest.kickControl();
+            awaitCondition([&] { return guest.controlUsed() == 1; });
+            require(guest.responseType(create) == GpuResponse::okNoData);
+        }
         OpenGate open {renderer, guest, *gate, socket};
         body(open);
         /* The test ends with the gate open, so that the server stops. */

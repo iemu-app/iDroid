@@ -212,11 +212,13 @@ public:
     /* The request's answer while the request gate is held (request_gate.hpp),
      * when the guest can be given it without the host's GPU, or none, which
      * leaves the request in its ring for the gate's opening. Nothing here
-     * reaches the renderer or the display.
+     * reaches the renderer or the display, but for a capability set that a
+     * guest without a context asks for first: a starting guest's driver, which
+     * does not wait long, and whose renderer has no work to send the GPU.
      *
      * Answered at once from the device's own figures: the display and EDID
-     * queries, the memory report, a capability set already fetched by an open
-     * gate, and a cursor command, which the device only consumes.
+     * queries, the memory report, a capability set already fetched, and a
+     * cursor command, which the device only consumes.
      *
      * Answered as a success, kept in order and run when the gate opens (the
      * spool): a submission of Virgl commands that change state or draw, and
