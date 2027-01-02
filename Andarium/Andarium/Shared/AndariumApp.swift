@@ -58,6 +58,7 @@ final class AndariumProcess {
         // sweep the folders a running test stages its files in.
         Self.sweepLeftovers()
         model = entry.makeModel()
+        IconMenu.keep(for: model)
         // An App Intent that runs in this process hands its request to this model.
         AndroidAppsHub.shared.attach(model)
         // The tiles under Andarium in Shortcuts come from the cache, which
@@ -140,7 +141,16 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         connect(scene)
+        if let item = options.shortcutItem { model?.opened(with: item) }
         for context in options.urlContexts { IncomingShares.shared.received(context.url) }
+    }
+
+    /// An item of the icon's menu, chosen while the application runs.
+    func windowScene(
+        _ windowScene: UIWindowScene, performActionFor item: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        completionHandler(model?.opened(with: item) ?? false)
     }
 
     /// The share extension hands over what the person shared.

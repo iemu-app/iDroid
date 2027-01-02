@@ -15018,6 +15018,41 @@
         }
       }
     },
+    "Manage Emulator" : {
+      "comment" : "The item of the menu iOS shows when the app's icon is held: it opens the app's own screen, with its settings and profiles, without starting Android. Keep it short.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إدارة المحاكي"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gestionar emulador"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エミュレータ管理"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器管理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模擬器管理"
+          }
+        }
+      }
+    },
     "Manage profiles and snapshots" : {
       "localizations" : {
         "ar" : {

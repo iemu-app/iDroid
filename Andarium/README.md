@@ -376,6 +376,11 @@ controls are gated on runtime `Capabilities`.
   reason, never the system's sentence, which names a folder. Erase deletes the
   guest's files and keeps the virtual machine, its name and the records of its
   icons.
+- **The icon's menu.** Holding the application's icon offers Manage Emulator
+  (`IconMenu`): Andarium opens on Home and leaves Android off, to change a
+  setting or a profile first. Where Android runs, or is starting, it goes on, and
+  the session's Settings open over it. The item is set at a person's launch, and
+  iOS keeps it.
 - **Storage and updates.** Guest data lives in the virtual machine's folder,
   `Library/Guest/` for the ordinary one (`GuestStorage`). The read-only system
   disk stays in the release directory, whose path reaches Linux in a kernel

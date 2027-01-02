@@ -577,7 +577,7 @@ struct AppEntry {
     func applyDeferred(to model: AppModel) async {
         let launch = overrides
         guard launch.start != nil || launch.erase else {
-            if startsAtLaunch { model.startAtLaunch() }
+            if startsAtLaunch, !model.staysOnHome { model.startAtLaunch() }
             return
         }
         if model.guest == nil {

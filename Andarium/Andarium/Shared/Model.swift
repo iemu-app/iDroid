@@ -560,6 +560,9 @@ final class AppModel {
     /// The launch's automation work (create, erase, start) has run; a scene
     /// that connects to this model again does not repeat it.
     var launchApplied = false
+    /// The person opened the application for its own screen, from the icon's
+    /// menu (`IconMenu`): the launch leaves Android off.
+    @ObservationIgnored var staysOnHome = false
 
     /// The runtime and storage behind the screens; nil plays mock data.
     var driver: (any RuntimeDriver)? {
